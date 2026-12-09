@@ -1,76 +1,93 @@
-//! IOKit: uso de la GPU.
+//! Uso de la GPU con los contadores de rendimiento de Windows («GPU Engine»).
 
-use crate::cf::string_keyed;
-use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString, CFType};
-use std::ffi::{c_char, c_void};
+use parking_lot::Mutex;
+use std::sync::OnceLock;
+use windows::Win32::System::Performance::{
+    PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_MORE_DATA, PdhAddEnglishCounterW, PdhCollectQueryData,
+    PdhGetFormattedCounterArrayW, PdhOpenQueryW,
+};
+use windows::core::PCWSTR;
 
-type IoObject = u32;
-
-#[link(name = "IOKit", kind = "framework")]
-unsafe extern "C" {
-    fn IOServiceMatching(name: *const c_char) -> *mut c_void;
-    fn IOServiceGetMatchingServices(main_port: u32, matching: *mut c_void, existing: *mut IoObject) -> i32;
-    fn IOIteratorNext(iterator: IoObject) -> IoObject;
-    fn IORegistryEntryCreateCFProperty(entry: IoObject, key: &CFString, allocator: *const c_void, options: u32)
-    -> *mut CFType;
-    fn IORegistryEntryGetRegistryEntryID(entry: IoObject, id: *mut u64) -> i32;
-    fn IOObjectRelease(object: IoObject) -> i32;
+struct Query {
+    query: isize,
+    counter: isize,
 }
 
-/// Objeto de IOKit que se suelta al salir de ámbito.
-struct Object(IoObject);
+// SAFETY: los handles de PDH se usan siempre con el Mutex tomado.
+unsafe impl Send for Query {}
 
-impl Drop for Object {
-    fn drop(&mut self) {
-        // SAFETY: objeto propio (devuelto con +1 por IOKit), que se suelta una vez.
-        unsafe { IOObjectRelease(self.0) };
-    }
-}
-
-/// «Device Utilization %» de las estadísticas del acelerador (IOAccelerator).
-/// Con varias GPU se queda con la de `registry_id`; si no la encuentra, la más usada.
-pub fn accelerator_utilization(registry_id: Option<u64>) -> Option<f32> {
-    let key = CFString::from_static_str("PerformanceStatistics");
-    let util_key = CFString::from_static_str("Device Utilization %");
-    let mut matched = None;
-    let mut highest: Option<f32> = None;
-    // SAFETY: nombre de clase terminado en nulo.
-    let matching = unsafe { IOServiceMatching(c"IOAccelerator".as_ptr()) };
-    if matching.is_null() {
-        return None;
-    }
-    let mut iter: IoObject = 0;
-    // SAFETY: consume `matching` (siempre, también si falla) y rellena `iter`.
-    if unsafe { IOServiceGetMatchingServices(0, matching, &mut iter) } != 0 || iter == 0 {
-        return None;
-    }
-    let iter = Object(iter);
-    loop {
-        // SAFETY: iterador válido; devuelve cada entrada con +1 (0 al acabar).
-        let entry = unsafe { IOIteratorNext(iter.0) };
-        if entry == 0 {
-            break;
-        }
-        let entry = Object(entry);
-        // SAFETY: entrada y clave válidas; la propiedad se devuelve con +1 (o nula).
-        let raw = unsafe { IORegistryEntryCreateCFProperty(entry.0, &key, std::ptr::null(), 0) };
-        let util = std::ptr::NonNull::new(raw)
-            // SAFETY: propiedad con +1 que pasa a CFRetained.
-            .map(|p| unsafe { CFRetained::from_raw(p) })
-            .and_then(|v| v.downcast::<CFDictionary>().ok())
-            .and_then(|d| string_keyed(&d).get(&util_key)?.downcast::<CFNumber>().ok()?.as_i64())
-            .map(|u| u.clamp(0, 100) as f32);
-        if let Some(util) = util {
-            let mut id = 0u64;
-            if registry_id.is_some()
-                // SAFETY: entrada válida y salida a una variable local.
-                && unsafe { IORegistryEntryGetRegistryEntryID(entry.0, &mut id) } == 0
-                && Some(id) == registry_id
-            {
-                matched = Some(util);
+fn query() -> Option<&'static Mutex<Query>> {
+    static Q: OnceLock<Option<Mutex<Query>>> = OnceLock::new();
+    Q.get_or_init(|| {
+        let path = crate::wide(r"\GPU Engine(*engtype_3D)\Utilization Percentage");
+        // SAFETY: salidas locales; la ruta del contador vive durante la llamada.
+        unsafe {
+            let mut query = windows::Win32::System::Performance::PDH_HQUERY::default();
+            if PdhOpenQueryW(PCWSTR::null(), 0, &mut query) != 0 {
+                return None;
             }
-            highest = Some(highest.map_or(util, |h| h.max(util)));
+            let mut counter = windows::Win32::System::Performance::PDH_HCOUNTER::default();
+            if PdhAddEnglishCounterW(query, PCWSTR(path.as_ptr()), 0, &mut counter) != 0 {
+                return None;
+            }
+            let _ = PdhCollectQueryData(query);
+            Some(Mutex::new(Query { query: query.0 as isize, counter: counter.0 as isize }))
         }
+    })
+    .as_ref()
+}
+
+/// Porcentaje de uso del motor 3D de la GPU. Con varias GPU se queda con la
+/// de `luid` (el LUID del adaptador); si no la encuentra, la más usada.
+pub fn accelerator_utilization(luid: Option<u64>) -> Option<f32> {
+    let q = query()?.lock();
+    let query = windows::Win32::System::Performance::PDH_HQUERY(q.query as *mut _);
+    let counter = windows::Win32::System::Performance::PDH_HCOUNTER(q.counter as *mut _);
+    // SAFETY: handles válidos (bajo el Mutex); se pide el tamaño y luego se
+    // rellena un búfer alineado de ese tamaño.
+    unsafe {
+        if PdhCollectQueryData(query) != 0 {
+            return None;
+        }
+        let (mut size, mut count) = (0u32, 0u32);
+        let status = PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &mut size, &mut count, None);
+        if status != PDH_MORE_DATA {
+            return None;
+        }
+        let items = (size as usize).div_ceil(size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>()) + 1;
+        let mut buf = vec![PDH_FMT_COUNTERVALUE_ITEM_W::default(); items];
+        if PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &mut size, &mut count, Some(buf.as_mut_ptr())) != 0 {
+            return None;
+        }
+        // Instancias «pid_1234_luid_0x00000000_0x0000C2F5_phys_0_eng_0_engtype_3D»: se suman por adaptador.
+        let mut per_adapter: Vec<(u64, f64)> = Vec::new();
+        for item in &buf[..count as usize] {
+            let name = item.szName.to_string().unwrap_or_default();
+            let value = item.FmtValue.Anonymous.doubleValue;
+            let Some(adapter) = parse_luid(&name) else { continue };
+            match per_adapter.iter_mut().find(|(l, _)| *l == adapter) {
+                Some((_, sum)) => *sum += value,
+                None => per_adapter.push((adapter, value)),
+            }
+        }
+        let matched = luid.and_then(|l| per_adapter.iter().find(|(a, _)| *a == l)).map(|(_, v)| *v);
+        let value = matched.or_else(|| per_adapter.iter().map(|(_, v)| *v).reduce(f64::max))?;
+        Some(value.clamp(0.0, 100.0) as f32)
     }
-    matched.or(highest)
+}
+
+fn parse_luid(name: &str) -> Option<u64> {
+    let rest = &name[name.find("luid_0x")? + 7..];
+    let (high, rest) = rest.split_once("_0x")?;
+    let low = rest.get(..8)?;
+    Some((u64::from_str_radix(high, 16).ok()? << 32) | u64::from_str_radix(low, 16).ok()?)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn parses_adapter_luid() {
+        let name = "pid_1234_luid_0x00000000_0x0000C2F5_phys_0_eng_0_engtype_3D";
+        assert_eq!(super::parse_luid(name), Some(0xC2F5));
+    }
 }

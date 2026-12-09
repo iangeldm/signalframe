@@ -514,7 +514,7 @@ impl Default for OutputSettings {
     fn default() -> Self {
         let record_dir = dirs::video_dir()
             .or_else(dirs::home_dir)
-            .unwrap_or_else(|| PathBuf::from("/tmp"))
+            .unwrap_or_else(std::env::temp_dir)
             .to_string_lossy()
             .to_string();
         Self {
@@ -535,7 +535,8 @@ impl Default for OutputSettings {
     }
 }
 
-pub const AUDIO_BITRATES: [u32; 5] = [96, 128, 160, 192, 256];
+/// Los que admite el codificador AAC de Windows (Media Foundation llega a 192).
+pub const AUDIO_BITRATES: [u32; 4] = [96, 128, 160, 192];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -890,13 +891,20 @@ impl BrowserSource {
         if url.is_empty() {
             return None;
         }
-        if url.starts_with('/') || url.starts_with('~') {
-            let path = if let Some(rest) = url.strip_prefix("~/") {
+        // Rutas locales: `C:\…`, `C:/…`, `\\servidor\…` o `~\…` (carpeta del usuario).
+        let bytes = url.as_bytes();
+        let drive = bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/');
+        if drive || url.starts_with("\\\\") || url.starts_with('~') {
+            let path = if let Some(rest) = url.strip_prefix("~/").or_else(|| url.strip_prefix("~\\")) {
                 dirs::home_dir()?.join(rest).to_string_lossy().to_string()
             } else {
                 url.to_string()
             };
-            return Some(format!("file://{path}"));
+            let path = path.replace('\\', "/");
+            return Some(match path.strip_prefix("//") {
+                Some(unc) => format!("file://{unc}"),
+                None => format!("file:///{path}"),
+            });
         }
         if url.contains("://") || url.starts_with("about:") || url.starts_with("data:") {
             return Some(url.to_string());
@@ -1846,6 +1854,10 @@ impl Config {
         self.vertical.bitrate_kbps = self.vertical.bitrate_kbps.clamp(200, 100_000);
         self.output.video_bitrate_kbps = self.output.video_bitrate_kbps.clamp(200, 150_000);
         self.output.keyframe_interval_sec = self.output.keyframe_interval_sec.clamp(1, 30);
+        // 256 kbps (de la versión de macOS) pasa al máximo de Windows.
+        if self.output.audio_bitrate_kbps > 192 {
+            self.output.audio_bitrate_kbps = 192;
+        }
         if !AUDIO_BITRATES.contains(&self.output.audio_bitrate_kbps) {
             self.output.audio_bitrate_kbps = 160;
         }
@@ -1944,7 +1956,8 @@ impl Config {
         self.update_chat_defaults();
     }
 
-    /// Guarda de forma atómica y con permisos 0600 (contiene claves de emisión).
+    /// Guarda de forma atómica en la carpeta del usuario (`%APPDATA%`, que sólo
+    /// puede leer él: contiene claves de emisión).
     pub fn save(&self) -> std::io::Result<()> {
         self.save_seq(next_save_seq())
     }
@@ -1952,7 +1965,6 @@ impl Config {
     /// Guarda sólo si ningún estado posterior (`seq` mayor) se ha guardado ya en la misma ruta.
     pub fn save_seq(&self, seq: u64) -> std::io::Result<()> {
         use std::io::Write;
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         // Un guardado de fondo y el de salir pueden coincidir: con el mismo
         // temporal, uno truncaría el que el otro está a punto de renombrar, o un
         // clon antiguo en segundo plano pisaría uno más reciente.
@@ -1972,9 +1984,7 @@ impl Config {
             .write(true)
             .create(true)
             .truncate(true)
-            .mode(0o600)
             .open(&tmp)?;
-        let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
         file.write_all(&data)?;
         file.sync_all()?;
         std::fs::rename(&tmp, &path)?;
@@ -2410,8 +2420,10 @@ mod canvas_tests {
         assert_eq!(url(""), None);
         assert_eq!(url("streamlabs.com/alert"), Some("https://streamlabs.com/alert".into()));
         assert_eq!(url("http://localhost:3000"), Some("http://localhost:3000".into()));
-        assert_eq!(url("/Users/yo/overlay.html"), Some("file:///Users/yo/overlay.html".into()));
-        assert!(url("~/overlay.html").unwrap().starts_with("file:///"));
+        assert_eq!(url(r"C:\Users\yo\overlay.html"), Some("file:///C:/Users/yo/overlay.html".into()));
+        assert_eq!(url("D:/overlays/alerta.html"), Some("file:///D:/overlays/alerta.html".into()));
+        assert_eq!(url(r"\\nas\overlays\chat.html"), Some("file://nas/overlays/chat.html".into()));
+        assert!(url(r"~\overlay.html").unwrap().starts_with("file:///"));
     }
 
     #[test]

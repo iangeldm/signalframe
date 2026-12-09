@@ -122,8 +122,8 @@ pub fn add_source(m: &mut MainView, kind: NewSource, window: &mut Window, cx: &m
                     if !is_supported_video(&path) {
                         window.push_notification(
                             Notification::warning(tr(
-                                "macOS sólo reproduce MP4, MOV y M4V. Convierte el archivo a uno de esos formatos.",
-                                "macOS only plays MP4, MOV and M4V. Convert the file to one of those formats.",
+                                "Windows sólo reproduce MP4, MOV, M4V, WMV y AVI sin códecs extra. Convierte el archivo a MP4 (H.264).",
+                                "Windows only plays MP4, MOV, M4V, WMV and AVI without extra codecs. Convert the file to MP4 (H.264).",
                             ))
                             .title(tr("Formato de vídeo no compatible", "Unsupported video format")),
                             cx,
@@ -143,8 +143,8 @@ pub fn add_source(m: &mut MainView, kind: NewSource, window: &mut Window, cx: &m
                 devices::request_screen_permission();
                 window.push_notification(
                     Notification::warning(tr(
-                        "Activa Midulive en Ajustes del Sistema → Privacidad y seguridad → Grabación de pantalla y audio del sistema, y vuelve a abrir la app.",
-                        "Turn on Midulive in System Settings → Privacy & Security → Screen & System Audio Recording, then reopen the app.",
+                        "Windows no ha dejado capturar esta pantalla o ventana. Comprueba que sigue abierta y que no es una ventana protegida (contenido con DRM o de administrador).",
+                        "Windows did not allow capturing this screen or window. Check it is still open and is not a protected window (DRM content or administrator).",
                     ))
                     .title(tr("Falta el permiso de grabación de pantalla", "Screen recording permission missing"))
                     .autohide(false),
@@ -197,7 +197,7 @@ impl ScreenOption {
     }
 }
 
-/// Pantallas con el nombre que les da macOS. Llamar en el hilo de UI.
+/// Pantallas con el nombre que les da Windows. Llamar en el hilo de UI.
 fn screen_options(displays: &[DisplayInfo]) -> Vec<ScreenOption> {
     label_screens(displays, &devices::display_names(), devices::main_display_id())
 }
@@ -1293,8 +1293,8 @@ impl SourceEditor {
                     )
                     .child(div().text_xs().text_color(muted).child(
                         tr(
-                            "Vision recorta a la persona en el Neural Engine. El recorte rápido gasta la mitad de CPU con bordes algo peores.",
-                            "Vision cuts out the person on the Neural Engine. Fast cutout uses half the CPU, with slightly rougher edges.",
+                            "Recorta a la persona con un modelo en la GPU. El recorte rápido gasta la mitad, con bordes algo peores.",
+                            "Cuts out the person with a model on the GPU. Fast cutout uses half as much, with slightly rougher edges.",
                         ),
                     )),
                 app,
@@ -1896,8 +1896,8 @@ impl Render for SourceEditor {
                                 .text_xs()
                                 .text_color(muted)
                                 .child(tr(
-                                    "En el preview: arrastra los tiradores laterales, o ⌥ + esquina.",
-                                    "In the preview: drag the side handles, or ⌥ + corner.",
+                                    "En el preview: arrastra los tiradores laterales, o Alt + esquina.",
+                                    "In the preview: drag the side handles, or Alt + corner.",
                                 )),
                         ),
                     app,

@@ -1,21 +1,63 @@
-//! CoreMedia: tiempos y lectura segura de `CMSampleBuffer`.
+//! Tiempos y muestras de medios con la forma de CoreMedia (`CMTime`,
+//! `CMSampleBuffer`): lo que entregan la captura, el lector de archivos y el
+//! codificador.
 
-use crate::cf::string_keyed;
 use crate::cv::PixelBuffer;
-use objc2_core_audio_types::{
-    AudioBuffer, AudioBufferList, kAudioFormatFlagIsFloat, kAudioFormatFlagIsNonInterleaved,
-    kAudioFormatFlagIsSignedInteger,
-};
-use objc2_core_foundation::{CFArray, CFBoolean, CFData, CFDictionary, CFRetained, CFString, CFType};
-use objc2_core_media::{
-    CMAudioFormatDescriptionGetStreamBasicDescription, CMBlockBuffer, CMClock, CMSampleBuffer, CMSyncConvertTime,
-    CMTime, CMTimeFlags, kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms,
-    kCMSampleAttachmentKey_NotSync, kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment,
-};
-use std::ffi::c_void;
-use std::ptr::NonNull;
+use std::sync::Arc;
+use std::time::Instant;
 
-/// `CMTimeGetSeconds` en Rust: NaN si no es válido o es indefinido, ±∞ en los infinitos.
+/// Banderas de un `CMTime`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct CMTimeFlags(pub u32);
+
+#[allow(non_upper_case_globals)]
+impl CMTimeFlags {
+    pub const Valid: Self = Self(1);
+    pub const HasBeenRounded: Self = Self(2);
+    pub const PositiveInfinity: Self = Self(4);
+    pub const NegativeInfinity: Self = Self(8);
+    pub const Indefinite: Self = Self(16);
+
+    pub fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+}
+
+impl std::ops::BitOr for CMTimeFlags {
+    type Output = Self;
+    fn bitor(self, rhs: Self) -> Self {
+        Self(self.0 | rhs.0)
+    }
+}
+
+/// Tiempo racional (`value / timescale` segundos).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CMTime {
+    pub value: i64,
+    pub timescale: i32,
+    pub flags: CMTimeFlags,
+    pub epoch: i64,
+}
+
+impl CMTime {
+    pub const INVALID: Self = Self { value: 0, timescale: 0, flags: CMTimeFlags(0), epoch: 0 };
+
+    pub fn new(value: i64, timescale: i32) -> Self {
+        Self { value, timescale, flags: CMTimeFlags::Valid, epoch: 0 }
+    }
+
+    /// En unidades de 100 ns (las de Media Foundation).
+    pub fn to_hns(self) -> Option<i64> {
+        let s = seconds(self);
+        s.is_finite().then(|| (s * 10_000_000.0).round() as i64)
+    }
+
+    pub fn from_hns(hns: i64) -> Self {
+        Self::new(hns, 10_000_000)
+    }
+}
+
+/// `CMTimeGetSeconds`: NaN si no es válido o es indefinido, ±∞ en los infinitos.
 pub fn seconds(t: CMTime) -> f64 {
     if !t.flags.contains(CMTimeFlags::Valid) || t.flags.contains(CMTimeFlags::Indefinite) {
         f64::NAN
@@ -30,14 +72,20 @@ pub fn seconds(t: CMTime) -> f64 {
     }
 }
 
+/// Reloj de una muestra: el instante del reloj del sistema que corresponde a
+/// su tiempo cero (`CMClock` de la versión de macOS).
+#[derive(Clone, Copy, Debug)]
+pub struct CMClock {
+    pub origin: Instant,
+}
+
 /// Segundos que han pasado desde `time` (en el reloj `clock`) según el reloj del sistema.
 pub fn host_age_secs(time: CMTime, clock: &CMClock) -> f64 {
-    // SAFETY: relojes válidos; las funciones sólo leen y restan tiempos.
-    unsafe {
-        let host = CMClock::host_time_clock();
-        let converted = CMSyncConvertTime(time, clock, &host);
-        seconds(host.time().subtract(converted))
+    let at = seconds(time);
+    if !at.is_finite() {
+        return f64::NAN;
     }
+    clock.origin.elapsed().as_secs_f64() - at
 }
 
 /// Audio PCM de una muestra, prestado mientras dura la llamada.
@@ -58,256 +106,138 @@ pub struct AudioPcm<'a> {
     pub data: Pcm<'a>,
 }
 
-/// No se pudo leer la lista de buffers de audio (CoreMedia `status`, tamaño pedido).
+/// No se pudo leer el audio de una muestra.
 #[derive(Clone, Copy, Debug)]
 pub struct AudioReadError {
     pub status: i32,
     pub needed: usize,
 }
 
-/// Pide datos alineados a 16 bytes (CoreMedia los copia si no lo están), así
-/// que siempre se pueden leer como `f32`/`i16`.
-const ALIGN: u32 = kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment;
-
-#[repr(C)]
-struct BufferList8 {
-    count: u32,
-    buffers: [AudioBuffer; 8],
+/// Contenido de una muestra.
+#[derive(Clone, Debug)]
+pub enum SampleData {
+    /// Imagen sin comprimir.
+    Image(PixelBuffer),
+    /// Audio float32 intercalado.
+    Audio { samples: Arc<[f32]>, channels: usize, rate: u32 },
+    /// Vídeo comprimido (AVCC) con su descripción de formato.
+    Encoded { data: Arc<[u8]>, keyframe: bool, atoms: Arc<Vec<(String, Vec<u8>)>> },
 }
 
-/// Lectura segura de `CMSampleBuffer`.
+/// Muestra de medios: imagen, audio o vídeo comprimido con sus tiempos.
+#[derive(Clone, Debug)]
+pub struct CMSampleBuffer {
+    pub pts: CMTime,
+    pub dts: CMTime,
+    pub duration: CMTime,
+    pub data: SampleData,
+}
+
+impl CMSampleBuffer {
+    pub fn image(buffer: PixelBuffer, pts: CMTime, duration: CMTime) -> Self {
+        Self { pts, dts: CMTime::INVALID, duration, data: SampleData::Image(buffer) }
+    }
+
+    pub fn audio(samples: Arc<[f32]>, channels: usize, rate: u32, pts: CMTime) -> Self {
+        let frames = samples.len() / channels.max(1);
+        let duration = CMTime::new(frames as i64, rate.max(1) as i32);
+        Self { pts, dts: CMTime::INVALID, duration, data: SampleData::Audio { samples, channels, rate } }
+    }
+}
+
+/// Lectura de `CMSampleBuffer` (mismos métodos que en la versión de macOS).
 pub trait SampleBufferExt {
-    /// Tiempo de presentación.
     fn pts(&self) -> CMTime;
-    /// Tiempo de decodificación.
     fn dts(&self) -> CMTime;
-    /// Duración.
     fn duration_time(&self) -> CMTime;
-    /// Número de muestras.
     fn sample_count(&self) -> usize;
-    /// Imagen (vídeo).
     fn image(&self) -> Option<PixelBuffer>;
-    /// Bytes de datos (vídeo comprimido o PCM).
     fn data_len(&self) -> usize;
-    /// Añade los primeros `len` bytes de datos al final de `out`, sin
-    /// inicializar antes la memoria (un fotograma clave puede ocupar cientos de KB).
     fn append_data(&self, out: &mut Vec<u8>, len: usize) -> bool;
-    /// Copia todos los datos como float32 (PCM) en `out`.
     fn copy_f32(&self, out: &mut Vec<f32>) -> bool;
-    /// ¿Es un fotograma clave? (Sin adjuntos, sí.)
     fn is_keyframe(&self) -> bool;
-    /// Átomo de la descripción de formato (`avcC`, `hvcC`…).
     fn format_atom(&self, name: &str) -> Option<Vec<u8>>;
-    /// PCM de una muestra de audio en float32 o int16. `Ok(None)` si no hay nada
-    /// que leer (sin formato, sin muestras o en un formato no admitido).
     fn audio_pcm<R>(&self, f: impl FnOnce(AudioPcm<'_>) -> R) -> Result<Option<R>, AudioReadError>;
 }
 
 impl SampleBufferExt for CMSampleBuffer {
     fn pts(&self) -> CMTime {
-        // SAFETY: muestra válida; sólo lee.
-        unsafe { self.presentation_time_stamp() }
+        self.pts
     }
 
     fn dts(&self) -> CMTime {
-        // SAFETY: muestra válida; sólo lee.
-        unsafe { self.decode_time_stamp() }
+        self.dts
     }
 
     fn duration_time(&self) -> CMTime {
-        // SAFETY: muestra válida; sólo lee.
-        unsafe { self.duration() }
+        self.duration
     }
 
     fn sample_count(&self) -> usize {
-        // SAFETY: muestra válida; sólo lee.
-        unsafe { self.num_samples() }.max(0) as usize
+        match &self.data {
+            SampleData::Image(_) | SampleData::Encoded { .. } => 1,
+            SampleData::Audio { samples, channels, .. } => samples.len() / (*channels).max(1),
+        }
     }
 
     fn image(&self) -> Option<PixelBuffer> {
-        // SAFETY: muestra válida; devuelve la imagen retenida.
-        unsafe { self.image_buffer() }.map(PixelBuffer)
+        match &self.data {
+            SampleData::Image(buffer) => Some(buffer.clone()),
+            _ => None,
+        }
     }
 
     fn data_len(&self) -> usize {
-        // SAFETY: muestra y bloque válidos; sólo leen.
-        unsafe { self.data_buffer() }.map_or(0, |block| unsafe { block.data_length() })
+        match &self.data {
+            SampleData::Encoded { data, .. } => data.len(),
+            SampleData::Audio { samples, .. } => samples.len() * 4,
+            SampleData::Image(_) => 0,
+        }
     }
 
     fn append_data(&self, out: &mut Vec<u8>, len: usize) -> bool {
-        // SAFETY: muestra válida.
-        let Some(block) = (unsafe { self.data_buffer() }) else { return false };
-        // SAFETY: bloque válido; se comprueba antes de `reserve` para que una
-        // longitud dañada nunca pida memoria absurda.
-        if len > unsafe { block.data_length() } {
-            return false;
+        match &self.data {
+            SampleData::Encoded { data, .. } if len <= data.len() => {
+                out.extend_from_slice(&data[..len]);
+                true
+            }
+            _ => false,
         }
-        out.reserve(len);
-        let start = out.len();
-        if !copy_block(&block, out.spare_capacity_mut().as_mut_ptr().cast(), len) {
-            return false;
-        }
-        // SAFETY: `reserve` garantiza `len` bytes libres tras `start`, y
-        // CMBlockBufferCopyDataBytes los ha escrito todos (devolvió éxito).
-        unsafe { out.set_len(start + len) };
-        true
     }
 
     fn copy_f32(&self, out: &mut Vec<f32>) -> bool {
         out.clear();
-        // SAFETY: muestra válida.
-        let Some(block) = (unsafe { self.data_buffer() }) else { return false };
-        // SAFETY: bloque válido; sólo lee.
-        let count = unsafe { block.data_length() } / 4;
-        if count == 0 {
-            return true;
+        match &self.data {
+            SampleData::Audio { samples, .. } => {
+                out.extend_from_slice(samples);
+                true
+            }
+            _ => false,
         }
-        out.reserve(count);
-        if !copy_block(&block, out.spare_capacity_mut().as_mut_ptr().cast(), count * 4) {
-            return false;
-        }
-        // SAFETY: `reserve` garantiza `count` elementos `f32` libres desde 0, y
-        // `copy_block` ha escrito `count * 4` bytes.
-        unsafe { out.set_len(count) };
-        true
     }
 
     fn is_keyframe(&self) -> bool {
-        // SAFETY: muestra válida; no crea el array si no existe.
-        let Some(array) = (unsafe { self.sample_attachments_array(false) }) else { return true };
-        // SAFETY: misma representación; `CFType` admite cualquier elemento y se
-        // comprueba su tipo con `downcast`.
-        let array = unsafe { &*(&*array as *const CFArray as *const CFArray<CFType>) };
-        let Some(first) = array.get(0) else { return true };
-        let Ok(attachments) = first.downcast::<CFDictionary>() else { return true };
-        // SAFETY: constante inmutable del framework.
-        let key = unsafe { kCMSampleAttachmentKey_NotSync };
-        match string_keyed(&attachments).get(key) {
-            Some(value) => value.downcast_ref::<CFBoolean>().is_some_and(|b| !b.as_bool()),
-            None => true,
+        match &self.data {
+            SampleData::Encoded { keyframe, .. } => *keyframe,
+            _ => true,
         }
     }
 
     fn format_atom(&self, name: &str) -> Option<Vec<u8>> {
-        // SAFETY: muestra válida; la descripción se devuelve retenida.
-        let desc = unsafe { self.format_description() }?;
-        // SAFETY: descripción válida y clave constante del framework.
-        let atoms = unsafe { desc.extension(kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms) }?;
-        let atoms = atoms.downcast::<CFDictionary>().ok()?;
-        let key = CFString::from_str(name);
-        let data = string_keyed(&atoms).get(&key)?.downcast::<CFData>().ok()?;
-        Some(data.to_vec())
+        match &self.data {
+            SampleData::Encoded { atoms, .. } => atoms.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone()),
+            _ => None,
+        }
     }
 
     fn audio_pcm<R>(&self, f: impl FnOnce(AudioPcm<'_>) -> R) -> Result<Option<R>, AudioReadError> {
-        // SAFETY: muestra válida; la descripción se devuelve retenida.
-        let Some(format) = (unsafe { self.format_description() }) else { return Ok(None) };
-        // SAFETY: descripción válida; el puntero devuelto vive lo que ella.
-        let asbd = unsafe { CMAudioFormatDescriptionGetStreamBasicDescription(&format).as_ref() };
-        let Some(asbd) = asbd.copied() else { return Ok(None) };
-        let frames = self.sample_count();
+        let SampleData::Audio { samples, channels, rate } = &self.data else { return Ok(None) };
+        let channels = (*channels).max(1);
+        let frames = samples.len() / channels;
         if frames == 0 {
             return Ok(None);
         }
-        let channels = asbd.mChannelsPerFrame as usize;
-        let is_float = asbd.mFormatFlags & kAudioFormatFlagIsFloat != 0;
-        let is_int = asbd.mFormatFlags & kAudioFormatFlagIsSignedInteger != 0;
-        let planar = asbd.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0;
-        let bits = asbd.mBitsPerChannel;
-        let rate = asbd.mSampleRate as u32;
-
-        // CoreMedia exige que el tamaño indicado sea exactamente el que necesita la
-        // lista (con uno mayor devuelve kCMSampleBufferError_ArrayTooSmall, -12737):
-        // se consulta primero y se usa ese.
-        let mut needed = 0usize;
-        // SAFETY: sólo se pide el tamaño (sin lista ni bloque de salida).
-        let status = unsafe {
-            self.audio_buffer_list_with_retained_block_buffer(
-                &mut needed,
-                std::ptr::null_mut(),
-                0,
-                None,
-                None,
-                ALIGN,
-                std::ptr::null_mut(),
-            )
-        };
-        if status != 0 || needed == 0 || needed > size_of::<BufferList8>() {
-            return Err(AudioReadError { status, needed });
-        }
-        let mut list = BufferList8 {
-            count: 0,
-            buffers: [AudioBuffer { mNumberChannels: 0, mDataByteSize: 0, mData: std::ptr::null_mut() }; 8],
-        };
-        let mut block: *mut CMBlockBuffer = std::ptr::null_mut();
-        // SAFETY: `list` tiene sitio para `needed` bytes (comprobado arriba) y
-        // `block` recibe el bloque retenido que mantiene vivos los datos.
-        let status = unsafe {
-            self.audio_buffer_list_with_retained_block_buffer(
-                std::ptr::null_mut(),
-                (&raw mut list).cast::<AudioBufferList>(),
-                needed,
-                None,
-                None,
-                ALIGN,
-                &mut block,
-            )
-        };
-        // SAFETY: con éxito, `block` llega retenido (+1); se suelta al salir.
-        let _keep = NonNull::new(block).map(|b| unsafe { CFRetained::from_raw(b) });
-        if status != 0 {
-            return Err(AudioReadError { status, needed });
-        }
-        let buffers = &list.buffers[..(list.count as usize).min(8)];
-        let Some(first) = buffers.first() else { return Ok(None) };
-
-        // Cada buffer como slice de `T`, con como mucho `max` elementos (`None`
-        // si no hay datos o, pese a `ALIGN`, no están alineados).
-        fn slice<T>(buffer: &AudioBuffer, max: usize) -> Option<&[T]> {
-            let ptr = NonNull::new(buffer.mData.cast::<T>())?;
-            if ptr.as_ptr().align_offset(align_of::<T>()) != 0 {
-                return None;
-            }
-            let len = (buffer.mDataByteSize as usize / size_of::<T>()).min(max);
-            // SAFETY: CoreMedia da `mDataByteSize` bytes válidos en `mData`, que
-            // mantiene vivos `_keep` (y la muestra) mientras dura el préstamo.
-            Some(unsafe { std::slice::from_raw_parts(ptr.as_ptr(), len) })
-        }
-
-        if is_float && bits == 32 {
-            if planar && buffers.len() >= 2 && !buffers[1].mData.is_null() {
-                let (Some(left), Some(right)) = (slice::<f32>(first, frames), slice::<f32>(&buffers[1], frames)) else {
-                    return Ok(None);
-                };
-                let frames = left.len().min(right.len());
-                let data = Pcm::F32Planar(&left[..frames], &right[..frames]);
-                return Ok(Some(f(AudioPcm { frames, rate, data })));
-            }
-            let ch = if planar { 1 } else { channels.max(1) };
-            let Some(data) = slice::<f32>(first, frames.saturating_mul(ch)) else { return Ok(None) };
-            let frames = data.len() / ch;
-            let data = Pcm::F32Interleaved(&data[..frames * ch], ch);
-            Ok(Some(f(AudioPcm { frames, rate, data })))
-        } else if is_int && bits == 16 {
-            let ch = if planar { 1 } else { channels.max(1) };
-            let Some(data) = slice::<i16>(first, frames.saturating_mul(ch)) else { return Ok(None) };
-            let frames = data.len() / ch;
-            let data = Pcm::I16Interleaved(&data[..frames * ch], ch);
-            Ok(Some(f(AudioPcm { frames, rate, data })))
-        } else {
-            Ok(None)
-        }
+        let data = Pcm::F32Interleaved(&samples[..frames * channels], channels);
+        Ok(Some(f(AudioPcm { frames, rate: *rate, data })))
     }
-}
-
-/// Copia `len` bytes desde el principio del bloque a `dst`.
-fn copy_block(block: &CMBlockBuffer, dst: *mut c_void, len: usize) -> bool {
-    let Some(dst) = NonNull::new(dst) else { return len == 0 };
-    // SAFETY: bloque válido; sólo lee.
-    if len > unsafe { block.data_length() } {
-        return false;
-    }
-    // SAFETY: `dst` apunta a `len` bytes escribibles (lo garantiza el que
-    // llama con un slice de ese tamaño) y el bloque tiene al menos `len`.
-    unsafe { block.copy_data_bytes(0, len, dst) == 0 }
 }

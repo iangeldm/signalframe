@@ -1,159 +1,128 @@
-//! Codificador AAC-LC (AudioToolbox `AudioConverter`).
+//! Codificador AAC-LC (el `AudioConverter` de la versión de macOS) con el MFT
+//! AAC de Media Foundation. Admite 96, 128, 160 y 192 kbps; otros bitrates se
+//! ajustan al más cercano.
 
-use objc2_audio_toolbox::{
-    AudioConverterDispose, AudioConverterFillComplexBuffer, AudioConverterGetProperty, AudioConverterNew,
-    AudioConverterPrimeInfo, AudioConverterRef, AudioConverterReset, AudioConverterSetProperty,
-    kAudioConverterEncodeBitRate, kAudioConverterPrimeInfo,
-};
-use objc2_core_audio_types::{
-    AudioBuffer, AudioBufferList, AudioStreamBasicDescription, AudioStreamPacketDescription, kAudioFormatFlagIsFloat,
-    kAudioFormatFlagIsPacked, kAudioFormatLinearPCM, kAudioFormatMPEG4AAC,
-};
-use std::ffi::c_void;
-use std::ptr::NonNull;
+use windows::Win32::Media::MediaFoundation::*;
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 
 /// Codifica bloques de PCM float32 intercalado en paquetes AAC-LC crudos.
 pub struct AacEncoder {
-    converter: NonNull<c_void>,
+    transform: IMFTransform,
     channels: u32,
     frames_per_packet: u32,
+    sample_rate: u32,
+    output_rate: u32,
     out: Vec<u8>,
-    /// Copias propias de los dos últimos bloques de entrada (se alternan): el
-    /// conversor puede seguir leyendo un bloque hasta que vuelve a pedir datos,
-    /// que puede ser ya en la siguiente llamada a `encode`.
-    input: [Vec<f32>; 2],
-    next_input: usize,
-    leading_frames: u32,
+    /// PCM de 16 bits ya remuestreado pendiente de entrar al codificador.
+    pcm: Vec<i16>,
+    /// Remuestreo lineal: posición fraccionaria y última muestra del bloque anterior.
+    phase: f64,
+    last: Vec<f32>,
+    time: i64,
 }
 
-// SAFETY: el conversor no está ligado a un hilo y todos los usos pasan por
-// `&mut self` (nunca se usa desde dos hilos a la vez).
+// SAFETY: el MFT AAC es libre de hilos y todos los usos pasan por `&mut self`.
 unsafe impl Send for AacEncoder {}
 
-/// Código propio ('midu') con el que la entrada indica que no hay más datos.
-const NO_MORE_DATA: i32 = 0x6D69_6475;
+/// CLSID_AACMFTEncoder.
+const AAC_ENCODER: windows::core::GUID = windows::core::GUID::from_u128(0x93af0c51_2275_45d2_a35b_f2ba21caed00);
 
-struct InputState {
-    data: *const f32,
-    frames: u32,
-    channels: u32,
-    consumed: bool,
-}
+/// Bitrates que admite el codificador de Windows (bytes por segundo).
+const RATES: [u32; 4] = [12_000, 16_000, 20_000, 24_000];
 
-unsafe extern "C-unwind" fn input_proc(
-    _converter: AudioConverterRef,
-    io_packets: NonNull<u32>,
-    io_data: NonNull<AudioBufferList>,
-    _out_desc: *mut *mut AudioStreamPacketDescription,
-    user: *mut c_void,
-) -> i32 {
-    crate::from_system_or(-50, || {
-        // SAFETY: `user` es el `InputState` de `encode`, vivo durante toda la
-        // llamada a FillComplexBuffer; `io_packets` e `io_data` son válidos y con
-        // al menos un buffer, como garantiza AudioConverter.
-        unsafe {
-            let state = &mut *(user as *mut InputState);
-            let list = &mut *io_data.as_ptr();
-            if state.consumed {
-                *io_packets.as_ptr() = 0;
-                list.mBuffers[0].mData = std::ptr::null_mut();
-                list.mBuffers[0].mDataByteSize = 0;
-                return NO_MORE_DATA;
-            }
-            state.consumed = true;
-            *io_packets.as_ptr() = state.frames;
-            list.mNumberBuffers = 1;
-            list.mBuffers[0].mNumberChannels = state.channels;
-            list.mBuffers[0].mData = state.data as *mut c_void;
-            list.mBuffers[0].mDataByteSize = state.frames.saturating_mul(state.channels).saturating_mul(4);
-            0
-        }
-    })
+/// Bitrate (bps) más cercano de los que admite Windows.
+pub fn supported_bitrate(bps: u32) -> u32 {
+    let bytes = bps / 8;
+    RATES.iter().copied().min_by_key(|r| r.abs_diff(bytes)).unwrap_or(16_000) * 8
 }
 
 impl AacEncoder {
     /// `frames_per_packet` es el tamaño de bloque de `encode` (1024 en AAC-LC).
-    /// Si `output_rate` no es `sample_rate`, AudioToolbox convierte la frecuencia.
-    pub fn new(
-        sample_rate: u32,
-        output_rate: u32,
-        channels: u32,
-        frames_per_packet: u32,
-        bitrate_bps: u32,
-    ) -> Result<Self, i32> {
+    /// Si `output_rate` no es `sample_rate`, el audio se remuestrea.
+    pub fn new(sample_rate: u32, output_rate: u32, channels: u32, frames_per_packet: u32, bitrate_bps: u32) -> Result<Self, i32> {
         if !(8_000..=384_000).contains(&sample_rate)
-            || !(8_000..=96_000).contains(&output_rate)
-            || !(1..=8).contains(&channels)
+            || !matches!(output_rate, 44_100 | 48_000)
+            || !(1..=2).contains(&channels)
             || !(1..=4096).contains(&frames_per_packet)
         {
-            return Err(-50); // paramErr
+            return Err(-50);
         }
-        let bytes_per_frame = channels * 4;
-        let mut input = AudioStreamBasicDescription {
-            mSampleRate: sample_rate as f64,
-            mFormatID: kAudioFormatLinearPCM,
-            mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
-            mBytesPerPacket: bytes_per_frame,
-            mFramesPerPacket: 1,
-            mBytesPerFrame: bytes_per_frame,
-            mChannelsPerFrame: channels,
-            mBitsPerChannel: 32,
-            mReserved: 0,
-        };
-        let mut output = AudioStreamBasicDescription {
-            mSampleRate: output_rate as f64,
-            mFormatID: kAudioFormatMPEG4AAC,
-            mFormatFlags: 2, // kMPEG4Object_AAC_LC
-            mBytesPerPacket: 0,
-            mFramesPerPacket: frames_per_packet,
-            mBytesPerFrame: 0,
-            mChannelsPerFrame: channels,
-            mBitsPerChannel: 0,
-            mReserved: 0,
-        };
-        let mut converter: AudioConverterRef = std::ptr::null_mut();
-        // SAFETY: descripciones y salida son variables locales válidas.
-        let status =
-            unsafe { AudioConverterNew(NonNull::from(&mut input), NonNull::from(&mut output), NonNull::from(&mut converter)) };
-        let converter = match NonNull::new(converter.cast::<c_void>()) {
-            Some(converter) if status == 0 => converter,
-            _ => return Err(if status != 0 { status } else { -50 }),
-        };
-        let mut bitrate = bitrate_bps;
-        // SAFETY: conversor válido; la propiedad es un UInt32 de 4 bytes.
-        let br_status = unsafe {
-            AudioConverterSetProperty(converter.as_ptr().cast(), kAudioConverterEncodeBitRate, 4, NonNull::from(&mut bitrate).cast())
-        };
-        if br_status != 0 {
-            log::warn!("AAC: no se pudo fijar el bitrate de {bitrate_bps} bps (código {br_status})");
+        if !crate::com::media_foundation() {
+            return Err(-1);
         }
-        let mut prime = AudioConverterPrimeInfo { leadingFrames: 0, trailingFrames: 0 };
-        let mut size = size_of::<AudioConverterPrimeInfo>() as u32;
-        // SAFETY: conversor válido; `prime` tiene el tamaño indicado en `size`.
-        let rc = unsafe {
-            AudioConverterGetProperty(
-                converter.as_ptr().cast(),
-                kAudioConverterPrimeInfo,
-                NonNull::from(&mut size),
-                NonNull::from(&mut prime).cast(),
-            )
+        let bytes = supported_bitrate(bitrate_bps) / 8;
+        if bytes * 8 != bitrate_bps {
+            log::info!("AAC: {bitrate_bps} bps no lo admite Windows; se usa {} bps", bytes * 8);
+        }
+        // SAFETY: tipos locales recién creados; el MFT se configura antes de usarlo.
+        let transform = unsafe {
+            let transform: IMFTransform = CoCreateInstance(&AAC_ENCODER, None, CLSCTX_INPROC_SERVER).map_err(|e| e.code().0)?;
+            let input = MFCreateMediaType().map_err(|e| e.code().0)?;
+            input.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio).map_err(|e| e.code().0)?;
+            input.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM).map_err(|e| e.code().0)?;
+            input.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16).map_err(|e| e.code().0)?;
+            input.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, output_rate).map_err(|e| e.code().0)?;
+            input.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, channels).map_err(|e| e.code().0)?;
+            let output = MFCreateMediaType().map_err(|e| e.code().0)?;
+            output.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio).map_err(|e| e.code().0)?;
+            output.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_AAC).map_err(|e| e.code().0)?;
+            output.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16).map_err(|e| e.code().0)?;
+            output.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, output_rate).map_err(|e| e.code().0)?;
+            output.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, channels).map_err(|e| e.code().0)?;
+            output.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, bytes).map_err(|e| e.code().0)?;
+            // Paquetes crudos (sin ADTS), como AudioToolbox.
+            output.SetUINT32(&MF_MT_AAC_PAYLOAD_TYPE, 0).map_err(|e| e.code().0)?;
+            output.SetUINT32(&MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION, 0x29).map_err(|e| e.code().0)?;
+            transform.SetInputType(0, &input, 0).map_err(|e| e.code().0)?;
+            transform.SetOutputType(0, &output, 0).map_err(|e| e.code().0)?;
+            let _ = transform.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
+            let _ = transform.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
+            transform
         };
-        let leading_frames = if rc == 0 { prime.leadingFrames } else { 0 };
-        let samples = (frames_per_packet * channels) as usize;
         Ok(Self {
-            converter,
+            transform,
             channels,
             frames_per_packet,
-            out: vec![0u8; 8192],
-            input: [vec![0.0; samples], vec![0.0; samples]],
-            next_input: 0,
-            leading_frames,
+            sample_rate,
+            output_rate,
+            out: Vec::with_capacity(8192),
+            pcm: Vec::new(),
+            phase: 0.0,
+            last: vec![0.0; channels as usize],
+            time: 0,
         })
     }
 
-    /// Frames de retardo del codificador.
+    /// Frames de retardo del codificador (el primer paquete es de preparación).
     pub fn leading_frames(&self) -> u32 {
-        self.leading_frames
+        self.frames_per_packet
+    }
+
+    fn resample(&mut self, pcm: &[f32]) {
+        let ch = self.channels as usize;
+        let to_i16 = |v: f32| (v.clamp(-1.0, 1.0) * 32767.0).round() as i16;
+        if self.sample_rate == self.output_rate {
+            self.pcm.extend(pcm.iter().map(|&v| to_i16(v)));
+            return;
+        }
+        let frames = pcm.len() / ch;
+        let step = self.sample_rate as f64 / self.output_rate as f64;
+        let at = |i: isize, c: usize| if i < 0 { self.last[c] } else { pcm[i as usize * ch + c] };
+        // `pos` cuenta desde la primera muestra del bloque; -1 es la última del anterior.
+        let mut pos = self.phase;
+        while pos <= frames as f64 - 1.0 {
+            let i = pos.floor() as isize;
+            let t = (pos - i as f64) as f32;
+            for c in 0..ch {
+                let (a, b) = (at(i, c), at((i + 1).min(frames as isize - 1), c));
+                self.pcm.push(to_i16(a + (b - a) * t));
+            }
+            pos += step;
+        }
+        self.phase = pos - frames as f64;
+        for c in 0..ch {
+            self.last[c] = pcm[(frames - 1) * ch + c];
+        }
     }
 
     /// Codifica exactamente un bloque (`frames_per_packet` frames intercalados).
@@ -161,56 +130,66 @@ impl AacEncoder {
     pub fn encode(&mut self, pcm: &[f32]) -> Result<Option<&[u8]>, i32> {
         let samples = (self.frames_per_packet as usize).saturating_mul(self.channels as usize);
         if pcm.len() != samples {
-            return Err(-50); // paramErr
+            return Err(-50);
         }
-        let input = &mut self.input[self.next_input];
-        self.next_input ^= 1;
-        input.copy_from_slice(pcm);
-        let mut state =
-            InputState { data: input.as_ptr(), frames: self.frames_per_packet, channels: self.channels, consumed: false };
-        let mut packets: u32 = 1;
-        let mut desc = AudioStreamPacketDescription { mStartOffset: 0, mVariableFramesInPacket: 0, mDataByteSize: 0 };
-        let mut list = AudioBufferList {
-            mNumberBuffers: 1,
-            mBuffers: [AudioBuffer {
-                mNumberChannels: self.channels,
-                mDataByteSize: self.out.len() as u32,
-                mData: self.out.as_mut_ptr() as *mut c_void,
-            }],
-        };
-        // SAFETY: `state` apunta a una copia propia del bloque (con los frames
-        // que declara) que no se toca hasta dos llamadas después, y vive toda la
-        // llamada; `list` apunta a `self.out` con su tamaño real y `desc` tiene
-        // sitio para 1 paquete (`packets == 1`).
-        let status = unsafe {
-            AudioConverterFillComplexBuffer(
-                self.converter.as_ptr().cast(),
-                Some(input_proc),
-                (&raw mut state).cast(),
-                NonNull::from(&mut packets),
-                NonNull::from(&mut list),
-                &mut desc,
-            )
-        };
-        if status != 0 && status != NO_MORE_DATA {
-            return Err(status);
+        self.resample(pcm);
+        let block = 1024 * self.channels as usize;
+        // SAFETY: búferes de Media Foundation creados aquí con su tamaño; se
+        // bloquean y desbloquean en pareja; el MFT es propio.
+        unsafe {
+            while self.pcm.len() >= block {
+                let bytes = (block * 2) as u32;
+                let buffer = MFCreateMemoryBuffer(bytes).map_err(|e| e.code().0)?;
+                let mut ptr = std::ptr::null_mut();
+                buffer.Lock(&mut ptr, None, None).map_err(|e| e.code().0)?;
+                std::ptr::copy_nonoverlapping(self.pcm.as_ptr().cast::<u8>(), ptr, bytes as usize);
+                buffer.Unlock().map_err(|e| e.code().0)?;
+                buffer.SetCurrentLength(bytes).map_err(|e| e.code().0)?;
+                self.pcm.drain(..block);
+                let sample = MFCreateSample().map_err(|e| e.code().0)?;
+                sample.AddBuffer(&buffer).map_err(|e| e.code().0)?;
+                let duration = 1024 * 10_000_000 / self.output_rate as i64;
+                let _ = sample.SetSampleTime(self.time);
+                let _ = sample.SetSampleDuration(duration);
+                self.time += duration;
+                self.transform.ProcessInput(0, &sample, 0).map_err(|e| e.code().0)?;
+            }
+            self.out.clear();
+            let info = self.transform.GetOutputStreamInfo(0).map_err(|e| e.code().0)?;
+            let out_sample = MFCreateSample().map_err(|e| e.code().0)?;
+            let out_buffer = MFCreateMemoryBuffer(info.cbSize.max(8192)).map_err(|e| e.code().0)?;
+            out_sample.AddBuffer(&out_buffer).map_err(|e| e.code().0)?;
+            let mut buffers = [MFT_OUTPUT_DATA_BUFFER {
+                dwStreamID: 0,
+                pSample: std::mem::ManuallyDrop::new(Some(out_sample)),
+                dwStatus: 0,
+                pEvents: std::mem::ManuallyDrop::new(None),
+            }];
+            let mut status = 0u32;
+            let result = self.transform.ProcessOutput(0, &mut buffers, &mut status);
+            drop(std::mem::ManuallyDrop::take(&mut buffers[0].pSample));
+            drop(std::mem::ManuallyDrop::take(&mut buffers[0].pEvents));
+            match result {
+                Ok(()) => {}
+                Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => return Ok(None),
+                Err(e) => return Err(e.code().0),
+            }
+            let (mut ptr, mut len) = (std::ptr::null_mut(), 0u32);
+            out_buffer.Lock(&mut ptr, None, Some(&mut len)).map_err(|e| e.code().0)?;
+            self.out.extend_from_slice(std::slice::from_raw_parts(ptr.cast_const(), len as usize));
+            let _ = out_buffer.Unlock();
         }
-        let raw_len = if desc.mDataByteSize > 0 { desc.mDataByteSize } else { list.mBuffers[0].mDataByteSize };
-        let start = (desc.mStartOffset.max(0) as usize).min(self.out.len());
-        let end = start.saturating_add(raw_len as usize).min(self.out.len());
-        Ok((packets > 0 && end > start).then(|| &self.out[start..end]))
+        Ok((!self.out.is_empty()).then_some(self.out.as_slice()))
     }
 
     /// Descarta lo que retiene el codificador (tras una discontinuidad).
     pub fn reset(&mut self) {
-        // SAFETY: conversor válido.
-        unsafe { AudioConverterReset(self.converter.as_ptr().cast()) };
-    }
-}
-
-impl Drop for AacEncoder {
-    fn drop(&mut self) {
-        // SAFETY: conversor propio, que se libera una vez.
-        unsafe { AudioConverterDispose(self.converter.as_ptr().cast()) };
+        self.pcm.clear();
+        self.phase = 0.0;
+        self.last.iter_mut().for_each(|v| *v = 0.0);
+        // SAFETY: MFT propio; mensaje sin parámetros.
+        unsafe {
+            let _ = self.transform.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
+        }
     }
 }

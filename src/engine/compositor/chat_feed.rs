@@ -8,9 +8,7 @@
 use super::*;
 use crate::config::{ChatBackground, ChatFeed, Platform};
 use crate::i18n::{is_english, tr};
-use platform::cg::Bitmap;
 use platform::consts::NSFontDescriptorSystemDesignMonospaced;
-use dispatch2::{DispatchQoS, GlobalQueueIdentifier};
 use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -134,8 +132,8 @@ impl Feed {
         }
         let (tx, rx) = sync_channel(1);
         self.job = Some(rx);
-        DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(DispatchQoS::Utility)).exec_async(move || {
-            let _ = tx.send(objc2::rc::autoreleasepool(|_| build(style, size, &messages, live, shown, rows)));
+        platform::process::spawn_detached("midulive-chat-feed", move || {
+            let _ = tx.send(build(style, size, &messages, live, shown, rows));
         });
     }
 
@@ -304,7 +302,7 @@ fn stack(rows: &[(Arc<Bitmap>, usize)], width: usize, height: usize, gap: usize)
 
 /// Un mensaje: el logo de su plataforma, el nombre y el texto seguido, en líneas
 /// de como mucho `width` píxeles.
-fn message_card(message: &ChatMessage, style: &ChatFeed, width: f64, logo: Option<CFRetained<CGImage>>) -> Option<Card> {
+fn message_card(message: &ChatMessage, style: &ChatFeed, width: f64, logo: Option<CGImage>) -> Option<Card> {
     let chat = &message.content;
     let size = style.size as f64;
     // Un Super Chat lleva siempre su color.
@@ -361,10 +359,10 @@ fn message_card(message: &ChatMessage, style: &ChatFeed, width: f64, logo: Optio
 
 /// Los logos ya descodificados.
 #[derive(Default)]
-struct Logos(Vec<(Platform, Option<CFRetained<CGImage>>)>);
+struct Logos(Vec<(Platform, Option<CGImage>)>);
 
 impl Logos {
-    fn get(&mut self, platform: Platform) -> Option<CFRetained<CGImage>> {
+    fn get(&mut self, platform: Platform) -> Option<CGImage> {
         if let Some((_, logo)) = self.0.iter().find(|(p, _)| *p == platform) {
             return logo.clone();
         }
@@ -429,7 +427,7 @@ mod tests {
     /// Una columna a partir de la anterior, en el mismo hilo.
     fn next(previous: Option<Column>, style: &ChatFeed, messages: &[ChatMessage], live: bool) -> Column {
         let (shown, rows) = previous.map_or((None, Vec::new()), |c| (Some((c.keys, c.sample)), c.rows));
-        objc2::rc::autoreleasepool(|_| build(style.clone(), (400, 300), messages, live, shown, rows))
+        platform::autoreleasepool(|_| build(style.clone(), (400, 300), messages, live, shown, rows))
     }
 
     #[test]
@@ -543,7 +541,7 @@ mod tests {
         let dir = std::env::var("MIDULIVE_CHAT_PNG").expect("MIDULIVE_CHAT_PNG");
         for (name, preset) in ChatFeed::PRESETS {
             let style = ChatFeed::default().with_preset(preset);
-            let column = objc2::rc::autoreleasepool(|_| build(style.clone(), (538, 648), &[], false, None, Vec::new()));
+            let column = platform::autoreleasepool(|_| build(style.clone(), (538, 648), &[], false, None, Vec::new()));
             platform::ci::write_png(column.buffer.as_ref().unwrap(), &format!("{dir}/{name}.png")).unwrap();
         }
         let style = ChatFeed::default();

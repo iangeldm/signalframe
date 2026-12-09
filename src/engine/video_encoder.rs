@@ -1,12 +1,13 @@
-//! Codificador de vídeo con VideoToolbox (H.264 / HEVC, hardware o software).
+//! Codificador de vídeo con Media Foundation (H.264 / HEVC, hardware o software).
 
 use super::flv::{self, MediaPacket};
 use super::sys::{BufferPool, ColorMatrix, PixelBuffer, as_cfdict, dict, set_bool};
 use crate::config::{EncoderKind, H264Profile, RateControl};
 use anyhow::{Result, bail};
-use objc2_core_foundation::{CFArray, CFBoolean, CFNumber, CFType};
-use objc2_core_media::{CMSampleBuffer, CMTime, CMTimeFlags, kCMVideoCodecType_H264, kCMVideoCodecType_HEVC};
-use objc2_core_video::kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+use platform::cf::{CFArray, CFBoolean, CFNumber, CFType};
+use platform::cm::{CMSampleBuffer, CMTime, CMTimeFlags};
+use platform::vt::{kCMVideoCodecType_H264, kCMVideoCodecType_HEVC};
+use platform::cv::kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
 use parking_lot::Mutex;
 use platform::cm::SampleBufferExt;
 use platform::consts::*;
@@ -27,7 +28,7 @@ pub struct VideoEncoderConfig {
     pub rate_control: RateControl,
     /// `true` en directo (baja latencia); `false` en grabación local (más margen de calidad).
     pub real_time: bool,
-    /// Calidad constante (0.0..=1.0) en VideoToolbox: cuando se indica, reemplaza
+    /// Calidad constante (0.0..=1.0) en Media Foundation: cuando se indica, reemplaza
     /// CBR/ABR para mantener un QP bajo constante incluso en pantallas estáticas.
     pub quality: Option<f32>,
 }
@@ -135,7 +136,7 @@ impl KeyframeClock {
     }
 }
 
-/// Lo que comparte el callback de VideoToolbox con el codificador.
+/// Lo que comparte el callback de Media Foundation con el codificador.
 struct CallbackCtx {
     sink: PacketSink,
     hevc: bool,
@@ -147,18 +148,18 @@ struct CallbackCtx {
     /// Sesión vigente: lo que entregue una sesión ya sustituida se descarta
     /// (iría detrás del keyframe de la nueva con tiempos anteriores).
     generation: AtomicU64,
-    /// Errores seguidos que devuelve VideoToolbox en el callback.
+    /// Errores seguidos que devuelve Media Foundation en el callback.
     failing: AtomicU32,
     /// Última vez (`sys::now_ns`) que la sesión vigente llamó al callback.
     last_output_ns: AtomicU64,
 }
 
-/// La sesión de VideoToolbox en uso y lo que se averiguó al crearla.
+/// La sesión de Media Foundation en uso y lo que se averiguó al crearla.
 struct Live {
     session: Arc<CompressionSession>,
     /// La sesión acepta `ConstantBitRate` (si no, va por bitrate medio con límites).
     cbr: bool,
-    /// VideoToolbox confirma que codifica el chip (`None`: no lo informa).
+    /// Media Foundation confirma que codifica el chip (`None`: no lo informa).
     hardware: Option<bool>,
 }
 
@@ -174,7 +175,7 @@ pub struct VideoEncoder {
 struct Shared {
     live: Mutex<Live>,
     keyframes: Arc<KeyframeClock>,
-    /// Envíos seguidos que VideoToolbox ha rechazado.
+    /// Envíos seguidos que Media Foundation ha rechazado.
     rejected: AtomicU32,
     /// Hay un hilo creando la sesión de reemplazo.
     rebuilding: AtomicBool,
@@ -190,7 +191,7 @@ struct Shared {
     stall_from_ns: AtomicU64,
 }
 
-/// `kVTInvalidSessionErr`: la sesión ya no sirve (p. ej. el sistema reinició el Media Engine).
+/// `kVTInvalidSessionErr`: la sesión ya no sirve (p. ej. el sistema reinició el codificador de la GPU).
 const INVALID_SESSION: i32 = -12903;
 /// `kVTVideoEncoderMalfunctionErr`.
 const ENCODER_MALFUNCTION: i32 = -12911;
@@ -230,7 +231,7 @@ fn set_average(s: &CompressionSession, bps: i32, rate_control: RateControl, real
     ok
 }
 
-/// Lo que VideoToolbox dice que usa de verdad la sesión.
+/// Lo que Media Foundation dice que usa de verdad la sesión.
 fn using_hardware(s: &CompressionSession) -> Option<bool> {
     let value = s.get(kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder())?;
     value.downcast_ref::<CFBoolean>().map(|b| b.as_bool())
@@ -269,8 +270,8 @@ fn open_session(cfg: &VideoEncoderConfig, input_size: (u32, u32), kbps: u32, ctx
         Err(status) => bail!(
             "{}",
             trf!(
-                "No se pudo crear el codificador {} (VideoToolbox {status})",
-                "Could not create the {} encoder (VideoToolbox {status})",
+                "No se pudo crear el codificador {} (Media Foundation {status})",
+                "Could not create the {} encoder (Media Foundation {status})",
                 cfg.kind.label()
             )
         ),
@@ -279,7 +280,7 @@ fn open_session(cfg: &VideoEncoderConfig, input_size: (u32, u32), kbps: u32, ctx
     let bps = (u64::from(kbps.clamp(100, 500_000)) * 1000).min(i32::MAX as u64) as i32;
     let fps = cfg.fps.clamp(1, 1000) as i32;
     s.set(kVTCompressionPropertyKey_RealTime(), CFBoolean::new(cfg.real_time));
-    // Evita que VideoToolbox sacrifique nitidez por velocidad o ahorro de energía.
+    // Evita que Media Foundation sacrifique nitidez por velocidad o ahorro de energía.
     s.set(kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality(), CFBoolean::new(false));
     s.set(kVTCompressionPropertyKey_MaximizePowerEfficiency(), CFBoolean::new(false));
     s.set(kVTCompressionPropertyKey_AllowFrameReordering(), CFBoolean::new(false));
@@ -298,14 +299,14 @@ fn open_session(cfg: &VideoEncoderConfig, input_size: (u32, u32), kbps: u32, ctx
     }
     s.set(kVTCompressionPropertyKey_ExpectedFrameRate(), &CFNumber::new_i32(fps));
     // Los keyframes los pide `VideoEncoder::keyframe_at` en ticks del lienzo.
-    // VideoToolbox sólo pone uno si pasa un segundo más sin ninguno (p. ej. si
+    // Media Foundation sólo pone uno si pasa un segundo más sin ninguno (p. ej. si
     // el lienzo deja de componer un rato): con su propia cuenta, cada calidad
     // lo pondría en un frame distinto o repetiría el nuestro un frame antes.
     let key_sec = cfg.keyframe_sec.clamp(1, 10) as i32 + 1;
     s.set(kVTCompressionPropertyKey_MaxKeyFrameInterval(), &CFNumber::new_i32(fps * key_sec));
     s.set(kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration(), &CFNumber::new_f64(key_sec as f64));
     s.set(kVTCompressionPropertyKey_ColorPrimaries(), kCVImageBufferColorPrimaries_ITU_R_709_2());
-    // Coincide con los buffers del compositor (sRGB) para que VideoToolbox no
+    // Coincide con los buffers del compositor (sRGB) para que Media Foundation no
     // aplique una conversión de transferencia y QuickTime conserve el contraste original.
     s.set(kVTCompressionPropertyKey_TransferFunction(), kCVImageBufferTransferFunction_sRGB());
     s.set(kVTCompressionPropertyKey_YCbCrMatrix(), kCVImageBufferYCbCrMatrix_ITU_R_709_2());
@@ -322,13 +323,13 @@ fn open_session(cfg: &VideoEncoderConfig, input_size: (u32, u32), kbps: u32, ctx
     s.prepare();
     let hardware = using_hardware(s);
     if cfg.kind != EncoderKind::H264Software && hardware == Some(false) {
-        log::warn!("VideoToolbox: {} no usa el codificador por hardware", cfg.kind.label());
+        log::warn!("Media Foundation: {} no usa el codificador por hardware", cfg.kind.label());
     }
     let ready = trace_timings.then(std::time::Instant::now);
     warm_up(s, input_size, fps);
     if let (Some(start), Some(ready)) = (start, ready) {
         log::info!(
-            "VideoToolbox {}×{}: preparar={:.2} ms precalentar={:.2} ms",
+            "Media Foundation {}×{}: preparar={:.2} ms precalentar={:.2} ms",
             cfg.width,
             cfg.height,
             ready.saturating_duration_since(start).as_secs_f64() * 1000.0,
@@ -357,7 +358,7 @@ impl VideoEncoder {
     }
 
     /// Codificador cuyos paquetes van a la pista `track` de una conexión
-    /// multipista. Acepta frames de cualquier tamaño: VideoToolbox los escala
+    /// multipista. Acepta frames de cualquier tamaño: Media Foundation los escala
     /// al de la sesión (así cada calidad sale del mismo frame compuesto).
     pub fn new_track(cfg: &VideoEncoderConfig, track: u8, input_size: (u32, u32), sink: PacketSink) -> Result<Self> {
         Self::new_in_group(cfg, track, input_size, sink, KeyframeClock::new())
@@ -406,7 +407,7 @@ impl VideoEncoder {
         })
     }
 
-    /// ¿Codifica el chip? (`None`: VideoToolbox no lo informa).
+    /// ¿Codifica el chip? (`None`: Media Foundation no lo informa).
     pub fn hardware(&self) -> Option<bool> {
         match self.shared.hardware.load(Ordering::Relaxed) {
             0 => None,
@@ -420,7 +421,7 @@ impl VideoEncoder {
     }
 
     /// Cambia el bitrate sin reiniciar la sesión (bitrate dinámico).
-    /// Suelta el cerrojo antes de llamar a VideoToolbox para no frenar `encode`.
+    /// Suelta el cerrojo antes de llamar a Media Foundation para no frenar `encode`.
     pub fn set_bitrate(&self, kbps: u32) -> bool {
         let kbps = kbps.clamp(100, 500_000);
         let bps = (u64::from(kbps) * 1000).min(i32::MAX as u64) as i32;
@@ -468,7 +469,7 @@ impl VideoEncoder {
             d
         });
         let session = shared.live.lock().session.clone();
-        let status = session.encode(&frame.0, pts, duration, props.as_ref().map(as_cfdict));
+        let status = session.encode(frame, pts, duration, props.as_ref().map(as_cfdict));
         let stalled = status == 0 && self.output_stalled();
         let rejected = if status == 0 {
             shared.rejected.store(0, Ordering::Relaxed);
@@ -501,7 +502,7 @@ impl VideoEncoder {
     /// Si la sesión ya no codifica, por qué.
     fn lost(&self, status: i32, rejected: u32, stalled: bool) -> Option<String> {
         if matches!(status, INVALID_SESSION | ENCODER_MALFUNCTION) {
-            return Some(format!("VideoToolbox {status}"));
+            return Some(format!("Media Foundation {status}"));
         }
         if stalled {
             return Some(format!("sin salida en {} s", OUTPUT_STALL_NS / 1_000_000_000));
@@ -510,7 +511,7 @@ impl VideoEncoder {
         // saturado responde tarde, pero responde: no es motivo para recrearla.
         let limit = self.cfg.fps.max(10);
         if rejected >= limit {
-            return Some(format!("{rejected} envíos rechazados (VideoToolbox {status})"));
+            return Some(format!("{rejected} envíos rechazados (Media Foundation {status})"));
         }
         let failing = self.ctx.failing.load(Ordering::Relaxed);
         (failing >= limit).then(|| format!("{failing} frames seguidos con error"))
@@ -538,7 +539,7 @@ impl VideoEncoder {
         let kbps = self.bitrate_kbps();
         let rebuild = move || {
             platform::process::set_thread_qos(platform::process::ThreadQos::UserInitiated);
-            let opened = objc2::rc::autoreleasepool(|_| open_session(&cfg, input_size, kbps, &ctx));
+            let opened = platform::autoreleasepool(|_| open_session(&cfg, input_size, kbps, &ctx));
             match opened {
                 Ok(opened) => {
                     let old = install(&shared, &ctx, opened);
@@ -572,7 +573,7 @@ impl VideoEncoder {
         self.ctx.failed.load(Ordering::Relaxed)
     }
 
-    /// Veces que se ha recreado la sesión de VideoToolbox.
+    /// Veces que se ha recreado la sesión de Media Foundation.
     #[cfg(test)]
     fn rebuilds(&self) -> u64 {
         self.shared.rebuilds.load(Ordering::Relaxed)
@@ -585,26 +586,26 @@ impl VideoEncoder {
     }
 }
 
-/// El primer envío puede inicializar el Media Engine incluso después de
-/// PrepareToEncodeFrames. Lo hacemos antes de publicar la sesión al compositor.
+/// El primer envío puede inicializar el codificador de la GPU incluso después de
+/// prepararlo. Lo hacemos antes de publicar la sesión al compositor.
 fn warm_up(session: &CompressionSession, (w, h): (u32, u32), fps: i32) {
     let frame = BufferPool::new(w, h, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, ColorMatrix::Bt709)
         .and_then(|pool| pool.next());
     let Some(frame) = frame else {
-        log::warn!("No se pudo reservar el frame de precalentamiento de VideoToolbox");
+        log::warn!("No se pudo reservar el frame de precalentamiento de Media Foundation");
         return;
     };
     // Precede a cualquier PTS real; su salida no llega al callback. El primer
     // envío real seguirá forzando un keyframe.
     let pts = CMTime { value: -1, timescale: fps, flags: CMTimeFlags::Valid, epoch: 0 };
     let duration = CMTime { value: 1, ..pts };
-    let status = session.warm_up(&frame.0, pts, duration);
+    let status = session.warm_up(&frame, pts, duration);
     if status != 0 {
-        log::warn!("VideoToolbox no pudo precalentar el codificador ({status})");
+        log::warn!("Media Foundation no pudo precalentar el codificador ({status})");
     }
 }
 
-/// Cada muestra codificada (o fallida) de VideoToolbox.
+/// Cada muestra codificada (o fallida) de Media Foundation.
 fn on_output(ctx: &CallbackCtx, generation: u64, sample: Result<&CMSampleBuffer, i32>) {
     if ctx.generation.load(Ordering::Acquire) != generation {
         return;
@@ -615,7 +616,7 @@ fn on_output(ctx: &CallbackCtx, generation: u64, sample: Result<&CMSampleBuffer,
         Ok(sample) => sample,
         Err(status) => {
             ctx.failed.fetch_add(1, Ordering::Relaxed);
-            // Estado 0 sin muestra: VideoToolbox descartó el frame (no es un fallo de la sesión).
+            // Estado 0 sin muestra: Media Foundation descartó el frame (no es un fallo de la sesión).
             if status != 0 {
                 ctx.failing.fetch_add(1, Ordering::Relaxed);
             }

@@ -4,8 +4,8 @@
 
 use super::audio::{AudioInput, BLOCK_FRAMES, SAMPLE_RATE};
 use super::capture::FrameSlot;
-use objc2::rc::autoreleasepool;
-use objc2_core_media::CMSampleBuffer;
+use platform::autoreleasepool;
+use platform::cm::CMSampleBuffer;
 use platform::av::{Asset, Reader};
 use platform::cm::{SampleBufferExt, seconds};
 use std::sync::Arc;

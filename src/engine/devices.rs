@@ -1,15 +1,11 @@
-//! Captura nativa: ScreenCaptureKit (pantalla, ventanas, audio del sistema)
-//! y AVFoundation (cámaras y micrófonos).
+//! Captura nativa: Windows.Graphics.Capture (pantalla, ventanas), WASAPI (audio
+//! del sistema y micrófonos) y Media Foundation (cámaras).
 
 use super::audio::{AudioInput, SAMPLE_RATE};
 use super::capture::FrameSlot;
 use crate::config::VideoSettings;
-use objc2::MainThreadMarker;
-use objc2_app_kit::NSScreen;
-use objc2_core_graphics::{CGMainDisplayID, CGPreflightScreenCaptureAccess, CGRequestScreenCaptureAccess};
-use objc2_core_media::{CMClock, CMSampleBuffer, CMTime, CMTimeFlags};
-use objc2_core_video::{kCVPixelFormatType_32BGRA, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange};
-use objc2_foundation::{NSNumber, NSString};
+use platform::cm::{CMClock, CMSampleBuffer, CMTime, CMTimeFlags};
+use platform::cv::{kCVPixelFormatType_32BGRA, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange};
 use parking_lot::Mutex;
 use platform::capture::{
     CaptureSession, Permission, SampleHandler, ScreenStream, Shareable, StreamOptions, StreamTarget,
@@ -73,7 +69,7 @@ fn capture_deadline(received: Instant, age_secs: f64, earliest: Instant) -> Inst
 /// Huecos de silencio que se repiten al compás del búfer del dispositivo de salida.
 ///
 /// Con la captura abierta un rato, si una app cambia el búfer de la salida (Helium
-/// lo hace al reproducir), macOS entrega el sonido del ordenador con 1-2 ms de
+/// lo hace al reproducir), el sistema entrega el sonido del ordenador con 1-2 ms de
 /// ceros en cada ciclo (512 o 1024 muestras) y suena como una interferencia.
 /// Reproducido a los 19 minutos; una captura recién abierta sale limpia.
 #[derive(Default)]
@@ -127,7 +123,7 @@ impl PeriodicGaps {
     }
 }
 
-/// Lo que el hilo que vigila una captura de ScreenCaptureKit sabe de ella.
+/// Lo que el hilo que vigila una captura de Windows.Graphics.Capture sabe de ella.
 #[derive(Default)]
 struct ScreenHealth {
     /// Última llamada (`sys::now_ns`), traiga imagen o no: con la pantalla
@@ -158,14 +154,14 @@ impl ScreenHealth {
 struct Sink {
     slot: Option<Arc<FrameSlot>>,
     audio: Option<Arc<AudioInput>>,
-    /// Cuándo llegó la última muestra (`sys::now_ns`) en capturas AVFoundation.
+    /// Cuándo llegó la última muestra (`sys::now_ns`) en capturas de cámara y micrófono.
     seen: Option<Arc<AtomicU64>>,
     /// La captura se ha cerrado: lo que entregue mientras se detiene ya no
     /// cuenta (si no, se mezclaría con la que la sustituye).
     cancelled: Arc<AtomicBool>,
     /// Fallo simulado: desde este instante el dispositivo «deja de entregar».
     stall_at: Option<Instant>,
-    /// Sólo en capturas de ScreenCaptureKit.
+    /// Sólo en capturas de Windows.Graphics.Capture.
     health: Option<Arc<ScreenHealth>>,
 }
 
@@ -188,7 +184,7 @@ impl SampleHandler for Sink {
             return;
         }
         self.mark_alive();
-        // Los frames "idle" de ScreenCaptureKit no traen imagen: se ignoran.
+        // Los frames "idle" de Windows.Graphics.Capture no traen imagen: se ignoran.
         let image = sample.image();
         if debug_capture() {
             eprintln!("[captura] muestra de vídeo, con imagen: {}", image.is_some());
@@ -270,13 +266,14 @@ fn push_audio_sample(sample: &CMSampleBuffer, input: &AudioInput, at: Instant) {
 
 // ---------- Permisos ----------
 
+/// En Windows capturar la pantalla no necesita permiso.
 pub fn screen_permission() -> bool {
-    CGPreflightScreenCaptureAccess()
+    true
 }
 
-/// Muestra el diálogo del sistema (sólo la primera vez).
+/// En Windows no hay diálogo que mostrar.
 pub fn request_screen_permission() -> bool {
-    CGRequestScreenCaptureAccess()
+    true
 }
 
 /// Ejecuta `then(true)` cuando hay permiso de cámara/micrófono (pidiéndolo si hace falta).
@@ -285,7 +282,7 @@ fn with_av_permission(video: bool, then: impl Fn(bool) + Send + 'static) {
         Permission::Authorized => then(true),
         Permission::NotDetermined => {
             log::info!(
-                "Solicitando permiso de {} (responde al diálogo de macOS)",
+                "Falta el permiso de {} (actívalo en Configuración de Windows → Privacidad)",
                 if video { "cámara" } else { "micrófono" }
             );
             platform::capture::request_permission(video, then);
@@ -299,7 +296,7 @@ fn with_av_permission(video: bool, then: impl Fn(bool) + Send + 'static) {
 #[derive(Clone, Debug, PartialEq)]
 pub struct DisplayInfo {
     pub id: u32,
-    /// Vacío si macOS no lo da.
+    /// Vacío si Windows no lo da.
     pub uuid: String,
     pub width: u32,
     pub height: u32,
@@ -365,25 +362,15 @@ pub fn list_shareable() -> ShareableContent {
     rx.recv_timeout(Duration::from_secs(3)).unwrap_or_default()
 }
 
-/// Nombre que macOS da a cada pantalla («Pantalla integrada», «DELL U2723QE»…) por
-/// `CGDirectDisplayID`. AppKit sólo se consulta en el hilo principal; fuera de él, vacío.
+/// Nombre que Windows da a cada pantalla («Pantalla integrada», «DELL U2723QE»…)
+/// por identificador.
 pub fn display_names() -> HashMap<u32, String> {
-    let Some(mtm) = MainThreadMarker::new() else { return HashMap::new() };
-    objc2::rc::autoreleasepool(|_| {
-        let key = NSString::from_str("NSScreenNumber");
-        NSScreen::screens(mtm)
-            .iter()
-            .filter_map(|screen| {
-                let number = screen.deviceDescription().objectForKey(&key)?.downcast::<NSNumber>().ok()?;
-                Some((number.unsignedIntValue(), screen.localizedName().to_string()))
-            })
-            .collect()
-    })
+    platform::cg::display_names()
 }
 
-/// Pantalla principal (la de la barra de menús).
+/// Pantalla principal (la de la barra de tareas).
 pub fn main_display_id() -> u32 {
-    CGMainDisplayID()
+    platform::cg::main_display().unwrap_or(0)
 }
 
 fn to_info(device: platform::capture::Device) -> DeviceInfo {
@@ -398,7 +385,7 @@ pub fn list_microphones() -> Vec<DeviceInfo> {
     platform::capture::list_devices(false).into_iter().map(to_info).collect()
 }
 
-/// Micrófono que usa el sistema por defecto (el de Ajustes del Sistema → Sonido).
+/// Micrófono que usa el sistema por defecto (el de Configuración → Sistema → Sonido).
 pub fn default_microphone() -> Option<DeviceInfo> {
     platform::capture::default_device(false).map(to_info)
 }
@@ -480,7 +467,7 @@ fn frame_interval(fps: u32, active: bool) -> CMTime {
     CMTime { value, timescale, flags: CMTimeFlags::Valid, epoch: 0 }
 }
 
-/// Sin ninguna llamada de ScreenCaptureKit (ni siquiera sin imagen) durante
+/// Sin ninguna llamada de Windows.Graphics.Capture (ni siquiera sin imagen) durante
 /// este tiempo, mientras se usan sus frames, la captura está colgada.
 const SCREEN_SILENCE: Duration = Duration::from_secs(3);
 
@@ -739,14 +726,14 @@ impl AvCapture {
                 if cancelled.load(Ordering::Relaxed) {
                     return;
                 }
-                // Este hilo vive lo que la captura: sin pool, lo que AVFoundation
+                // Este hilo vive lo que la captura: sin pool, lo que Media Foundation
                 // autolibera al configurar, arrancar o parar no se liberaría hasta el final.
                 static CAMERA_STALL: AtomicBool = AtomicBool::new(false);
                 static MIC_STALL: AtomicBool = AtomicBool::new(false);
                 let stall = if video { take_fault("camera-stall", &CAMERA_STALL) } else { take_fault("mic-stall", &MIC_STALL) };
                 let stall_at = stall.map(|after| Instant::now() + after);
                 let sink = Arc::new(Sink { slot, audio, seen: Some(seen.clone()), cancelled: cancelled.clone(), stall_at, health: None });
-                let session = objc2::rc::autoreleasepool(|_| {
+                let session = platform::autoreleasepool(|_| {
                     CaptureSession::build(
                         video,
                         canvas,

@@ -730,8 +730,8 @@ impl SettingsView {
                     .text_xs()
                     .text_color(theme.muted_foreground)
                     .child(tr(
-                        "Las claves se guardan sólo en este Mac (archivo con permisos 600).",
-                        "Keys are stored only on this Mac (file with 600 permissions).",
+                        "Las claves se guardan sólo en este equipo (en tu carpeta de usuario).",
+                        "Keys are stored only on this computer (in your user folder).",
                     )),
             )
     }
@@ -1012,8 +1012,8 @@ impl SettingsView {
             .child(field(
                 tr("Audio del sistema", "System audio"),
                 Some(tr(
-                    "Captura lo que suena en el Mac (requiere el permiso de grabación de pantalla). El audio de Midulive se excluye.",
-                    "Captures what plays on the Mac (needs the screen recording permission). Midulive's own audio is left out.",
+                    "Captura lo que suena en el equipo. El audio de Midulive se excluye (en Windows 11).",
+                    "Captures what plays on the computer. Midulive's own audio is left out (on Windows 11).",
                 )),
                 Switch::new("system-enabled").checked(audio.system_enabled).on_change(on(main, |m, on: &bool, _, cx| {
                     m.config.audio.system_enabled = *on;
@@ -1054,7 +1054,7 @@ impl SettingsView {
                 .detach();
             },
         ));
-        let reveal = Button::new("reveal-dir").ghost().small().icon(IconName::FolderOpen).tooltip(tr("Abrir en Finder", "Open in Finder")).on_click(
+        let reveal = Button::new("reveal-dir").ghost().small().icon(IconName::FolderOpen).tooltip(tr("Abrir en el Explorador", "Open in File Explorer")).on_click(
             on(&main, |m, _: &ClickEvent, _, cx| cx.open_with_system(std::path::Path::new(&m.config.output.record_dir))),
         );
         let app: &App = cx;
@@ -1203,8 +1203,8 @@ impl SettingsView {
             .when(missing_permission, |el| {
                 el.child(notice(
                     tr(
-                        "Falta el permiso de Accesibilidad: actívalo para Midulive en Ajustes del Sistema → Privacidad y seguridad → Accesibilidad.",
-                        "Accessibility permission missing: turn it on for Midulive in System Settings → Privacy & Security → Accessibility.",
+                        "Windows no deja capturar los botones del ratón: reinicia Midulive.",
+                        "Windows is not letting Midulive capture the mouse buttons: restart Midulive.",
                     ),
                     cx,
                 ))
@@ -1248,7 +1248,7 @@ impl SettingsView {
     }
 }
 
-/// Nombre de un botón del ratón por su `buttonNumber` de macOS.
+/// Nombre de un botón del ratón por su número (la numeración de macOS, que guarda la configuración).
 fn mouse_button_name(button: i64) -> String {
     match button {
         2 => tr("Rueda (clic central)", "Wheel (middle click)").into(),

@@ -1,165 +1,78 @@
-//! CoreImage: imágenes de archivo, texto, rasterizado y PNG.
+//! Imágenes de archivo y PNG (lo que hacía CoreImage en la versión de macOS).
 
-use crate::cf::nsdict;
-use crate::cv::{PixelBuffer, PixelBufferMut};
-use objc2::rc::{Retained, autoreleasepool};
-use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2_core_foundation::{CGAffineTransform, CGRect};
-use objc2_core_graphics::CGColorSpace;
-use objc2_core_image::{
-    CIColor, CIContext, CIFilter, CIImage, CIVector, kCIContextCacheIntermediates, kCIFormatRGBA8,
-};
-use objc2_foundation::{NSAttributedString, NSDictionary, NSNumber, NSObjectNSKeyValueCoding, NSString, NSURL, ns_string};
-use objc2_metal::MTLDevice;
-use std::sync::Mutex;
+use crate::cg::CGImage;
+use crate::cv::{PixelBuffer, kCVPixelFormatType_32BGRA, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange};
 
-/// Operaciones seguras de `CIImage`.
-pub trait ImageExt {
-    /// Caja de la imagen.
-    fn bounds(&self) -> CGRect;
-    /// La imagen desplazada.
-    fn translated(&self, tx: f64, ty: f64) -> Retained<CIImage>;
-    /// La imagen compuesta sobre `dest`.
-    fn over(&self, dest: &CIImage) -> Retained<CIImage>;
-    /// La imagen recortada a `rect`.
-    fn cropped(&self, rect: CGRect) -> Retained<CIImage>;
+/// Imagen de un archivo (PNG, JPEG, WebP, BMP, GIF, TIFF…).
+pub fn load(path: &str) -> Option<CGImage> {
+    crate::cg::load_image(path)
 }
 
-impl ImageExt for CIImage {
-    fn bounds(&self) -> CGRect {
-        // SAFETY: imagen válida; sólo lee.
-        unsafe { self.extent() }
-    }
-
-    fn translated(&self, tx: f64, ty: f64) -> Retained<CIImage> {
-        let transform = CGAffineTransform { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx, ty };
-        // SAFETY: imagen válida; crea una imagen nueva.
-        unsafe { self.imageByApplyingTransform(transform) }
-    }
-
-    fn over(&self, dest: &CIImage) -> Retained<CIImage> {
-        // SAFETY: imágenes válidas; crea una imagen nueva.
-        unsafe { self.imageByCompositingOverImage(dest) }
-    }
-
-    fn cropped(&self, rect: CGRect) -> Retained<CIImage> {
-        // SAFETY: imagen válida; crea una imagen nueva.
-        unsafe { self.imageByCroppingToRect(rect) }
-    }
-}
-
-/// Imagen de un archivo (PNG, JPEG, HEIC…).
-pub fn load(path: &str) -> Option<Retained<CIImage>> {
-    if path.is_empty() {
-        return None;
-    }
-    autoreleasepool(|_| {
-        let url = NSURL::fileURLWithPath_isDirectory(&NSString::from_str(path), false);
-        // SAFETY: URL no nula de archivo.
-        unsafe { CIImage::imageWithContentsOfURL(&url) }
-    })
-}
-
-/// Texto con atributos como imagen (`CIAttributedTextImageGenerator`, escala 1).
-pub fn text_image(text: &NSAttributedString) -> Option<Retained<CIImage>> {
-    autoreleasepool(|_| {
-        // SAFETY: filtro integrado; los valores tienen los tipos que documenta
-        // (NSAttributedString y NSNumber).
-        unsafe {
-            let filter = CIFilter::filterWithName(ns_string!("CIAttributedTextImageGenerator"))?;
-            filter.setValue_forKey(Some(text), ns_string!("inputText"));
-            filter.setValue_forKey(Some(&NSNumber::new_f64(1.0)), ns_string!("inputScaleFactor"));
-            filter.outputImage()
-        }
-    })
-}
-
-/// Rectángulo redondeado de color sRGB (`CIRoundedRectangleGenerator`).
-pub fn rounded_rect(rect: CGRect, radius: f64, [r, g, b, a]: [f64; 4]) -> Option<Retained<CIImage>> {
-    autoreleasepool(|_| {
-        // SAFETY: filtro integrado; los valores tienen los tipos que documenta
-        // (CIVector, NSNumber y CIColor).
-        unsafe {
-            let fill = CIColor::colorWithRed_green_blue_alpha(r, g, b, a);
-            let filter = CIFilter::filterWithName(ns_string!("CIRoundedRectangleGenerator"))?;
-            filter.setValue_forKey(Some(&CIVector::vectorWithCGRect(rect)), ns_string!("inputExtent"));
-            filter.setValue_forKey(Some(&NSNumber::new_f64(radius)), ns_string!("inputRadius"));
-            filter.setValue_forKey(Some(&fill), ns_string!("inputColor"));
-            filter.outputImage()
-        }
-    })
-}
-
-struct SharedContext(u64, Retained<CIContext>);
-
-// SAFETY: Apple documenta `CIContext` como inmutable y thread-safe entre hilos.
-unsafe impl Send for SharedContext {}
-
-/// Un único `CIContext` por dispositivo Metal compartido entre todos los hilos
-/// de carga de imágenes (crearlo cuesta ~20 ms y ~25 MB por instancia).
-static CONTEXT: Mutex<Option<SharedContext>> = Mutex::new(None);
-
-/// Dibuja `bounds` de `image` en `target` sobre `device`. Se desactiva la caché
-/// de intermedios y se drena el pool antes de `clearCaches` para no retener VRAM.
-pub fn render(
-    device: &ProtocolObject<dyn MTLDevice>,
-    image: &CIImage,
-    target: &mut PixelBufferMut,
-    bounds: CGRect,
-    color_space: &CGColorSpace,
-) {
-    let key = device.registryID();
-    let ctx = {
-        let mut guard = CONTEXT.lock().unwrap_or_else(|e| e.into_inner());
-        match &*guard {
-            Some(SharedContext(device_key, ctx)) if *device_key == key => ctx.clone(),
-            _ => {
-                let ctx = autoreleasepool(|_| {
-                    // SAFETY: `kCIContextCacheIntermediates` es una clave NSString constante
-                    // con valor booleano; el dispositivo Metal es válido.
-                    unsafe {
-                        let no_cache = NSNumber::new_bool(false);
-                        let opts = nsdict(&[(kCIContextCacheIntermediates, &no_cache as &AnyObject)]);
-                        CIContext::contextWithMTLDevice_options(device, Some(&opts))
-                    }
-                });
-                *guard = Some(SharedContext(key, ctx.clone()));
-                ctx
+/// Un frame (NV12, BGRA o R8) como RGBA sin premultiplicar.
+pub fn to_rgba(frame: &PixelBuffer) -> Option<(u32, u32, Vec<u8>)> {
+    let (w, h) = (frame.width(), frame.height());
+    let lock = frame.lock_read()?;
+    let mut rgba = vec![0u8; w * h * 4];
+    let format = frame.pixel_format();
+    if format == kCVPixelFormatType_32BGRA {
+        let plane = lock.plane(0)?;
+        for y in 0..h {
+            let row = plane.row(y, w * 4);
+            for x in 0..w.min(row.len() / 4) {
+                let [b, g, r, a] = [row[x * 4], row[x * 4 + 1], row[x * 4 + 2], row[x * 4 + 3]];
+                let un = |c: u8| if a == 0 { 0 } else { ((c as u32 * 255 + a as u32 / 2) / a as u32).min(255) as u8 };
+                rgba[(y * w + x) * 4..][..4].copy_from_slice(&[un(r), un(g), un(b), a]);
             }
         }
-    };
-    autoreleasepool(|_| {
-        // SAFETY: contexto, imagen y buffer válidos; el buffer es único
-        // (`PixelBufferMut`) y CoreImage termina de escribirlo antes de volver.
-        unsafe {
-            ctx.render_toCVPixelBuffer_bounds_colorSpace(image, target.raw(), bounds, Some(color_space));
+    } else if frame.is_planar() {
+        let (luma, chroma) = (lock.plane(0)?, lock.plane(1)?);
+        let video = format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+        let bt601 = frame.is_bt601();
+        for y in 0..h {
+            for x in 0..w {
+                let yv = luma.data[y * luma.stride + x] as f32;
+                let c = (y / 2) * chroma.stride + (x / 2) * 2;
+                let (cb, cr) = (chroma.data[c] as f32, chroma.data[c + 1] as f32);
+                let (yv, cb, cr) = if video {
+                    ((yv - 16.0) * 255.0 / 219.0, (cb - 128.0) * 255.0 / 224.0, (cr - 128.0) * 255.0 / 224.0)
+                } else {
+                    (yv, cb - 128.0, cr - 128.0)
+                };
+                let (r, g, b) = if bt601 {
+                    (yv + 1.402 * cr, yv - 0.3441 * cb - 0.7141 * cr, yv + 1.772 * cb)
+                } else {
+                    (yv + 1.5748 * cr, yv - 0.1873 * cb - 0.4681 * cr, yv + 1.8556 * cb)
+                };
+                let px = |v: f32| v.round().clamp(0.0, 255.0) as u8;
+                rgba[(y * w + x) * 4..][..4].copy_from_slice(&[px(r), px(g), px(b), 255]);
+            }
         }
-    });
-    // SAFETY: contexto válido; tras drenar el pool interior se sueltan las cachés.
-    autoreleasepool(|_| unsafe { ctx.clearCaches() });
+    } else {
+        let plane = lock.plane(0)?;
+        for y in 0..h {
+            for x in 0..w {
+                let v = plane.data[y * plane.stride + x];
+                rgba[(y * w + x) * 4..][..4].copy_from_slice(&[v, v, v, 255]);
+            }
+        }
+    }
+    Some((w as u32, h as u32, rgba))
 }
 
-/// Guarda un frame (NV12 o BGRA) como PNG.
+/// Un frame como BGRA opaco o sin premultiplicar (lo que pinta la interfaz).
+pub fn to_bgra(frame: &PixelBuffer) -> Option<(u32, u32, Vec<u8>)> {
+    let (w, h, mut data) = to_rgba(frame)?;
+    for px in data.chunks_exact_mut(4) {
+        px.swap(0, 2);
+    }
+    Some((w, h, data))
+}
+
+/// Guarda un frame (NV12, BGRA o R8) como PNG.
 pub fn write_png(frame: &PixelBuffer, path: &str) -> Result<(), String> {
     if path.is_empty() {
         return Err("ruta vacía".into());
     }
-    autoreleasepool(|_| {
-        let space = CGColorSpace::new_device_rgb().ok_or("sin espacio de color")?;
-        let url = NSURL::fileURLWithPath_isDirectory(&NSString::from_str(path), false);
-        // SAFETY: imagen, contexto, URL y espacio de color válidos; formato constante
-        // del framework y opciones vacías.
-        unsafe {
-            let image = CIImage::imageWithCVPixelBuffer(&frame.0);
-            let ctx = CIContext::new();
-            ctx.writePNGRepresentationOfImage_toURL_format_colorSpace_options_error(
-                &image,
-                &url,
-                kCIFormatRGBA8,
-                &space,
-                &NSDictionary::new(),
-            )
-            .map_err(|e| e.localizedDescription().to_string())
-        }
-    })
+    let (w, h, rgba) = to_rgba(frame).ok_or("no se pudo leer el frame")?;
+    image::save_buffer(path, &rgba, w, h, image::ColorType::Rgba8).map_err(|e| e.to_string())
 }

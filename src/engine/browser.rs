@@ -1,19 +1,17 @@
-//! Fuente de navegador: una página web (WKWebView) en una ventana fuera de
-//! pantalla de la que se toman instantáneas a los fps de la fuente.
+//! Fuente de navegador: una página web (WebView2) fuera de pantalla de la que
+//! se toman instantáneas a los fps de la fuente.
 //!
 //! Sólo existe mientras alguna escena que se ve la usa (la sesión de captura se
 //! crea y se suelta como las demás) y sólo se capturan instantáneas mientras
 //! algo consume frames: el preview está visible o hay emisión o grabación.
-//! WebKit sólo se puede usar en el hilo principal: todo lo que toca la página
-//! pasa por la cola principal de GCD.
+//! El navegador sólo se puede usar desde el hilo que lo creó: todo lo que toca
+//! las páginas pasa por un hilo propio (`on_page_thread`).
 
 use super::capture::FrameSlot;
 use super::sys::{BufferPool, ColorMatrix, PixelBuffer};
 use crate::config::BrowserSource;
-use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
-use objc2::MainThreadMarker;
-use objc2_core_graphics::CGImage;
-use objc2_core_video::kCVPixelFormatType_32BGRA;
+use platform::cg::CGImage;
+use platform::cv::kCVPixelFormatType_32BGRA;
 use platform::web::WebPage;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -27,14 +25,14 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 /// Una instantánea que no termina en este tiempo: la página está colgada.
 const SNAPSHOT_STUCK: Duration = Duration::from_secs(5);
 /// Segundos seguidos de instantáneas fallidas (el proceso de la página murió:
-/// WebKit no lo relanza solo) tras los que se rehace la página.
+/// el navegador no lo relanza solo) tras los que se rehace la página.
 const FAILING_SECS: u64 = 3;
 /// Entre dos reaperturas de la misma página; si tras rehacerla sigue sin
 /// dibujarse, cada vez se espera el doble (hasta `RECREATE_MAX`).
 const RECREATE_EVERY: Duration = Duration::from_secs(10);
 const RECREATE_MAX: Duration = Duration::from_secs(300);
 
-/// Lo que comparten la página vigente (en el hilo principal) y su reloj.
+/// Lo que comparten la página vigente (en el hilo de las páginas) y su reloj.
 /// Cada apertura crea su propio `PageHealth` y marca `alive = false` al cerrarla:
 /// así un callback rezagado de una página colgada nunca pisa la nueva.
 #[derive(Clone)]
@@ -46,7 +44,7 @@ struct PageHealth {
     failures: Arc<AtomicU32>,
     /// Instantáneas que salieron bien.
     drawn: Arc<AtomicU64>,
-    /// El proceso `WebContent` murió (lo avisa `WKNavigationDelegate`).
+    /// El proceso de la página murió (lo avisa el navegador).
     crashed: Arc<AtomicBool>,
 }
 
@@ -62,11 +60,11 @@ impl PageHealth {
     }
 }
 
-/// Página cargada y su bandera de vida. Vive en el hilo principal.
+/// Página cargada y su bandera de vida. Vive en el hilo de las páginas.
 type Page = (WebPage, Arc<AtomicBool>);
 
 thread_local! {
-    /// Páginas abiertas, por id. Sólo se toca desde el hilo principal.
+    /// Páginas abiertas, por id. Sólo se toca desde el hilo de las páginas.
     static PAGES: RefCell<HashMap<u64, Page>> = RefCell::new(HashMap::new());
 }
 
@@ -85,7 +83,7 @@ impl BrowserCapture {
         let mut health = PageHealth::new(drawn.clone());
         let (first_source, first_slot, first_health, first_stop) =
             (source.clone(), slot.clone(), health.clone(), stop.clone());
-        DispatchQueue::main().exec_async(move || {
+        on_page_thread(move || {
             if !first_stop.load(Ordering::Relaxed) {
                 open_page(id, &first_source, first_slot, first_health);
             }
@@ -115,7 +113,7 @@ impl BrowserCapture {
                 let consuming = active.load(Ordering::Relaxed);
                 if consuming != awake {
                     awake = consuming;
-                    DispatchQueue::main().exec_async(move || set_page_awake(id, consuming));
+                    on_page_thread(move || set_page_awake(id, consuming));
                 }
                 let now = Instant::now();
                 if !consuming {
@@ -154,7 +152,7 @@ impl BrowserCapture {
                     let fresh = PageHealth::new(drawn.clone());
                     health = fresh.clone();
                     let (source, slot, stop) = (page_source.clone(), slot.clone(), stop_ticker.clone());
-                    DispatchQueue::main().exec_async(move || {
+                    on_page_thread(move || {
                         if stop.load(Ordering::Relaxed) {
                             close_page(id);
                             return;
@@ -181,7 +179,7 @@ impl BrowserCapture {
                 }
                 requested_at = now;
                 let busy = health.busy.clone();
-                DispatchQueue::main().exec_async(move || snapshot(id, busy));
+                on_page_thread(move || snapshot(id, busy));
             }
         });
         if let Err(e) = spawned {
@@ -195,7 +193,7 @@ impl Drop for BrowserCapture {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         let id = self.id;
-        DispatchQueue::main().exec_async(move || close_page(id));
+        on_page_thread(move || close_page(id));
     }
 }
 
@@ -216,19 +214,18 @@ fn css_script(css: &str) -> String {
 }
 
 fn open_page(id: u64, source: &BrowserSource, slot: Arc<FrameSlot>, health: PageHealth) {
-    let Some(mtm) = MainThreadMarker::new() else { return };
     let Some(url) = source.resolved_url() else { return };
     let (w, h) = (source.width.clamp(16, 4096) as f64, source.height.clamp(16, 4096) as f64);
     let size = (w as usize, h as usize);
     let pool = BufferPool::new(size.0 as u32, size.1 as u32, kCVPixelFormatType_32BGRA, ColorMatrix::Bt709).map(Arc::new);
     let last = Arc::new(Mutex::new(None::<PixelBuffer>));
     let script = (!source.css.trim().is_empty()).then(|| css_script(&source.css));
-    // WebKit conserva el bloque hasta terminar la instantánea, incluso si se cierra la página.
+    // El navegador conserva la retrollamada hasta terminar la instantánea, incluso si se cierra la página.
     let PageHealth { alive, busy, failures, drawn, crashed } = health;
     let alive_cb = alive.clone();
     let terminated_out = Arc::new(Mutex::new(None::<Arc<AtomicBool>>));
     let terminated_cb = terminated_out.clone();
-    let page = WebPage::open(mtm, (w, h), script.as_deref(), move |cg| {
+    let page = WebPage::open((w, h), script.as_deref(), move |cg| {
         if !alive_cb.load(Ordering::Acquire) {
             return;
         }
@@ -248,27 +245,24 @@ fn open_page(id: u64, source: &BrowserSource, slot: Arc<FrameSlot>, health: Page
         };
         failures.store(0, Ordering::Relaxed);
         drawn.fetch_add(1, Ordering::Relaxed);
-        // Volcar y comparar la imagen, fuera del hilo principal (el de la interfaz).
+        // Volcar y comparar la imagen, fuera del hilo de las páginas.
         let (slot, last, busy, alive) = (slot.clone(), last.clone(), busy.clone(), alive_cb.clone());
-        DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(DispatchQoS::UserInitiated))
-            .exec_async(move || {
-                objc2::rc::autoreleasepool(|_| {
-                    if alive.load(Ordering::Acquire)
-                        && let Some(frame) = draw(&cg, &pool)
-                    {
-                        // Una página quieta da la misma imagen: no se publica y el
-                        // compositor no recompone ni repinta el preview por ella.
-                        let mut last = last.lock();
-                        if !last.as_ref().is_some_and(|previous| same_pixels(previous, &frame, size))
-                            && alive.load(Ordering::Acquire)
-                        {
-                            *last = Some(frame.clone());
-                            slot.publish(frame);
-                        }
-                    }
-                    busy.store(false, Ordering::Release);
-                });
-            });
+        platform::process::spawn_detached("midulive-browser-frame", move || {
+            if alive.load(Ordering::Acquire)
+                && let Some(frame) = draw(&cg, &pool)
+            {
+                // Una página quieta da la misma imagen: no se publica y el
+                // compositor no recompone ni repinta el preview por ella.
+                let mut last = last.lock();
+                if !last.as_ref().is_some_and(|previous| same_pixels(previous, &frame, size))
+                    && alive.load(Ordering::Acquire)
+                {
+                    *last = Some(frame.clone());
+                    slot.publish(frame);
+                }
+            }
+            busy.store(false, Ordering::Release);
+        });
     });
     *terminated_out.lock() = Some(page.terminated_flag());
     if !page.load(&url) {
@@ -308,15 +302,34 @@ fn snapshot(id: u64, busy: Arc<AtomicBool>) {
     });
 }
 
-/// Vuelca la instantánea en un buffer BGRA premultiplicado con IOSurface.
+/// Vuelca la instantánea en un buffer BGRA premultiplicado de la GPU.
 fn draw(cg: &CGImage, pool: &BufferPool) -> Option<PixelBuffer> {
     let mut buffer = pool.next_mut()?;
-    // WebKit entrega sRGB: en un contexto sRGB se copia sin convertir el color
-    // (con DeviceRGB, CoreGraphics convertía cada píxel para dar lo mismo).
     // Copia (sin mezclar): la instantánea cubre todo el buffer, así que no
     // hace falta borrar antes lo que quedara del frame anterior del pool.
-    let color_space = platform::cg::srgb()?;
-    buffer.draw_image(cg, &color_space).then(|| buffer.into_shared())
+    buffer.draw_image(cg).then(|| buffer.into_shared())
+}
+
+/// Ejecuta `work` en el hilo de las páginas (el navegador sólo se puede usar
+/// desde el hilo que lo creó), en orden.
+fn on_page_thread(work: impl FnOnce() + Send + 'static) {
+    type Job = Box<dyn FnOnce() + Send>;
+    static QUEUE: std::sync::LazyLock<Option<crossbeam_channel::Sender<Job>>> = std::sync::LazyLock::new(|| {
+        let (tx, rx) = crossbeam_channel::unbounded::<Job>();
+        std::thread::Builder::new()
+            .name("midulive-pages".into())
+            .spawn(move || {
+                for job in rx {
+                    job();
+                }
+            })
+            .map_err(|e| log::warn!("No se pudo crear el hilo de las páginas: {e}"))
+            .ok()?;
+        Some(tx)
+    });
+    if let Some(queue) = QUEUE.as_ref() {
+        let _ = queue.send(Box::new(work));
+    }
 }
 
 /// ¿Los dos buffers (BGRA del mismo pool) tienen los mismos píxeles?

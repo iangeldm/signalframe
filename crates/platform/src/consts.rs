@@ -1,72 +1,87 @@
-//! Constantes de los frameworks (`extern static`) como funciones seguras.
+//! Constantes con los nombres de la versión de macOS.
 //!
-//! Leer un `extern static` es `unsafe` porque Rust no puede verificar su tipo
-//! ni que nadie lo modifique. Estas constantes las exporta el framework, las
-//! inicializa el cargador dinámico antes de `main` y son inmutables durante
-//! toda la vida del proceso, con el tipo declarado por `objc2`.
+//! Las claves del codificador son las mismas que entendía VideoToolbox:
+//! `vt::CompressionSession` las traduce a Media Foundation (`ICodecAPI`). Los
+//! pesos y diseños de fuente son los de `text::Font`.
 
-#![allow(non_snake_case)]
+#![allow(non_snake_case, non_upper_case_globals)]
 
-use objc2_app_kit::{NSFontDescriptorSystemDesign, NSFontWeight};
-use objc2_core_foundation::CFString;
+use crate::cf::CFString;
+pub use crate::text::{FontDesign as NSFontDescriptorSystemDesign, NSFontWeight};
 
-macro_rules! statics {
-    ($($krate:ident :: $name:ident : $ty:ty;)*) => {$(
+macro_rules! keys {
+    ($($name:ident;)*) => {$(
         #[inline]
-        pub fn $name() -> $ty {
-            // SAFETY: constante inmutable del framework, válida durante todo el proceso.
-            unsafe { $krate::$name }
+        pub fn $name() -> &'static CFString {
+            static VALUE: CFString = CFString::from_static_str(stringify!($name));
+            &VALUE
         }
     )*};
 }
 
-statics! {
-    // CoreGraphics: espacio de color y matriz YCbCr de ScreenCaptureKit.
-    objc2_core_graphics::kCGColorSpaceSRGB: &'static CFString;
-    objc2_core_graphics::kCGDisplayStreamYCbCrMatrix_ITU_R_709_2: &'static CFString;
+keys! {
+    // Espacio de color de los buffers.
+    kCGColorSpaceSRGB;
+    kCGDisplayStreamYCbCrMatrix_ITU_R_709_2;
+    kCVImageBufferColorPrimaries_ITU_R_709_2;
+    kCVImageBufferTransferFunction_ITU_R_709_2;
+    kCVImageBufferTransferFunction_sRGB;
+    kCVImageBufferYCbCrMatrix_ITU_R_709_2;
 
-    // CoreVideo: espacio de color de los buffers.
-    objc2_core_video::kCVImageBufferColorPrimaries_ITU_R_709_2: &'static CFString;
-    objc2_core_video::kCVImageBufferTransferFunction_ITU_R_709_2: &'static CFString;
-    objc2_core_video::kCVImageBufferTransferFunction_sRGB: &'static CFString;
-    objc2_core_video::kCVImageBufferYCbCrMatrix_ITU_R_709_2: &'static CFString;
+    // Especificación del codificador.
+    kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder;
+    kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder;
 
-    // VideoToolbox: especificación del codificador.
-    objc2_video_toolbox::kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: &'static CFString;
-    objc2_video_toolbox::kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: &'static CFString;
+    // Propiedades de la sesión.
+    kVTCompressionPropertyKey_AllowFrameReordering;
+    kVTCompressionPropertyKey_AverageBitRate;
+    kVTCompressionPropertyKey_ColorPrimaries;
+    kVTCompressionPropertyKey_ConstantBitRate;
+    kVTCompressionPropertyKey_DataRateLimits;
+    kVTCompressionPropertyKey_ExpectedFrameRate;
+    kVTCompressionPropertyKey_H264EntropyMode;
+    kVTCompressionPropertyKey_MaxKeyFrameInterval;
+    kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration;
+    kVTCompressionPropertyKey_MaximizePowerEfficiency;
+    kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality;
+    kVTCompressionPropertyKey_ProfileLevel;
+    kVTCompressionPropertyKey_Quality;
+    kVTCompressionPropertyKey_RealTime;
+    kVTCompressionPropertyKey_TransferFunction;
+    kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder;
+    kVTCompressionPropertyKey_YCbCrMatrix;
+    kVTEncodeFrameOptionKey_ForceKeyFrame;
+    kVTH264EntropyMode_CABAC;
+    kVTProfileLevel_H264_Baseline_AutoLevel;
+    kVTProfileLevel_H264_High_AutoLevel;
+    kVTProfileLevel_H264_Main_AutoLevel;
+    kVTProfileLevel_HEVC_Main_AutoLevel;
+}
 
-    // VideoToolbox: propiedades de la sesión.
-    objc2_video_toolbox::kVTCompressionPropertyKey_AllowFrameReordering: &'static CFString;
-    objc2_video_toolbox::kVTCompressionPropertyKey_AverageBitRate: &'static CFString;
-    objc2_video_toolbox::kVTCompressionPropertyKey_ColorPrimaries: &'static CFString;
-    objc2_video_toolbox::kVTCompressionPropertyKey_ConstantBitRate: &'static CFString;
-    objc2_video_toolbox::kVTCompressionPropertyKey_DataRateLimits: &'static CFString;
-    objc2_video_toolbox::kVTCompressionPropertyKey_ExpectedFrameRate: &'static CFString;
-    objc2_video_toolbox::kVTCompressionPropertyKey_H264EntropyMode: &'static CFString;
-    objc2_video_toolbox::kVTCompressionPropertyKey_MaxKeyFrameInterval: &'static CFString;
-    objc2_video_toolbox::kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration: &'static CFString;
-    objc2_video_toolbox::kVTCompressionPropertyKey_MaximizePowerEfficiency: &'static CFString;
-    objc2_video_toolbox::kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality: &'static CFString;
-    objc2_video_toolbox::kVTCompressionPropertyKey_ProfileLevel: &'static CFString;
-    objc2_video_toolbox::kVTCompressionPropertyKey_Quality: &'static CFString;
-    objc2_video_toolbox::kVTCompressionPropertyKey_RealTime: &'static CFString;
-    objc2_video_toolbox::kVTCompressionPropertyKey_TransferFunction: &'static CFString;
-    objc2_video_toolbox::kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder: &'static CFString;
-    objc2_video_toolbox::kVTCompressionPropertyKey_YCbCrMatrix: &'static CFString;
-    objc2_video_toolbox::kVTEncodeFrameOptionKey_ForceKeyFrame: &'static CFString;
-    objc2_video_toolbox::kVTH264EntropyMode_CABAC: &'static CFString;
-    objc2_video_toolbox::kVTProfileLevel_H264_Baseline_AutoLevel: &'static CFString;
-    objc2_video_toolbox::kVTProfileLevel_H264_High_AutoLevel: &'static CFString;
-    objc2_video_toolbox::kVTProfileLevel_H264_Main_AutoLevel: &'static CFString;
-    objc2_video_toolbox::kVTProfileLevel_HEVC_Main_AutoLevel: &'static CFString;
+// Pesos de fuente (mismos valores que AppKit).
+pub fn NSFontWeightRegular() -> NSFontWeight {
+    0.0
+}
+pub fn NSFontWeightMedium() -> NSFontWeight {
+    0.23
+}
+pub fn NSFontWeightSemibold() -> NSFontWeight {
+    0.3
+}
+pub fn NSFontWeightBold() -> NSFontWeight {
+    0.4
+}
+pub fn NSFontWeightBlack() -> NSFontWeight {
+    0.62
+}
 
-    // AppKit: pesos y diseños de fuente.
-    objc2_app_kit::NSFontWeightRegular: NSFontWeight;
-    objc2_app_kit::NSFontWeightMedium: NSFontWeight;
-    objc2_app_kit::NSFontWeightSemibold: NSFontWeight;
-    objc2_app_kit::NSFontWeightBold: NSFontWeight;
-    objc2_app_kit::NSFontWeightBlack: NSFontWeight;
-    objc2_app_kit::NSFontDescriptorSystemDesignMonospaced: &'static NSFontDescriptorSystemDesign;
-    objc2_app_kit::NSFontDescriptorSystemDesignRounded: &'static NSFontDescriptorSystemDesign;
-    objc2_app_kit::NSFontDescriptorSystemDesignSerif: &'static NSFontDescriptorSystemDesign;
+// Diseños de la fuente del sistema.
+pub fn NSFontDescriptorSystemDesignMonospaced() -> &'static NSFontDescriptorSystemDesign {
+    &NSFontDescriptorSystemDesign::Monospaced
+}
+pub fn NSFontDescriptorSystemDesignRounded() -> &'static NSFontDescriptorSystemDesign {
+    &NSFontDescriptorSystemDesign::Rounded
+}
+pub fn NSFontDescriptorSystemDesignSerif() -> &'static NSFontDescriptorSystemDesign {
+    &NSFontDescriptorSystemDesign::Serif
 }

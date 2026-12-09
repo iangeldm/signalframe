@@ -14,7 +14,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, Window
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-const BATTERY_SETTINGS: &str = "x-apple.systempreferences:com.apple.Battery-Settings.extension";
+const BATTERY_SETTINGS: &str = "ms-settings:batterysaver";
 
 fn color(level: Level, _cx: &App) -> Hsla {
     match level {
@@ -39,7 +39,7 @@ pub fn status_item(main: &Entity<MainView>, cx: &App) -> Stateful<Div> {
     let found = findings(s, m.config.output.encoder);
     let level = gpu::level(&found);
     let text = match (&s.gpu.renderer, s.gpu.utilization) {
-        (Renderer::Failed, _) => tr("GPU: sin Metal", "GPU: no Metal").to_string(),
+        (Renderer::Failed, _) => tr("GPU: sin Direct3D 11", "GPU: no Direct3D 11").to_string(),
         (_, Some(u)) => trf!("GPU {u:.0} %", "GPU {u:.0}%"),
         (_, None) => "GPU".to_string(),
     };
@@ -149,9 +149,9 @@ fn stages(s: &Stats, configured: EncoderKind, cx: &App) -> Div {
             .when_some(level, |el, level| el.child(dot(level, cx)))
     };
     let (composition, composition_level) = match &s.gpu.renderer {
-        Renderer::Metal { name, .. } => (format!("Metal · {name}"), Level::Ok),
+        Renderer::Direct3D { name, .. } => (format!("Direct3D 11 · {name}"), Level::Ok),
         Renderer::Pending => (tr("Sin componer todavía", "Not compositing yet").into(), Level::Ok),
-        Renderer::Failed => (tr("Sin GPU: no se pudo crear el dispositivo Metal", "No GPU: could not create the Metal device").into(), Level::Bad),
+        Renderer::Failed => (tr("Sin GPU: no se pudo crear el dispositivo Direct3D 11", "No GPU: could not create the Direct3D 11 device").into(), Level::Bad),
     };
     let encoder_rows: Vec<Div> = if s.encoders.is_empty() {
         let level = if configured == EncoderKind::H264Software { Level::Warn } else { Level::Ok };
@@ -181,8 +181,8 @@ fn stages(s: &Stats, configured: EncoderKind, cx: &App) -> Div {
     let thermal = match s.gpu.thermal {
         Thermal::Nominal => ("Normal", Level::Ok),
         Thermal::Fair => (tr("Algo elevada", "Slightly elevated"), Level::Ok),
-        Thermal::Serious => (tr("Alta: macOS reduce el rendimiento", "High: macOS reduces performance"), Level::Warn),
-        Thermal::Critical => (tr("Crítica: macOS reduce mucho el rendimiento", "Critical: macOS greatly reduces performance"), Level::Bad),
+        Thermal::Serious => (tr("Alta: Windows reduce el rendimiento", "High: Windows reduces performance"), Level::Warn),
+        Thermal::Critical => (tr("Crítica: Windows reduce mucho el rendimiento", "Critical: Windows greatly reduces performance"), Level::Bad),
     };
     v_flex()
         .text_sm()

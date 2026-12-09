@@ -100,7 +100,7 @@ impl Compositor {
         let mut drawn = false;
         let image = self.cached(source, ImageDetail::TwitchAlert(alert.clone(), wrap), |this| {
             drawn = true;
-            appkit_text(|| this.rasterize_card_pooled(&alert_card(&alert, style, wrap)?))
+            with_text(|| this.rasterize_card_pooled(&alert_card(&alert, style, wrap)?))
         });
         // Lo que tarda en dibujarse no se descuenta de su entrada: no la empieza a saltos.
         if drawn && let Some(since) = &mut self.alert.since {
@@ -149,16 +149,15 @@ impl Compositor {
     }
 }
 
-fn alert_font(font: CountdownFont, size: f64, weight: f64) -> Retained<NSFont> {
-    let base = NSFont::systemFontOfSize_weight(size, weight);
+fn alert_font(font: CountdownFont, size: f64, weight: f64) -> NSFont {
+    let base = NSFont::system(size, weight);
     let design = match font {
         CountdownFont::System => return base,
         CountdownFont::Mono => NSFontDescriptorSystemDesignMonospaced(),
         CountdownFont::Rounded => NSFontDescriptorSystemDesignRounded(),
         CountdownFont::Serif => NSFontDescriptorSystemDesignSerif(),
     };
-    let Some(descriptor) = base.fontDescriptor().fontDescriptorWithDesign(design) else { return base };
-    NSFont::fontWithDescriptor_size(&descriptor, size).unwrap_or(base)
+    base.with_design(design)
 }
 
 /// Tarjeta de la alerta: la foto del autor (o un círculo de su color con su
@@ -173,7 +172,7 @@ fn alert_card(alert: &TwitchAlert, style: &TwitchAlertStyle, max_width: f32) -> 
     let title_font = alert_font(style.font, size * 0.62, NSFontWeightSemibold());
     let text_size = size * 0.72;
     let text_font = alert_font(style.font, text_size, NSFontWeightMedium());
-    let initial_font = NSFont::boldSystemFontOfSize(size * 0.95);
+    let initial_font = NSFont::bold_system(size * 0.95);
     let name = text_block(alert.name.trim(), &name_font, style.rgb)?;
     let icon = match alert.event {
         TwitchAlertEvent::Subscription | TwitchAlertEvent::Resubscription => "⭐",
@@ -222,7 +221,7 @@ fn alert_card(alert: &TwitchAlert, style: &TwitchAlertStyle, max_width: f32) -> 
 /// Tamaño de la tarjeta de una alerta (para pruebas).
 #[cfg(test)]
 pub fn alert_size(alert: &TwitchAlert, style: &TwitchAlertStyle, max_width: f32) -> Option<(f32, f32)> {
-    appkit_text(|| alert_card(alert, style, max_width).map(|card| card.pixel_size()))
+    with_text(|| alert_card(alert, style, max_width).map(|card| card.pixel_size()))
 }
 
 #[cfg(test)]
@@ -252,8 +251,8 @@ mod tests {
 
     #[test]
     fn alerts_stay_out_of_the_common_frame() {
-        objc2::rc::autoreleasepool(|_| {
-            let mut comp = Compositor::new(MetalResources::prepare().unwrap());
+        platform::autoreleasepool(|_| {
+            let mut comp = Compositor::new(GpuResources::prepare().unwrap());
             comp.set_canvas(1920, 1080);
             let scene = scene();
             let start = Instant::now();
@@ -289,8 +288,8 @@ mod tests {
 
     #[test]
     fn test_alerts_are_preview_only_and_ignore_the_filters() {
-        objc2::rc::autoreleasepool(|_| {
-            let mut comp = Compositor::new(MetalResources::prepare().unwrap());
+        platform::autoreleasepool(|_| {
+            let mut comp = Compositor::new(GpuResources::prepare().unwrap());
             comp.set_canvas(1920, 1080);
             let mut scene = scene();
             let SourceKind::TwitchAlerts(style) = &mut scene.sources[1].kind else { unreachable!() };

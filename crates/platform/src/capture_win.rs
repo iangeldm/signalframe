@@ -1,0 +1,726 @@
+//! Implementación de la captura en Windows (ver `capture`).
+
+use crate::capture::{Device, Permission, SampleHandler, StreamOptions, StreamTarget, USER_STOPPED, Window};
+use crate::cm::{CMClock, CMSampleBuffer, CMTime};
+use crate::cv::{BufferPool, ColorMatrix, PixelBuffer, kCVPixelFormatType_32BGRA, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange};
+use crate::gfx::Device as GpuDevice;
+use parking_lot::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::{Arc, LazyLock};
+use std::time::{Duration, Instant};
+use windows::Foundation::TypedEventHandler;
+use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession};
+use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
+use windows::Graphics::DirectX::DirectXPixelFormat;
+use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows::Win32::Graphics::Direct3D11::{D3D11_BOX, D3D11_TEXTURE2D_DESC, ID3D11Texture2D};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+use windows::Win32::Graphics::Gdi::HMONITOR;
+use windows::Win32::Media::Audio::*;
+use windows::Win32::Media::MediaFoundation::*;
+use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
+use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, STGM_READ};
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
+use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
+use windows::Win32::System::WinRT::Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess};
+use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
+use windows::Win32::Foundation::PROPERTYKEY;
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GWL_EXSTYLE, GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
+    IsWindowVisible, WS_EX_TOOLWINDOW,
+};
+use windows::core::{BOOL, Interface, PCWSTR, PWSTR};
+
+/// Origen común de los tiempos de captura (el «reloj del sistema» de las muestras).
+static ORIGIN: LazyLock<Instant> = LazyLock::new(Instant::now);
+
+fn now_time() -> (CMTime, CMClock) {
+    let origin = *ORIGIN;
+    let hns = origin.elapsed().as_nanos() / 100;
+    (CMTime::from_hns(hns as i64), CMClock { origin })
+}
+
+// ---------- Ventanas ----------
+
+pub(crate) fn windows() -> Vec<Window> {
+    unsafe extern "system" fn each(hwnd: HWND, data: LPARAM) -> BOOL {
+        // SAFETY: `data` es el `Vec` de `windows`, vivo durante la enumeración.
+        let list = unsafe { &mut *(data.0 as *mut Vec<Window>) };
+        // SAFETY: consultas de solo lectura sobre una ventana válida.
+        unsafe {
+            if !IsWindowVisible(hwnd).as_bool() {
+                return true.into();
+            }
+            if GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0 {
+                return true.into();
+            }
+            let mut cloaked = 0u32;
+            let _ = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, (&raw mut cloaked).cast(), 4);
+            if cloaked != 0 {
+                return true.into();
+            }
+            let len = GetWindowTextLengthW(hwnd);
+            if len <= 0 {
+                return true.into();
+            }
+            let mut title = vec![0u16; len as usize + 1];
+            GetWindowTextW(hwnd, &mut title);
+            let mut rect = RECT::default();
+            let _ = GetWindowRect(hwnd, &mut rect);
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == std::process::id() {
+                return true.into();
+            }
+            list.push(Window {
+                id: hwnd.0 as usize as u32,
+                title: crate::from_wide(&title),
+                app: process_name(pid).map(|name| (name, pid as i32)),
+                layer: 0,
+                width: (rect.right - rect.left) as f64,
+                height: (rect.bottom - rect.top) as f64,
+            });
+        }
+        true.into()
+    }
+    let mut list: Vec<Window> = Vec::new();
+    // SAFETY: la retrollamada recibe el puntero a `list`, vivo durante la llamada.
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(&raw mut list as isize));
+    }
+    list
+}
+
+fn process_name(pid: u32) -> Option<String> {
+    // SAFETY: handle de consulta limitada que se cierra al acabar; búfer local.
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 520];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
+        let _ = windows::Win32::Foundation::CloseHandle(process);
+        if !ok {
+            return None;
+        }
+        let path = String::from_utf16_lossy(&buf[..len as usize]);
+        let stem = std::path::Path::new(&path).file_stem()?.to_string_lossy().into_owned();
+        Some(stem)
+    }
+}
+
+// ---------- Permisos ----------
+
+fn consent(path: &str) -> Option<String> {
+    let (path, name) = (crate::wide(path), crate::wide("Value"));
+    let mut buf = [0u16; 32];
+    let mut size = (buf.len() * 2) as u32;
+    // SAFETY: claves terminadas en nulo y búfer local con su tamaño en bytes.
+    unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            PCWSTR(path.as_ptr()),
+            PCWSTR(name.as_ptr()),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+        .ok()
+        .ok()?;
+    }
+    Some(crate::from_wide(&buf))
+}
+
+pub(crate) fn permission(video: bool) -> Permission {
+    let base = format!(
+        r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\{}",
+        if video { "webcam" } else { "microphone" }
+    );
+    let denied = |v: Option<String>| v.is_some_and(|v| v.eq_ignore_ascii_case("Deny"));
+    if denied(consent(&base)) || denied(consent(&format!(r"{base}\NonPackaged"))) {
+        Permission::Denied
+    } else {
+        Permission::Authorized
+    }
+}
+
+// ---------- Dispositivos ----------
+
+const FRIENDLY_NAME: PROPERTYKEY = PROPERTYKEY {
+    fmtid: windows::core::GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
+    pid: 14,
+};
+
+fn enumerator() -> Option<IMMDeviceEnumerator> {
+    crate::com::ensure();
+    // SAFETY: crea el enumerador de dispositivos de audio del sistema.
+    unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok() }
+}
+
+fn describe_audio(device: &IMMDevice) -> Option<Device> {
+    // SAFETY: dispositivo válido; las cadenas devueltas se liberan con CoTaskMemFree.
+    unsafe {
+        let id = device.GetId().ok()?;
+        let id_text = id.to_string().ok();
+        CoTaskMemFree(Some(id.0 as *const _));
+        let store = device.OpenPropertyStore(STGM_READ).ok()?;
+        let name = store
+            .GetValue(&FRIENDLY_NAME)
+            .ok()
+            .and_then(|v| PropVariantToStringAlloc(&v).ok())
+            .map(|s| {
+                let text = s.to_string().unwrap_or_default();
+                CoTaskMemFree(Some(s.0 as *const _));
+                text
+            })
+            .unwrap_or_default();
+        Some(Device { id: id_text?, name })
+    }
+}
+
+fn audio_devices() -> Vec<Device> {
+    let Some(enumerator) = enumerator() else { return Vec::new() };
+    // SAFETY: colección de dispositivos activos de captura; índices dentro de su tamaño.
+    unsafe {
+        let Ok(collection) = enumerator.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE) else { return Vec::new() };
+        let count = collection.GetCount().unwrap_or(0);
+        (0..count).filter_map(|i| collection.Item(i).ok()).filter_map(|d| describe_audio(&d)).collect()
+    }
+}
+
+struct Camera {
+    device: Device,
+    activate: IMFActivate,
+}
+
+fn cameras() -> Vec<Camera> {
+    if !crate::com::media_foundation() {
+        return Vec::new();
+    }
+    // SAFETY: atributos locales; el array de activadores lo reserva Media
+    // Foundation y se libera con CoTaskMemFree tras tomar cada elemento.
+    unsafe {
+        let mut attrs = None;
+        if MFCreateAttributes(&mut attrs, 1).is_err() {
+            return Vec::new();
+        }
+        let Some(attrs) = attrs else { return Vec::new() };
+        let _ = attrs.SetGUID(&MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID);
+        let mut list: *mut Option<IMFActivate> = std::ptr::null_mut();
+        let mut count = 0u32;
+        if MFEnumDeviceSources(&attrs, &mut list, &mut count).is_err() || list.is_null() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for i in 0..count as usize {
+            let Some(activate) = (*list.add(i)).take() else { continue };
+            let text = |key: &windows::core::GUID| {
+                let mut value = PWSTR::null();
+                let mut len = 0u32;
+                activate.GetAllocatedString(key, &mut value, &mut len).ok()?;
+                let text = value.to_string().ok();
+                CoTaskMemFree(Some(value.0 as *const _));
+                text
+            };
+            let name = text(&MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME).unwrap_or_default();
+            let Some(id) = text(&MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK) else { continue };
+            out.push(Camera { device: Device { id, name }, activate });
+        }
+        CoTaskMemFree(Some(list as *const _));
+        out
+    }
+}
+
+pub(crate) fn list_devices(video: bool) -> Vec<Device> {
+    if video { cameras().into_iter().map(|c| c.device).collect() } else { audio_devices() }
+}
+
+pub(crate) fn default_device(video: bool) -> Option<Device> {
+    if video {
+        return cameras().into_iter().next().map(|c| c.device);
+    }
+    let enumerator = enumerator()?;
+    // SAFETY: consulta del micrófono predeterminado.
+    let device = unsafe { enumerator.GetDefaultAudioEndpoint(eCapture, eConsole) }.ok()?;
+    describe_audio(&device)
+}
+
+// ---------- Audio (WASAPI) ----------
+
+/// Formato float32 intercalado de `channels` canales a `rate`.
+fn float_format(rate: u32, channels: u16) -> WAVEFORMATEXTENSIBLE {
+    let block = channels * 4;
+    WAVEFORMATEXTENSIBLE {
+        Format: WAVEFORMATEX {
+            wFormatTag: 0xFFFE, // WAVE_FORMAT_EXTENSIBLE
+            nChannels: channels,
+            nSamplesPerSec: rate,
+            nAvgBytesPerSec: rate * block as u32,
+            nBlockAlign: block,
+            wBitsPerSample: 32,
+            cbSize: 22,
+        },
+        Samples: WAVEFORMATEXTENSIBLE_0 { wValidBitsPerSample: 32 },
+        dwChannelMask: if channels == 2 { 0x3 } else { 0x4 },
+        SubFormat: windows::Win32::Media::Multimedia::KSDATAFORMAT_SUBTYPE_IEEE_FLOAT,
+    }
+}
+
+/// Hilo que lee de un cliente de audio de WASAPI y entrega bloques float32.
+fn audio_loop(device: IMMDevice, loopback: bool, rate: u32, handler: Arc<dyn SampleHandler>, stop: Arc<AtomicBool>) -> Result<(), String> {
+    let format = float_format(rate, 2);
+    // SAFETY: cliente de audio del dispositivo; el formato vive durante la
+    // inicialización y los búferes de captura se devuelven tras copiarlos.
+    unsafe {
+        let client: IAudioClient = device.Activate(CLSCTX_ALL, None).map_err(|e| e.to_string())?;
+        let mut flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+        if loopback {
+            flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
+        }
+        client
+            .Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 1_000_000, 0, (&raw const format).cast(), None)
+            .map_err(|e| e.to_string())?;
+        let capture: IAudioCaptureClient = client.GetService().map_err(|e| e.to_string())?;
+        client.Start().map_err(|e| e.to_string())?;
+        while !stop.load(Ordering::Acquire) {
+            std::thread::sleep(Duration::from_millis(5));
+            loop {
+                let Ok(size) = capture.GetNextPacketSize() else { break };
+                if size == 0 {
+                    break;
+                }
+                let mut data = std::ptr::null_mut();
+                let (mut frames, mut buf_flags) = (0u32, 0u32);
+                if capture.GetBuffer(&mut data, &mut frames, &mut buf_flags, None, None).is_err() {
+                    break;
+                }
+                let count = frames as usize * 2;
+                let samples: Arc<[f32]> = if buf_flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
+                    vec![0.0; count].into()
+                } else {
+                    std::slice::from_raw_parts(data.cast::<f32>(), count).into()
+                };
+                let _ = capture.ReleaseBuffer(frames);
+                let (now, clock) = now_time();
+                // El bloque empezó a sonar `frames` antes de ahora.
+                let start = CMTime::from_hns(now.value - frames as i64 * 10_000_000 / rate as i64);
+                let sample = CMSampleBuffer::audio(samples, 2, rate, start);
+                crate::from_system(|| handler.audio(&sample, Some(&clock)));
+            }
+        }
+        let _ = client.Stop();
+    }
+    Ok(())
+}
+
+fn spawn_audio(device: IMMDevice, loopback: bool, rate: u32, handler: Arc<dyn SampleHandler>, stop: Arc<AtomicBool>, failed: Arc<Mutex<Option<isize>>>) {
+    struct SendDevice(IMMDevice);
+    // SAFETY: los dispositivos de MMDevice son objetos COM libres de hilos.
+    unsafe impl Send for SendDevice {}
+    let device = SendDevice(device);
+    crate::process::spawn_detached(if loopback { "midulive-loopback" } else { "midulive-mic" }, move || {
+        let device = device;
+        crate::process::set_thread_qos(crate::process::ThreadQos::UserInteractive);
+        if let Err(e) = audio_loop(device.0, loopback, rate, handler, stop) {
+            log::warn!("WASAPI: no se pudo capturar el audio: {e}");
+            *failed.lock() = Some(-1);
+        }
+    });
+}
+
+// ---------- Pantallas y ventanas (Windows.Graphics.Capture) ----------
+
+struct Capture {
+    session: GraphicsCaptureSession,
+    pool: Direct3D11CaptureFramePool,
+    item: GraphicsCaptureItem,
+}
+
+/// Captura en marcha de pantalla, ventana o audio del sistema.
+pub(crate) struct Stream {
+    capture: Mutex<Option<Capture>>,
+    audio: Option<(IMMDevice, u32)>,
+    handler: Arc<dyn SampleHandler>,
+    stop: Arc<AtomicBool>,
+    stopped: Arc<Mutex<Option<isize>>>,
+    interval_hns: Arc<AtomicI64>,
+    started: AtomicBool,
+    setup: Mutex<Option<Box<dyn FnOnce() -> Option<Capture> + Send>>>,
+}
+
+// SAFETY: los objetos de WinRT/COM que guarda son libres de hilos (el pool de
+// frames se crea con `CreateFreeThreaded`) y están protegidos por Mutex.
+unsafe impl Send for Stream {}
+// SAFETY: ver `Send`.
+unsafe impl Sync for Stream {}
+
+fn hmonitor(id: u32) -> Option<HMONITOR> {
+    crate::cg::displays().into_iter().find(|d| d.id == id).map(|d| HMONITOR(d.handle as *mut _))
+}
+
+fn capture_item(target: &StreamTarget) -> Option<GraphicsCaptureItem> {
+    let interop = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>().ok()?;
+    // SAFETY: monitor o ventana válidos en el momento de la llamada.
+    unsafe {
+        match target {
+            StreamTarget::Display { id, .. } => interop.CreateForMonitor(hmonitor(*id)?).ok(),
+            StreamTarget::Window(id) => interop.CreateForWindow(HWND(*id as usize as *mut _)).ok(),
+            StreamTarget::SystemAudio => None,
+        }
+    }
+}
+
+fn winrt_device(device: &GpuDevice) -> Option<IDirect3DDevice> {
+    let dxgi: IDXGIDevice = device.raw().cast().ok()?;
+    // SAFETY: dispositivo DXGI válido.
+    let inspectable = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi) }.ok()?;
+    inspectable.cast().ok()
+}
+
+/// Copia el frame de WGC a un buffer propio del pool (la textura del frame
+/// vuelve al pool de WGC en cuanto se suelta).
+fn copy_frame(device: &GpuDevice, pools: &Mutex<Option<BufferPool>>, source: &ID3D11Texture2D, w: u32, h: u32) -> Option<PixelBuffer> {
+    let mut pool = pools.lock();
+    if pool.as_ref().is_none_or(|p| (p.width, p.height) != (w, h)) {
+        *pool = BufferPool::new(w, h, kCVPixelFormatType_32BGRA, ColorMatrix::Bt709);
+    }
+    let buffer = pool.as_ref()?.next()?;
+    let (_, target) = buffer.d3d()?;
+    let region = D3D11_BOX { left: 0, top: 0, front: 0, right: w, bottom: h, back: 1 };
+    // SAFETY: recursos del mismo dispositivo; la región cabe en ambos.
+    unsafe { device.context().CopySubresourceRegion(target, 0, 0, 0, 0, source, 0, Some(&region)) };
+    Some(buffer)
+}
+
+impl Stream {
+    pub(crate) fn build(target: &StreamTarget, options: StreamOptions, handler: Arc<dyn SampleHandler>) -> Option<Self> {
+        crate::com::ensure();
+        let audio = match (target, options.audio_rate) {
+            (StreamTarget::SystemAudio, rate) => {
+                // SAFETY: consulta del dispositivo de salida predeterminado.
+                let device = unsafe { enumerator()?.GetDefaultAudioEndpoint(eRender, eConsole) }.ok()?;
+                Some((device, rate.unwrap_or(48_000)))
+            }
+            (_, Some(rate)) => {
+                // SAFETY: ver arriba.
+                unsafe { enumerator()?.GetDefaultAudioEndpoint(eRender, eConsole) }.ok().map(|d| (d, rate))
+            }
+            _ => None,
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::new(Mutex::new(None));
+        let interval_hns = Arc::new(AtomicI64::new(options.interval.to_hns().unwrap_or(0)));
+        let mut setup: Option<Box<dyn FnOnce() -> Option<Capture> + Send>> = None;
+        if !matches!(target, StreamTarget::SystemAudio) {
+            let item = capture_item(target)?;
+            let cursor = matches!(target, StreamTarget::Display { cursor: true, .. });
+            let device = GpuDevice::shared()?;
+            let (handler, stopped, interval) = (handler.clone(), stopped.clone(), interval_hns.clone());
+            struct SendItem(GraphicsCaptureItem);
+            // SAFETY: los elementos de captura son objetos WinRT ágiles.
+            unsafe impl Send for SendItem {}
+            impl SendItem {
+                fn into_inner(self) -> GraphicsCaptureItem {
+                    self.0
+                }
+            }
+            let item = SendItem(item);
+            setup = Some(Box::new(move || {
+                let item = item.into_inner();
+                start_capture(item, cursor, device, handler, stopped, interval)
+            }));
+        }
+        Some(Self {
+            capture: Mutex::new(None),
+            audio,
+            handler,
+            stop,
+            stopped,
+            interval_hns,
+            started: AtomicBool::new(false),
+            setup: Mutex::new(setup),
+        })
+    }
+
+    pub(crate) fn start(&self) {
+        if self.started.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        if let Some(setup) = self.setup.lock().take() {
+            match setup() {
+                Some(capture) => *self.capture.lock() = Some(capture),
+                None => *self.stopped.lock() = Some(-1),
+            }
+        }
+        if let Some((device, rate)) = &self.audio {
+            spawn_audio(device.clone(), true, *rate, self.handler.clone(), self.stop.clone(), self.stopped.clone());
+        }
+    }
+
+    pub(crate) fn stopped_by_system(&self) -> Option<isize> {
+        *self.stopped.lock()
+    }
+
+    pub(crate) fn stop(&self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(capture) = self.capture.lock().take() {
+            let _ = capture.session.Close();
+            let _ = capture.pool.Close();
+            drop(capture.item);
+        }
+    }
+
+    pub(crate) fn set_frame_interval(&self, interval: CMTime) {
+        self.interval_hns.store(interval.to_hns().unwrap_or(0), Ordering::Relaxed);
+    }
+}
+
+fn start_capture(
+    item: GraphicsCaptureItem,
+    cursor: bool,
+    device: GpuDevice,
+    handler: Arc<dyn SampleHandler>,
+    stopped: Arc<Mutex<Option<isize>>>,
+    interval: Arc<AtomicI64>,
+) -> Option<Capture> {
+    let winrt = winrt_device(&device)?;
+    let size = item.Size().ok()?;
+    let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&winrt, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, size).ok()?;
+    let session = pool.CreateCaptureSession(&item).ok()?;
+    let _ = session.SetIsCursorCaptureEnabled(cursor);
+    // Sin el borde amarillo (Windows 11; en versiones anteriores no se puede quitar).
+    let _ = session.SetIsBorderRequired(false);
+    let buffers = Arc::new(Mutex::new(None::<BufferPool>));
+    let last = Arc::new(Mutex::new(None::<Instant>));
+    let current = Arc::new(Mutex::new(size));
+    struct Agile(IDirect3DDevice);
+    // SAFETY: el dispositivo WinRT de Direct3D envuelve un dispositivo D3D11 libre de hilos.
+    unsafe impl Send for Agile {}
+    // SAFETY: ver Send.
+    unsafe impl Sync for Agile {}
+    impl Agile {
+        fn get(&self) -> &IDirect3DDevice {
+            &self.0
+        }
+    }
+    let winrt_for_handler = Agile(winrt.clone());
+    let arrived = TypedEventHandler::<Direct3D11CaptureFramePool, windows::core::IInspectable>::new(move |pool, _| {
+        let Some(pool) = pool.as_ref() else { return Ok(()) };
+        let Ok(frame) = pool.TryGetNextFrame() else { return Ok(()) };
+        let content = frame.ContentSize()?;
+        {
+            // La ventana cambió de tamaño: el pool se rehace al nuevo.
+            let mut current = current.lock();
+            if (content.Width, content.Height) != (current.Width, current.Height) {
+                *current = content;
+                let _ = pool.Recreate(winrt_for_handler.get(), DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, content);
+            }
+        }
+        let min = Duration::from_nanos(interval.load(Ordering::Relaxed).max(0) as u64 * 100);
+        {
+            let mut last = last.lock();
+            let now = Instant::now();
+            // Margen de 2 ms: con el refresco de la pantalla justo en el límite no se pierden frames.
+            if last.is_some_and(|t| now.saturating_duration_since(t) + Duration::from_millis(2) < min) {
+                return Ok(());
+            }
+            *last = Some(now);
+        }
+        let surface = frame.Surface()?;
+        let access: IDirect3DDxgiInterfaceAccess = surface.cast()?;
+        // SAFETY: la superficie del frame es una textura D3D11 de nuestro dispositivo.
+        let texture: ID3D11Texture2D = unsafe { access.GetInterface()? };
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        // SAFETY: textura válida; sólo lee su descripción.
+        unsafe { texture.GetDesc(&mut desc) };
+        let w = (content.Width.max(2) as u32).min(desc.Width) & !1;
+        let h = (content.Height.max(2) as u32).min(desc.Height) & !1;
+        let Some(buffer) = copy_frame(&device, &buffers, &texture, w, h) else { return Ok(()) };
+        drop(frame);
+        let (pts, clock) = now_time();
+        let sample = CMSampleBuffer::image(buffer, pts, CMTime::INVALID);
+        crate::from_system(|| handler.video(&sample, Some(&clock)));
+        Ok(())
+    });
+    pool.FrameArrived(&arrived).ok()?;
+    let closed = TypedEventHandler::<GraphicsCaptureItem, windows::core::IInspectable>::new(move |_, _| {
+        *stopped.lock() = Some(USER_STOPPED);
+        Ok(())
+    });
+    let _ = item.Closed(&closed);
+    session.StartCapture().ok()?;
+    Some(Capture { session, pool, item })
+}
+
+// ---------- Cámaras y micrófonos ----------
+
+/// Sesión de cámara (Media Foundation) o micrófono (WASAPI).
+pub(crate) struct Session {
+    video: bool,
+    device: Device,
+    canvas: Option<(u32, u32)>,
+    pixel_format: u32,
+    audio_rate: u32,
+    handler: Arc<dyn SampleHandler>,
+    stop: Mutex<Option<Arc<AtomicBool>>>,
+    running: Arc<AtomicBool>,
+}
+
+impl Session {
+    pub(crate) fn build(
+        video: bool,
+        canvas: Option<(u32, u32)>,
+        device: Device,
+        pixel_format: u32,
+        audio_rate: u32,
+        handler: Arc<dyn SampleHandler>,
+    ) -> Option<Self> {
+        Some(Self {
+            video,
+            device,
+            canvas,
+            pixel_format,
+            audio_rate,
+            handler,
+            stop: Mutex::new(None),
+            running: Arc::new(AtomicBool::new(false)),
+        })
+    }
+
+    pub(crate) fn video(&self) -> bool {
+        self.video
+    }
+
+    pub(crate) fn device(&self) -> &Device {
+        &self.device
+    }
+
+    pub(crate) fn is_running(&self) -> bool {
+        self.running.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn start(&self) {
+        let mut slot = self.stop.lock();
+        if slot.is_some() {
+            return;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        *slot = Some(stop.clone());
+        self.running.store(true, Ordering::Release);
+        let running = self.running.clone();
+        if self.video {
+            let (id, canvas, format, handler) =
+                (self.device.id.clone(), self.canvas, self.pixel_format, self.handler.clone());
+            crate::process::spawn_detached("midulive-camera", move || {
+                crate::process::set_thread_qos(crate::process::ThreadQos::UserInteractive);
+                if let Err(e) = camera_loop(&id, canvas, format, handler, &stop) {
+                    log::warn!("Cámara: {e}");
+                }
+                running.store(false, Ordering::Release);
+            });
+        } else {
+            let Some(enumerator) = enumerator() else { return };
+            let wide = crate::wide(&self.device.id);
+            // SAFETY: identificador terminado en nulo.
+            let Ok(device) = (unsafe { enumerator.GetDevice(PCWSTR(wide.as_ptr())) }) else { return };
+            let failed = Arc::new(Mutex::new(None));
+            spawn_audio(device, false, self.audio_rate, self.handler.clone(), stop, failed);
+        }
+    }
+
+    pub(crate) fn stop(&self) {
+        if let Some(stop) = self.stop.lock().take() {
+            stop.store(true, Ordering::Release);
+        }
+        self.running.store(false, Ordering::Release);
+    }
+}
+
+const FIRST_VIDEO_STREAM: u32 = 0xFFFF_FFFC;
+
+fn unpack(value: u64) -> (u32, u32) {
+    ((value >> 32) as u32, value as u32)
+}
+
+/// Lee la cámara con un `IMFSourceReader` síncrono y entrega frames NV12.
+fn camera_loop(id: &str, canvas: Option<(u32, u32)>, _format: u32, handler: Arc<dyn SampleHandler>, stop: &AtomicBool) -> Result<(), String> {
+    let camera = cameras().into_iter().find(|c| c.device.id == id).ok_or("la cámara ya no está conectada")?;
+    // SAFETY: objetos de Media Foundation creados y usados en este hilo; los
+    // búferes se bloquean y desbloquean en pareja.
+    unsafe {
+        let source: IMFMediaSource = camera.activate.ActivateObject().map_err(|e| e.to_string())?;
+        let mut attrs = None;
+        MFCreateAttributes(&mut attrs, 2).map_err(|e| e.to_string())?;
+        let attrs = attrs.ok_or("atributos")?;
+        let _ = attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1);
+        let reader = MFCreateSourceReaderFromMediaSource(&source, &attrs).map_err(|e| e.to_string())?;
+        // El formato nativo más cercano al lienzo (alto y fps).
+        let (want_h, want_fps) = canvas.unwrap_or((1080, 30));
+        let mut best: Option<(i64, IMFMediaType)> = None;
+        for i in 0.. {
+            let Ok(native) = reader.GetNativeMediaType(FIRST_VIDEO_STREAM, i) else { break };
+            let (_, h) = unpack(native.GetUINT64(&MF_MT_FRAME_SIZE).unwrap_or(0));
+            let (num, den) = unpack(native.GetUINT64(&MF_MT_FRAME_RATE).unwrap_or(0));
+            let fps = if den > 0 { num as f64 / den as f64 } else { 0.0 };
+            let score = (h as i64 - want_h as i64).abs() * 10 + ((fps - want_fps as f64).abs() * 100.0) as i64
+                + if h < want_h.min(720) { 100_000 } else { 0 };
+            if best.as_ref().is_none_or(|(s, _)| score < *s) {
+                best = Some((score, native));
+            }
+        }
+        if let Some((_, native)) = &best {
+            let _ = reader.SetCurrentMediaType(FIRST_VIDEO_STREAM, None, native);
+        }
+        let out = MFCreateMediaType().map_err(|e| e.to_string())?;
+        out.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(|e| e.to_string())?;
+        out.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12).map_err(|e| e.to_string())?;
+        reader.SetCurrentMediaType(FIRST_VIDEO_STREAM, None, &out).map_err(|e| e.to_string())?;
+        let current = reader.GetCurrentMediaType(FIRST_VIDEO_STREAM).map_err(|e| e.to_string())?;
+        let (w, h) = unpack(current.GetUINT64(&MF_MT_FRAME_SIZE).map_err(|e| e.to_string())?);
+        let (w, h) = (w as usize & !1, h as usize & !1);
+        let stride = current.GetUINT32(&MF_MT_DEFAULT_STRIDE).map(|s| s as i32 as isize).unwrap_or(w as isize).unsigned_abs();
+        while !stop.load(Ordering::Acquire) {
+            let (mut index, mut flags, mut ts) = (0u32, 0u32, 0i64);
+            let mut sample = None;
+            reader
+                .ReadSample(FIRST_VIDEO_STREAM, 0, Some(&mut index), Some(&mut flags), Some(&mut ts), Some(&mut sample))
+                .map_err(|e| e.to_string())?;
+            if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 || flags & MF_SOURCE_READERF_ERROR.0 as u32 != 0 {
+                return Err("la cámara dejó de enviar imagen".into());
+            }
+            let Some(sample) = sample else { continue };
+            let Ok(buffer) = sample.ConvertToContiguousBuffer() else { continue };
+            let (mut ptr, mut len) = (std::ptr::null_mut(), 0u32);
+            if buffer.Lock(&mut ptr, None, Some(&mut len)).is_err() || ptr.is_null() {
+                continue;
+            }
+            let src = std::slice::from_raw_parts(ptr.cast_const(), len as usize);
+            let stride = stride.max(w);
+            let mut data = vec![0u8; w * h + w * (h / 2)];
+            let ok = src.len() >= stride * h + stride * (h / 2);
+            if ok {
+                for y in 0..h {
+                    data[y * w..][..w].copy_from_slice(&src[y * stride..][..w]);
+                }
+                for y in 0..h / 2 {
+                    data[w * h + y * w..][..w].copy_from_slice(&src[stride * h + y * stride..][..w]);
+                }
+            }
+            let _ = buffer.Unlock();
+            if !ok {
+                continue;
+            }
+            let Some(frame) =
+                PixelBuffer::from_bytes(w, h, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, ColorMatrix::Bt709, data)
+            else {
+                continue;
+            };
+            let (pts, clock) = now_time();
+            let sample = CMSampleBuffer::image(frame, pts, CMTime::INVALID);
+            crate::from_system(|| handler.video(&sample, Some(&clock)));
+        }
+        let _ = source.Shutdown();
+    }
+    Ok(())
+}

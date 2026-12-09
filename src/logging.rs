@@ -1,6 +1,6 @@
-//! Registro de la app: stderr y `~/Library/Logs/Midulive/midulive.log`.
+//! Registro de la app: stderr y `%LOCALAPPDATA%\Midulive\Logs\midulive.log`.
 //!
-//! Abierta desde el Finder, la app no tiene terminal: sin el archivo, una
+//! Abierta desde el Explorador o el menú Inicio, la app no tiene terminal: sin el archivo, una
 //! reconexión, un fallo del codificador o un pánico (que en release cierra la
 //! app) no dejarían rastro para saber qué pasó en un directo.
 //!
@@ -31,7 +31,7 @@ static PENDING: OnceLock<Receiver<String>> = OnceLock::new();
 
 impl log::Log for Logger {
     fn enabled(&self, meta: &log::Metadata) -> bool {
-        // Lo informativo, sólo de la app y de su capa sobre macOS (`platform`).
+        // Lo informativo, sólo de la app y de su capa sobre Windows (`platform`).
         meta.level() <= log::Level::Warn || ["midulive", "platform"].iter().any(|t| meta.target().starts_with(t))
     }
 
@@ -61,7 +61,7 @@ fn log_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("MIDULIVE_LOG_DIR") {
         return Some(PathBuf::from(dir));
     }
-    Some(dirs::home_dir()?.join("Library/Logs/Midulive"))
+    Some(dirs::data_local_dir()?.join("Midulive").join("Logs"))
 }
 
 /// Ruta del registro, si se pudo abrir.

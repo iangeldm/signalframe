@@ -5,7 +5,7 @@
 
 use super::capture::{FrameSlot, MaskedSlot};
 use super::sys::{BufferPool, ColorMatrix, PixelBuffer};
-use objc2_core_video::{kCVPixelFormatType_32BGRA, kCVPixelFormatType_OneComponent8};
+use platform::cv::{kCVPixelFormatType_32BGRA, kCVPixelFormatType_OneComponent8};
 use platform::vision::PersonSegmenter;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -45,7 +45,7 @@ impl Drop for Segmenter {
 }
 
 fn run(input: Arc<FrameSlot>, output: Arc<MaskedSlot>, stop: Arc<AtomicBool>, fast: bool, active: Arc<AtomicBool>) {
-    // «Balanced» va sobrado a 30-60 fps en Apple Silicon con bordes limpios;
+    // «Equilibrada» va sobrada a 30-60 fps en la GPU con bordes limpios;
     // «Fast» gasta la mitad. Se crea y se usa sólo en este hilo.
     let segmenter = PersonSegmenter::new(fast);
     let mut matte = Matte::default();
@@ -57,13 +57,13 @@ fn run(input: Arc<FrameSlot>, output: Arc<MaskedSlot>, stop: Arc<AtomicBool>, fa
         if !active.load(Ordering::Relaxed) {
             continue;
         }
-        objc2::rc::autoreleasepool(|_| {
-            let mask = match segmenter.segment(&frame.0) {
+        platform::autoreleasepool(|_| {
+            let mask = match segmenter.segment(&frame) {
                 Ok(mask) => mask,
                 Err(error) => {
                     if !warned {
                         warned = true;
-                        log::warn!("Vision no pudo segmentar el frame: {}", error.localizedDescription());
+                        log::warn!("No se pudo segmentar el frame: {error}");
                     }
                     return;
                 }
@@ -101,7 +101,7 @@ struct Matte {
 
 impl Matte {
     /// Suaviza `mask` (OneComponent8 de Vision) con la luma de `frame` y la deja
-    /// en un `PixelBuffer` con IOSurface (lo que necesita Metal).
+    /// en un `PixelBuffer` de la GPU (lo que lee el compositor).
     fn update(&mut self, mask: &PixelBuffer, frame: &PixelBuffer) -> Option<PixelBuffer> {
         let (w, h) = (mask.width(), mask.height());
         if w == 0 || h == 0 {
@@ -253,7 +253,7 @@ mod tests {
     /// La rejilla de luma da exactamente lo mismo que muestrear píxel a píxel.
     #[test]
     fn luma_grid_matches_per_pixel_sampling() {
-        use objc2_core_video::kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+        use platform::cv::kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
         let mut columns = LumaColumns::default();
         for format in [kCVPixelFormatType_32BGRA, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange] {
             let (fw, fh) = (643, 361);

@@ -1,11 +1,13 @@
-//! Composición de la escena en GPU con Metal, directamente sobre IOSurfaces.
+//! Composición de la escena en GPU con Direct3D 11, directamente sobre las
+//! texturas de los buffers.
 //!
 //! Cada capa es un quad; el mismo shader escribe en los planos Y y CbCr del
 //! buffer de destino, así que no hay texturas intermedias ni copias por CPU:
 //! - salida de programa: NV12 rango vídeo BT.709 a resolución de lienzo → codificador
-//! - preview: NV12 rango completo BT.601 a resolución de pantalla → `gpui::surface`
+//! - preview: NV12 rango completo BT.601 a resolución de pantalla → interfaz
 //!
-//! CoreImage sólo se usa para rasterizar texto e imágenes una vez (al cambiar).
+//! Direct2D y DirectWrite sólo se usan para rasterizar texto e imágenes una vez
+//! (al cambiar).
 
 mod chat_feed;
 mod twitch_alerts;
@@ -16,290 +18,20 @@ use crate::config::{
     ChatHighlight, ChatMessage, ChatOverlayStyle, Countdown, CountdownFont, CountdownStyle, CountdownWeight, Mask, Scene, Source,
     SourceKind, TwitchAlert, contain,
 };
-use objc2::rc::Retained;
-use objc2::runtime::ProtocolObject;
-use objc2_app_kit::{
-    NSAttributedStringNSExtendedStringDrawing, NSFont, NSGraphicsContext, NSStringDrawingOptions,
-};
-use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
-use objc2_core_graphics::{CGBitmapContextCreateImage, CGColor, CGContext, CGImage, CGInterpolationQuality};
-use objc2_core_image::CIImage;
-use objc2_core_video::{
-    CVPixelBufferGetHeightOfPlane, CVPixelBufferGetIOSurface, CVPixelBufferGetPixelFormatType,
-    CVPixelBufferGetWidthOfPlane, kCVPixelFormatType_32BGRA, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
-    kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-};
-use objc2_foundation::{NSAttributedString, NSString, ns_string};
-use platform::ci::ImageExt;
+use platform::cg::{Bitmap, CGContext, CGImage, CGPoint, CGRect, CGSize};
 use platform::consts::{
     NSFontDescriptorSystemDesignRounded, NSFontDescriptorSystemDesignSerif, NSFontWeightBlack, NSFontWeightBold,
     NSFontWeightMedium, NSFontWeightRegular, NSFontWeightSemibold,
 };
-use platform::metal::RenderEncoderExt;
-use platform::text::{Line, LineFont};
-use objc2_metal::{
-    MTLBlendFactor, MTLBlendOperation, MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue,
-    MTLCommandBufferStatus, MTLCompileOptions, MTLCreateSystemDefaultDevice, MTLDevice, MTLLibrary, MTLLoadAction, MTLPixelFormat,
-    MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLRenderPipelineDescriptor,
-    MTLRenderPipelineState, MTLSamplerAddressMode, MTLSamplerDescriptor, MTLSamplerMinMagFilter,
-    MTLSamplerState, MTLStoreAction, MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
-    MTLViewport,
+use platform::cv::{
+    kCVPixelFormatType_32BGRA, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+    kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
 };
-use dispatch2::{DispatchQueue, DispatchRetained};
+use platform::gfx::Format as TextureFormat;
+use platform::text::{Font as NSFont, Line, LineFont};
 use std::collections::HashMap;
 
-const SHADERS: &str = r#"
-#include <metal_stdlib>
-using namespace metal;
-
-struct Uniforms {
-    float4 rect;   // esquinas en clip space: x0, y0 (arriba-izq), x1, y1 (abajo-der)
-    float4 color;  // color sólido (modo 0)
-    float4 decode; // y_offset, y_scale, c_scale, opacidad
-    float4 region; // parte visible de la textura (recorte): u0, v0, u1, v1
-    int4 modes;    // origen (0 color, 1 BGRA, 2 NV12), color origen (bit0 = BT.709, bit1 = Display P3),
-                   // plano destino (1 = Y, 2 = CbCr), flags destino (bit0 = 709, bit1 = rango vídeo)
-    float4 shape;  // forma en px de destino: ancho, alto, radio de las esquinas, grosor del borde
-    float4 quad;   // quad en px de destino: ancho, alto; sombra: desenfoque (px), opacidad
-    float4 border; // color del borde (rgb)
-    int4 fx;       // x: recortar a la forma, y: máscara de persona (textura 2), z: capa de sombra; w: hay recorte de UV
-};
-
-struct VertexOut {
-    float4 position [[position]];
-    float2 uv;
-    float2 local; // 0..1 dentro del quad
-};
-
-vertex VertexOut layer_vertex(uint vid [[vertex_id]], constant Uniforms &u [[buffer(0)]]) {
-    const float2 unit[6] = {
-        float2(0, 0), float2(1, 0), float2(0, 1),
-        float2(1, 0), float2(1, 1), float2(0, 1),
-    };
-    float2 p = unit[vid];
-    VertexOut out;
-    out.position = float4(mix(u.rect.x, u.rect.z, p.x), mix(u.rect.y, u.rect.w, p.y), 0.0, 1.0);
-    out.uv = mix(u.region.xy, u.region.zw, p);
-    out.local = p;
-    return out;
-}
-
-// Mantiene la muestra dentro del recorte: el filtrado lineal no debe mezclar
-// el texel vecino que queda fuera (aparecería como una línea en el borde).
-float2 inside(float2 uv, constant Uniforms &u, float2 size) {
-    if (!u.fx.w) return uv; // El sampler ClampToEdge ya limita la textura completa.
-    float4 region = u.region;
-    float2 half_texel = 0.5 / size;
-    float2 mid = (region.xy + region.zw) * 0.5;
-    float2 lo = min(region.xy + half_texel, mid);
-    float2 hi = max(region.zw - half_texel, mid);
-    return clamp(uv, lo, hi);
-}
-
-// Muestreo nítido para reducciones >1,25× (p. ej. pantalla 4K Retina o cámara 4K → 1080p):
-// filtro Lanczos-2 separable de 4×4 taps en espacio de píxel de destino. Sólo
-// filtra bien hasta 2×: con más reducción las muestras se saltan texels (moiré
-// en el texto fino). Lo que se reduce más llega ya reducido por `box_fragment`
-// (ver `Compositor::reduce_strong_downscales`). Para cualquier plano.
-float4 sample_filtered(texture2d<float> t, sampler smp, float2 uv, constant Uniforms &u) {
-    float2 size = float2(t.get_width(), t.get_height());
-    float2 dst_step = (u.region.zw - u.region.xy) / max(u.quad.xy, float2(1.0));
-    float2 scale = dst_step * size;
-    if (max(scale.x, scale.y) <= 1.25) {
-        return t.sample(smp, inside(uv, u, size));
-    }
-    const float off[4] = { -1.25, -0.4167, 0.4167, 1.25 };
-    const float w[4]   = { -0.0704, 0.5704, 0.5704, -0.0704 };
-    float4 sum = float4(0.0);
-    for (int j = 0; j < 4; j++) {
-        float4 row = float4(0.0);
-        for (int i = 0; i < 4; i++) {
-            float2 p = inside(uv + float2(off[i], off[j]) * dst_step, u, size);
-            row += t.sample(smp, p) * w[i];
-        }
-        sum += row * w[j];
-    }
-    return sum;
-}
-
-float4 sample_bgra(texture2d<float> t, sampler smp, float2 uv, constant Uniforms &u) {
-    float4 sum = saturate(sample_filtered(t, smp, uv, u));
-    sum.rgb = min(sum.rgb, sum.aaa);
-    return sum;
-}
-
-float sample_luma(texture2d<float> t, sampler smp, float2 uv, constant Uniforms &u) {
-    return saturate(sample_filtered(t, smp, uv, u).r);
-}
-
-// Distancia con signo (en px) al rectángulo redondeado centrado: negativa dentro.
-float rounded_box(float2 p, float2 half_size, float r) {
-    r = clamp(r, 0.0, min(half_size.x, half_size.y));
-    float2 q = abs(p) - half_size + r;
-    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
-}
-
-// Máscara de la persona con contraste: lo que Vision ve a medias (fondo que
-// asoma, objetos dudosos) desaparece y el borde se afila sin perder el antialias.
-float matte(texture2d<float> person, sampler smp, float2 uv) {
-    return smoothstep(0.3, 0.7, person.sample(smp, uv).r);
-}
-
-float3 srgb_to_linear(float3 c) {
-    return select(pow((c + 0.055) / 1.055, 2.4), c / 12.92, c <= 0.04045);
-}
-
-float3 linear_to_srgb(float3 c) {
-    c = saturate(c);
-    return select(1.055 * pow(c, 1.0 / 2.4) - 0.055, c * 12.92, c <= 0.0031308);
-}
-
-// Convierte primarios Display P3 (D65) a sRGB / Rec. 709 en luz lineal.
-float3 p3_to_srgb(float3 c) {
-    float3 lin = srgb_to_linear(saturate(c));
-    float3 out = float3(
-         1.2249401 * lin.r - 0.2249401 * lin.g,
-        -0.0420569 * lin.r + 1.0420569 * lin.g,
-        -0.0196376 * lin.r - 0.0786361 * lin.g + 1.0982737 * lin.b
-    );
-    return linear_to_srgb(out);
-}
-
-float4 to_target(float3 rgb, float alpha, constant Uniforms &u) {
-    bool bt709 = (u.modes.w & 1) != 0;
-    bool video_range = (u.modes.w & 2) != 0;
-    float3 k = bt709 ? float3(0.2126, 0.7152, 0.0722) : float3(0.299, 0.587, 0.114);
-    float luma = dot(k, rgb); // premultiplicada
-    if (u.modes.z == 1) {
-        float value = video_range ? (16.0 / 255.0) * alpha + luma * (219.0 / 255.0) : luma;
-        return float4(value, 0.0, 0.0, alpha);
-    }
-    float cb = (rgb.b - luma) / (bt709 ? 1.8556 : 1.772);
-    float cr = (rgb.r - luma) / (bt709 ? 1.5748 : 1.402);
-    float scale = video_range ? 224.0 / 255.0 : 1.0;
-    float center = video_range ? 128.0 / 255.0 : 0.5;
-    return float4(center * alpha + cb * scale, center * alpha + cr * scale, 0.0, alpha);
-}
-
-fragment float4 layer_fragment(VertexOut in [[stage_in]],
-                               constant Uniforms &u [[buffer(0)]],
-                               texture2d<float> tex0 [[texture(0)]],
-                               texture2d<float> tex1 [[texture(1)]],
-                               texture2d<float> person [[texture(2)]],
-                               sampler smp [[sampler(0)]]) {
-    float opacity = u.decode.w;
-
-    // Sombra: negro con la forma (o la silueta de la persona) desenfocada.
-    if (u.fx.z == 1) {
-        float a;
-        if (u.fx.y == 1) {
-            float2 step = u.quad.z / max(u.quad.xy, float2(1.0)) * (u.region.zw - u.region.xy);
-            float sum = 0.0;
-            for (int i = -1; i <= 1; i++) {
-                for (int j = -1; j <= 1; j++) {
-                    sum += matte(person, smp, in.uv + float2(i, j) * step);
-                }
-            }
-            a = sum / 9.0;
-        } else {
-            float2 p = (in.local - 0.5) * u.quad.xy;
-            float d = rounded_box(p, u.shape.xy * 0.5, u.shape.z);
-            float blur = max(u.quad.z, 0.5);
-            a = 1.0 - smoothstep(-blur, blur, d);
-        }
-        a *= u.quad.w * opacity;
-        return to_target(float3(0.0), a, u);
-    }
-
-    // Color premultiplicado de la capa.
-    float3 rgb;
-    float alpha;
-    if (u.modes.x == 0) {
-        rgb = u.color.rgb * opacity;
-        alpha = opacity;
-    } else if (u.modes.x == 1) {
-        float4 c = sample_bgra(tex0, smp, in.uv, u); // ya premultiplicado
-        if ((u.modes.y & 2) != 0 && c.a > 0.0001) {
-            c.rgb = p3_to_srgb(c.rgb / c.a) * c.a;
-        }
-        rgb = c.rgb * opacity;
-        alpha = c.a * opacity;
-    } else {
-        float y = (sample_luma(tex0, smp, in.uv, u) - u.decode.x) * u.decode.y;
-        float c_center = (u.decode.x > 0.0) ? (128.0 / 255.0) : 0.5;
-        // El croma (a media resolución) con el mismo filtro: con su propio
-        // tamaño, su reducción es la mitad que la de la luma.
-        float2 c = (saturate(sample_filtered(tex1, smp, in.uv, u).rg) - c_center) * u.decode.z;
-        float3 v;
-        if ((u.modes.y & 1) != 0) {
-            v = float3(y + 1.5748 * c.y, y - 0.1873 * c.x - 0.4681 * c.y, y + 1.8556 * c.x);
-        } else {
-            v = float3(y + 1.402 * c.y, y - 0.3441 * c.x - 0.7141 * c.y, y + 1.772 * c.x);
-        }
-        if ((u.modes.y & 2) != 0) {
-            v = p3_to_srgb(v);
-        }
-        rgb = saturate(v) * opacity;
-        alpha = opacity;
-    }
-
-    // Quitar el fondo: la máscara de Vision deja sólo a la persona.
-    if (u.fx.y == 1) {
-        float m = matte(person, smp, in.uv);
-        rgb *= m;
-        alpha *= m;
-    }
-
-    // Máscara redondeada o circular y borde (antialias de 1 px).
-    if (u.fx.x == 1) {
-        float2 p = (in.local - 0.5) * u.quad.xy;
-        float d = rounded_box(p, u.shape.xy * 0.5, u.shape.z);
-        float outer = saturate(0.5 - d);
-        float bw = u.shape.w;
-        if (bw > 0.0) {
-            float inner = saturate(0.5 - (d + bw));
-            float ring = outer - inner;
-            rgb = rgb * inner + u.border.rgb * ring * opacity;
-            alpha = alpha * inner + ring * opacity;
-        } else {
-            rgb *= outer;
-            alpha *= outer;
-        }
-    }
-    return to_target(rgb, alpha, u);
-}
-
-// Reducción previa por bloques: cada texel de salida es la media de un bloque
-// de n×n texels de origen (n potencia de 2), con muestras bilineales en la
-// esquina de cada 2×2. Triángulo que cubre todo el destino.
-struct BoxOut {
-    float4 position [[position]];
-};
-
-vertex BoxOut box_vertex(uint vid [[vertex_id]]) {
-    float2 p = float2((vid << 1) & 2, vid & 2);
-    BoxOut out;
-    out.position = float4(p * 2.0 - 1.0, 0.0, 1.0);
-    return out;
-}
-
-fragment float4 box_fragment(BoxOut in [[stage_in]],
-                             constant float4 &params [[buffer(0)]], // n, ancho y alto de salida
-                             texture2d<float> src [[texture(0)]],
-                             sampler smp [[sampler(0)]]) {
-    float2 out_size = params.yz;
-    float2 block = 1.0 / out_size;
-    float2 origin = floor(in.position.xy) * block;
-    int m = max(int(params.x) / 2, 1);
-    float4 sum = float4(0.0);
-    for (int j = 0; j < m; j++) {
-        for (int i = 0; i < m; i++) {
-            sum += src.sample(smp, origin + (float2(i, j) + 0.5) / float(m) * block);
-        }
-    }
-    return sum / float(m * m);
-}
-"#;
+const SHADERS: &str = include_str!("compositor/shaders.hlsl");
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -331,7 +63,7 @@ impl Uniforms {
 enum LayerContent {
     Color(u32),
     Frame(LayerFrame),
-    /// Planos recién renderizados en el mismo comando Metal.
+    /// Planos recién renderizados en el mismo envío a la GPU.
     Rendered([Texture; 2], Format),
 }
 
@@ -350,7 +82,7 @@ impl LayerFrame {
     }
 }
 
-/// Una textura Metal por imagen visible, compartida entre los dos lienzos.
+/// Una textura de la GPU por imagen visible, compartida entre los dos lienzos.
 /// Vive exactamente lo que la imagen rasterizada, nunca retiene una captura.
 struct Raster {
     buffer: PixelBuffer,
@@ -498,19 +230,13 @@ enum ImageDetail {
     TwitchAlert(std::sync::Arc<TwitchAlert>, f32),
 }
 
-type Device = Retained<ProtocolObject<dyn MTLDevice>>;
-type CommandBuffer = ProtocolObject<dyn MTLCommandBuffer>;
-type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
+type Texture = platform::gfx::Texture;
 
+/// Dispositivo Direct3D 11 y pipeline del compositor (compilado una vez y
+/// compartido por los dos lienzos).
 #[derive(Clone)]
-pub struct MetalResources {
-    device: Device,
-    queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
-    pipeline_y: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
-    pipeline_cbcr: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
-    /// `box_fragment` para BGRA, luma y croma.
-    reduce: [(MTLPixelFormat, Retained<ProtocolObject<dyn MTLRenderPipelineState>>); 3],
-    sampler: Retained<ProtocolObject<dyn MTLSamplerState>>,
+pub struct GpuResources {
+    renderer: platform::gfx::Renderer,
 }
 
 /// Imágenes ya rasterizadas (archivos, textos, cuentas atrás, chat) por fuente.
@@ -538,30 +264,21 @@ impl std::ops::DerefMut for SharedImages {
 
 type ImageCache = std::rc::Rc<std::cell::RefCell<SharedImages>>;
 
-// Sólo guarda descriptores. Las superficies de captura y de los pools conservan
-// su ciclo de vida aunque cambien las resoluciones o desaparezca una fuente.
-type TextureLayout = (MTLPixelFormat, usize, usize, MTLTextureUsage);
-const MAX_TEXTURE_LAYOUTS: usize = 24;
-
-/// Envío a Metal ya encolado (`commit`), pendiente de `waitUntilCompleted`.
+/// Envío a la GPU ya encolado (`Flush`), pendiente de que termine.
 pub struct PendingRender {
-    command: Retained<CommandBuffer>,
+    pending: platform::gfx::Pending,
     buffer: PixelBuffer,
     preview: Option<PixelBuffer>,
 }
 
 pub struct Compositor {
-    metal: MetalResources,
+    gpu: GpuResources,
     canvas: (u32, u32),
     out_pool: Option<BufferPool>,
     preview_pool: Option<BufferPool>,
     card_pool: Option<BufferPool>,
-    tex_cache: Option<platform::metal::MetalTextureCache>,
-    in_flight_textures: Vec<platform::metal::CachedTexture>,
-    frames_since_flush: u32,
     cache: ImageCache,
     seen_loaded_seq: u64,
-    descriptors: std::collections::VecDeque<(TextureLayout, Retained<MTLTextureDescriptor>)>,
     /// Copias reducidas de las texturas que se reducen mucho (ver `reduce_strong_downscales`).
     reduced_pool: Vec<Texture>,
     warned_format: bool,
@@ -594,103 +311,34 @@ pub struct Compositor {
     twitch_preview_only: bool,
 }
 
-fn build_pipeline(
-    device: &ProtocolObject<dyn MTLDevice>,
-    library: &ProtocolObject<dyn MTLLibrary>,
-    format: MTLPixelFormat,
-) -> Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
-    let vertex = library.newFunctionWithName(ns_string!("layer_vertex"))?;
-    let fragment = library.newFunctionWithName(ns_string!("layer_fragment"))?;
-    let descriptor = MTLRenderPipelineDescriptor::new();
-    descriptor.setVertexFunction(Some(&vertex));
-    descriptor.setFragmentFunction(Some(&fragment));
-    let attachment = platform::metal::pipeline_color_attachment(&descriptor);
-    attachment.setPixelFormat(format);
-    // Mezcla "source-over" con color premultiplicado.
-    attachment.setBlendingEnabled(true);
-    attachment.setRgbBlendOperation(MTLBlendOperation::Add);
-    attachment.setAlphaBlendOperation(MTLBlendOperation::Add);
-    attachment.setSourceRGBBlendFactor(MTLBlendFactor::One);
-    attachment.setSourceAlphaBlendFactor(MTLBlendFactor::One);
-    attachment.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
-    attachment.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
-    match device.newRenderPipelineStateWithDescriptor_error(&descriptor) {
-        Ok(state) => Some(state),
-        Err(e) => {
-            log::warn!("Metal: no se pudo crear el pipeline: {}", e.localizedDescription());
-            None
-        }
-    }
-}
-
-fn build_reduce_pipeline(
-    device: &ProtocolObject<dyn MTLDevice>,
-    library: &ProtocolObject<dyn MTLLibrary>,
-    format: MTLPixelFormat,
-) -> Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
-    let vertex = library.newFunctionWithName(ns_string!("box_vertex"))?;
-    let fragment = library.newFunctionWithName(ns_string!("box_fragment"))?;
-    let descriptor = MTLRenderPipelineDescriptor::new();
-    descriptor.setVertexFunction(Some(&vertex));
-    descriptor.setFragmentFunction(Some(&fragment));
-    platform::metal::pipeline_color_attachment(&descriptor).setPixelFormat(format);
-    match device.newRenderPipelineStateWithDescriptor_error(&descriptor) {
-        Ok(state) => Some(state),
-        Err(e) => {
-            log::warn!("Metal: no se pudo crear el pipeline de reducción: {}", e.localizedDescription());
-            None
-        }
-    }
-}
-
-impl MetalResources {
+impl GpuResources {
     pub fn prepare() -> Option<Self> {
         let start = std::time::Instant::now();
-        let device = MTLCreateSystemDefaultDevice()?;
-        let queue = device.newCommandQueue()?;
-        let library = match device
-            .newLibraryWithSource_options_error(&NSString::from_str(SHADERS), Some(&MTLCompileOptions::new()))
-        {
-            Ok(library) => library,
+        let device = platform::gfx::Device::shared()?;
+        let renderer = match platform::gfx::Renderer::new(&device, SHADERS, size_of::<Uniforms>()) {
+            Ok(renderer) => renderer,
             Err(e) => {
-                log::warn!("Metal: error compilando shaders: {}", e.localizedDescription());
+                log::warn!("Direct3D 11: error compilando shaders: {e}");
                 return None;
             }
         };
-        let pipeline_y = build_pipeline(&device, &library, MTLPixelFormat::R8Unorm)?;
-        let pipeline_cbcr = build_pipeline(&device, &library, MTLPixelFormat::RG8Unorm)?;
-        let reduce = [MTLPixelFormat::BGRA8Unorm, MTLPixelFormat::R8Unorm, MTLPixelFormat::RG8Unorm]
-            .map(|format| build_reduce_pipeline(&device, &library, format).map(|p| (format, p)));
-        let [Some(r0), Some(r1), Some(r2)] = reduce else { return None };
-        let reduce = [r0, r1, r2];
-        let sampler_desc = MTLSamplerDescriptor::new();
-        sampler_desc.setMinFilter(MTLSamplerMinMagFilter::Linear);
-        sampler_desc.setMagFilter(MTLSamplerMinMagFilter::Linear);
-        sampler_desc.setSAddressMode(MTLSamplerAddressMode::ClampToEdge);
-        sampler_desc.setTAddressMode(MTLSamplerAddressMode::ClampToEdge);
-        let sampler = device.newSamplerStateWithDescriptor(&sampler_desc)?;
         if super::frame_timings_enabled() {
-            log::info!("Preparación Metal: {:.2} ms", start.elapsed().as_secs_f64() * 1000.0);
+            log::info!("Preparación de Direct3D 11: {:.2} ms", start.elapsed().as_secs_f64() * 1000.0);
         }
-        Some(Self { device, queue, pipeline_y, pipeline_cbcr, reduce, sampler })
+        Some(Self { renderer })
     }
 }
 
 impl Compositor {
-    pub fn new(metal: MetalResources) -> Self {
-        let tex_cache = platform::metal::MetalTextureCache::new(&metal.device);
+    pub fn new(gpu: GpuResources) -> Self {
         Self {
-            metal,
+            gpu,
             canvas: (0, 0),
             out_pool: None,
             preview_pool: None,
             card_pool: None,
-            tex_cache,
-            in_flight_textures: Vec::with_capacity(16),
-            frames_since_flush: 0,
             cache: ImageCache::default(),
             seen_loaded_seq: 0,
-            descriptors: Default::default(),
             reduced_pool: Vec::new(),
             warned_format: false,
             native_sizes: HashMap::new(),
@@ -710,9 +358,10 @@ impl Compositor {
         }
     }
 
-    /// Dispositivo Metal con el que compone.
+    /// Dispositivo Direct3D 11 con el que compone.
     pub fn renderer(&self) -> super::gpu::Renderer {
-        super::gpu::Renderer::Metal { name: self.metal.device.name().to_string(), registry_id: self.metal.device.registryID() }
+        let adapter = self.gpu.renderer.device().adapter();
+        super::gpu::Renderer::Direct3D { name: adapter.name.clone(), luid: adapter.luid }
     }
 
     pub fn set_canvas(&mut self, width: u32, height: u32) {
@@ -732,15 +381,12 @@ impl Compositor {
         if !program && !preview {
             self.card_pool = None;
             self.feeds.clear();
-            self.in_flight_textures.clear();
-            if let Some(cache) = &self.tex_cache {
-                cache.flush();
-            }
+            self.reduced_pool.clear();
         }
     }
 
-    /// Al acabar el fundido sólo sobran los buffers intermedios. CoreVideo
-    /// conserva las superficies que sigue usando el preview o VideoToolbox.
+    /// Al acabar el fundido sólo sobran los buffers intermedios. Los pools
+    /// conservan las texturas que siguen usando el preview o el codificador.
     pub fn finish_transition(&self) {
         for pool in self.out_pool.iter().chain(&self.preview_pool) {
             pool.release_unused();
@@ -853,7 +499,7 @@ impl Compositor {
                 }
                 SourceKind::Text { text, size, rgb } => {
                     self.cached(source, ImageDetail::Static, |this| {
-                        appkit_text(|| this.rasterize_card_pooled(&text_card(text, *size, *rgb)?))
+                        with_text(|| this.rasterize_card_pooled(&text_card(text, *size, *rgb)?))
                     })
                     .map(|image| (LayerFrame::Raster(image), None))
                 }
@@ -863,7 +509,7 @@ impl Compositor {
                         finished: countdown.is_finished(now_ms),
                     };
                     self.cached(source, detail, |this| {
-                        appkit_text(|| {
+                        with_text(|| {
                             this.rasterize_card_pooled(&countdown_card(&countdown.display_text(now_ms), &countdown.style)?)
                         })
                     })
@@ -880,7 +526,7 @@ impl Compositor {
                     let mut drawn = false;
                     let image = self.cached(source, ImageDetail::Chat(chat.clone(), wrap), |this| {
                         drawn = true;
-                        appkit_text(|| this.rasterize_card_pooled(&chat_card(&chat, style, wrap)?))
+                        with_text(|| this.rasterize_card_pooled(&chat_card(&chat, style, wrap)?))
                     });
                     // Lo que tarda en dibujarse no se descuenta de su entrada: no la empieza a saltos.
                     if drawn && let Some(since) = &mut self.chat_since {
@@ -1043,8 +689,6 @@ impl Compositor {
     /// coma frames del directo. Mientras tanto no se dibuja (aparece unos
     /// frames después) y `waiting_for_images` pide seguir componiendo.
     fn file_image(&mut self, source: &Source, path: &str) -> Option<std::rc::Rc<Raster>> {
-        static IMAGE_QUEUE: std::sync::LazyLock<DispatchRetained<DispatchQueue>> =
-            std::sync::LazyLock::new(|| DispatchQueue::new("dev.midu.midulive.images", None));
         let mut cache = self.cache.borrow_mut();
         let mut finished = false;
         let out = 'lookup: {
@@ -1069,11 +713,8 @@ impl Compositor {
             entries.clear();
             let (tx, rx) = std::sync::mpsc::sync_channel(1);
             let path = path.to_string();
-            IMAGE_QUEUE.exec_async(move || {
-                let buffer = objc2::rc::autoreleasepool(|_| {
-                    let device = MTLCreateSystemDefaultDevice()?;
-                    rasterize_on(&device, load_image(&path)?)
-                });
+            platform::process::spawn_detached("midulive-image", move || {
+                let buffer = load_image(&path).and_then(rasterize);
                 let _ = tx.send(buffer);
             });
             entries.push(CachedImage {
@@ -1161,19 +802,15 @@ impl Compositor {
     }
 }
 
-/// Dibuja una imagen de CoreImage en un buffer BGRA premultiplicado con `device`.
-fn rasterize_on(device: &ProtocolObject<dyn MTLDevice>, image: Retained<CIImage>) -> Option<PixelBuffer> {
-    let extent = image.bounds();
-    let (w, h) = (extent.size.width.ceil(), extent.size.height.ceil());
-    if !(w.is_finite() && h.is_finite()) || w < 1.0 || h < 1.0 || w > 16384.0 || h > 16384.0 {
+/// Sube una imagen decodificada a un buffer BGRA premultiplicado de la GPU.
+fn rasterize(image: CGImage) -> Option<PixelBuffer> {
+    let (w, h) = (image.width(), image.height());
+    if w == 0 || h == 0 || w > 16384 || h > 16384 {
         return None;
     }
-    // `ci::render` vacía las cachés de CoreImage al acabar (retiene cientos de MB).
     let pool = BufferPool::new(w as u32, h as u32, kCVPixelFormatType_32BGRA, ColorMatrix::Bt709)?;
     let mut buffer = pool.next_mut()?;
-    let color_space = platform::cg::srgb()?;
-    platform::ci::render(device, &image, &mut buffer, extent, &color_space);
-    Some(buffer.into_shared())
+    buffer.draw_image(&image).then(|| buffer.into_shared())
 }
 
 impl Compositor {
@@ -1186,7 +823,7 @@ impl Compositor {
     }
 
     /// La previsualización opcional lee los mismos planos que acaba de escribir
-    /// Metal. Ambos trabajos se completan antes de publicar cualquiera de los dos.
+    /// la GPU. Ambos trabajos se completan antes de publicar cualquiera de los dos.
     pub fn render_frame(
         &mut self,
         layers: &[Layer],
@@ -1198,16 +835,15 @@ impl Compositor {
         frame.or_else(|| preview_size.and_then(|_| self.render(layers, target).map(|frame| (frame, None))))
     }
 
-    /// Encola la composición de un fotograma en la GPU (`commit`) sin esperar aún:
-    /// permite encadenar ambos lienzos en la misma cola Metal antes de esperar.
+    /// Encola la composición de un fotograma en la GPU sin esperar aún:
+    /// permite encadenar ambos lienzos en el mismo contexto antes de esperar.
     pub fn submit_frame(
         &mut self,
         layers: &[Layer],
         target: Target,
         preview_size: Option<(u32, u32)>,
     ) -> Option<PendingRender> {
-        let command = self.metal.queue.commandBuffer()?;
-        self.commit_frame(layers, target, preview_size, command)
+        self.commit_frame(layers, target, preview_size)
     }
 
     /// Las escenas intermedias, el fundido y su preview comparten un envío. Las
@@ -1233,24 +869,11 @@ impl Compositor {
         target: Target,
         preview_size: Option<(u32, u32)>,
     ) -> Option<PendingRender> {
-        let command = self.metal.queue.commandBuffer()?;
-        // Conserva las superficies durante todo el comando. El pase final lee
-        // las mismas texturas Metal para que el driver vea la dependencia.
-        let (_first_frame, first_planes) = match self.encode_layers(first, target, &command) {
-            Some(v) => v,
-            None => {
-                self.in_flight_textures.clear();
-                return None;
-            }
-        };
+        // Conserva los buffers intermedios durante todo el envío: el pase final
+        // lee sus texturas (el contexto de Direct3D ordena las dependencias).
+        let (_first_frame, first_planes) = self.encode_layers(first, target)?;
         let second_frame = match second {
-            Some(layers) => match self.encode_layers(layers, target, &command) {
-                Some(v) => Some(v),
-                None => {
-                    self.in_flight_textures.clear();
-                    return None;
-                }
-            },
+            Some(layers) => Some(self.encode_layers(layers, target)?),
             None => None,
         };
         let mut layers = arrayvec::ArrayVec::<Layer, 2>::new();
@@ -1260,10 +883,10 @@ impl Compositor {
         if let Some((_, planes)) = &second_frame {
             layers.push(self.full_canvas_layer(LayerContent::Rendered(planes.clone(), format), opacity));
         }
-        self.commit_frame(&layers, target, preview_size, command)
+        self.commit_frame(&layers, target, preview_size)
     }
 
-    fn encode_layers(&mut self, layers: &[Layer], target: Target, command: &CommandBuffer) -> Option<(PixelBuffer, [Texture; 2])> {
+    fn encode_layers(&mut self, layers: &[Layer], target: Target) -> Option<(PixelBuffer, [Texture; 2])> {
         let buffer = match target {
             Target::Program => {
                 let (w, h) = self.canvas;
@@ -1275,44 +898,27 @@ impl Compositor {
             }
             Target::Preview(pw, ph) => self.preview_buffer(pw, ph)?,
         };
-        let targets = self.nv12_textures(&buffer, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead)?;
-        self.draw(layers, &targets, command, target.format())?;
+        let targets = nv12_textures(&buffer)?;
+        self.draw(layers, &targets, target.format())?;
         Some((buffer, targets))
     }
 
-    fn commit_frame(
-        &mut self,
-        layers: &[Layer],
-        target: Target,
-        preview_size: Option<(u32, u32)>,
-        command: Retained<CommandBuffer>,
-    ) -> Option<PendingRender> {
+    fn commit_frame(&mut self, layers: &[Layer], target: Target, preview_size: Option<(u32, u32)>) -> Option<PendingRender> {
         debug_assert!(preview_size.is_none() || target == Target::Program);
-        let Some((buffer, targets)) = self.encode_layers(layers, target, &command) else {
-            self.in_flight_textures.clear();
-            return None;
-        };
+        let (buffer, targets) = self.encode_layers(layers, target)?;
         let preview = preview_size.and_then(|(w, h)| {
             let buffer = self.preview_buffer(w, h)?;
-            let dest = self.nv12_textures(&buffer, MTLTextureUsage::RenderTarget)?;
+            let dest = nv12_textures(&buffer)?;
             let layer = self.full_canvas_layer(LayerContent::Rendered(targets, target.format()), 1.0);
-            self.draw(&[layer], &dest, &command, Target::Preview(w, h).format())?;
+            self.draw(&[layer], &dest, Target::Preview(w, h).format())?;
             Some(buffer)
         });
-        command.commit();
-        Some(PendingRender { command, buffer, preview })
+        let pending = self.gpu.renderer.submit();
+        Some(PendingRender { pending, buffer, preview })
     }
 
     pub fn complete_render(&mut self, pending: PendingRender) -> Option<(PixelBuffer, Option<PixelBuffer>)> {
-        pending.command.waitUntilCompleted();
-        self.in_flight_textures.clear();
-        self.frames_since_flush = self.frames_since_flush.wrapping_add(1);
-        if self.frames_since_flush.is_multiple_of(60)
-            && let Some(cache) = &self.tex_cache
-        {
-            cache.flush();
-        }
-        (pending.command.status() == MTLCommandBufferStatus::Completed).then_some((pending.buffer, pending.preview))
+        pending.pending.wait().then_some((pending.buffer, pending.preview))
     }
 
     fn preview_buffer(&mut self, pw: u32, ph: u32) -> Option<PixelBuffer> {
@@ -1347,54 +953,7 @@ impl Compositor {
         self.render(&[layer], Target::Preview(pw, ph))
     }
 
-    fn nv12_textures(&mut self, buffer: &PixelBuffer, usage: MTLTextureUsage) -> Option<[Texture; 2]> {
-        Some([
-            self.plane_texture(buffer, 0, MTLPixelFormat::R8Unorm, usage)?,
-            self.plane_texture(buffer, 1, MTLPixelFormat::RG8Unorm, usage)?,
-        ])
-    }
-
-    fn plane_texture(&mut self, buffer: &PixelBuffer, plane: usize, format: MTLPixelFormat, usage: MTLTextureUsage) -> Option<Texture> {
-        let width = CVPixelBufferGetWidthOfPlane(&buffer.0, plane);
-        let height = CVPixelBufferGetHeightOfPlane(&buffer.0, plane);
-        // Los buffers no planares (BGRA) devuelven 0 en las consultas por plano.
-        let (width, height) = if width == 0 { (buffer.width(), buffer.height()) } else { (width, height) };
-        if let Some(cache) = &self.tex_cache
-            && let Some(cached) = cache.texture(buffer, plane, format, width, height, usage)
-        {
-            let texture = cached.texture.clone();
-            self.in_flight_textures.push(cached);
-            return Some(texture);
-        }
-        self.uncached_plane_texture(buffer, plane, format, width, height, usage)
-    }
-
-    fn uncached_plane_texture(
-        &mut self,
-        buffer: &PixelBuffer,
-        plane: usize,
-        format: MTLPixelFormat,
-        width: usize,
-        height: usize,
-        usage: MTLTextureUsage,
-    ) -> Option<Texture> {
-        let surface = CVPixelBufferGetIOSurface(Some(&buffer.0))?;
-        let layout = (format, width, height, usage);
-        let descriptor = if let Some((_, hit)) = self.descriptors.iter().find(|(key, _)| *key == layout) {
-            hit
-        } else {
-            let descriptor = platform::metal::texture_2d_descriptor(format, width, height)?;
-            descriptor.setUsage(usage);
-            if self.descriptors.len() == MAX_TEXTURE_LAYOUTS {
-                self.descriptors.pop_front();
-            }
-            self.descriptors.push_back((layout, descriptor));
-            &self.descriptors.back()?.1
-        };
-        self.metal.device.newTextureWithDescriptor_iosurface_plane(descriptor, &surface, plane)
-    }
-
-    fn draw(&mut self, layers: &[Layer], planes: &[Texture; 2], command: &CommandBuffer, target: Format) -> Option<()> {
+    fn draw(&mut self, layers: &[Layer], planes: &[Texture; 2], target: Format) -> Option<()> {
         let (cw, ch) = (self.canvas.0 as f32, self.canvas.1 as f32);
         // Píxeles de destino por píxel de lienzo (para el antialias de las formas).
         let k = planes[0].width() as f32 / cw.max(1.0);
@@ -1446,7 +1005,7 @@ impl Compositor {
                 uniforms.quad[3] = alpha;
             }
             let person = match &layer.fx.person {
-                Some(mask) => match self.plane_texture(mask, 0, MTLPixelFormat::R8Unorm, MTLTextureUsage::ShaderRead) {
+                Some(mask) => match mask.texture(0) {
                     Some(texture) => {
                         uniforms.fx[1] = 1;
                         Some(texture)
@@ -1473,17 +1032,7 @@ impl Compositor {
                     let texture = match image.texture.get() {
                         Some(texture) => texture.clone(),
                         None => {
-                            let (w, h) = (image.buffer.width(), image.buffer.height());
-                            let Some(texture) = self.uncached_plane_texture(
-                                &image.buffer,
-                                0,
-                                MTLPixelFormat::BGRA8Unorm,
-                                w,
-                                h,
-                                MTLTextureUsage::ShaderRead,
-                            ) else {
-                                continue;
-                            };
+                            let Some(texture) = image.buffer.texture(0) else { continue };
                             let _ = image.texture.set(texture.clone());
                             texture
                         }
@@ -1492,19 +1041,17 @@ impl Compositor {
                     prepared.push((uniforms, Some(texture), None, person));
                 }
                 LayerContent::Frame(LayerFrame::Live(frame)) => {
-                    let format = CVPixelBufferGetPixelFormatType(&frame.0);
+                    let format = frame.pixel_format();
                     let p3 = frame.is_p3();
                     if format == kCVPixelFormatType_32BGRA {
-                        let Some(tex) = self.plane_texture(frame, 0, MTLPixelFormat::BGRA8Unorm, MTLTextureUsage::ShaderRead) else {
-                            continue;
-                        };
+                        let Some(tex) = frame.texture(0) else { continue };
                         uniforms.modes[0] = 1;
                         uniforms.modes[1] = 1 | (i32::from(p3) << 1);
                         prepared.push((uniforms, Some(tex), None, person));
                     } else if format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
                         || format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
                     {
-                        let Some([y, c]) = self.nv12_textures(frame, MTLTextureUsage::ShaderRead) else { continue };
+                        let Some([y, c]) = nv12_textures(frame) else { continue };
                         uniforms.set_nv12(is_bt601(frame), format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, p3);
                         prepared.push((uniforms, Some(y), Some(c), person));
                     } else if !self.warned_format {
@@ -1515,47 +1062,28 @@ impl Compositor {
             }
         }
 
-        self.reduce_strong_downscales(&mut prepared, command)?;
+        self.reduce_strong_downscales(&mut prepared)?;
 
         let flags = (target.matrix == ColorMatrix::Bt709) as i32 | ((target.video_range as i32) << 1);
         let [y, cb, cr] = target.background(rgb);
-        let passes = [
-            (&planes[0], &self.metal.pipeline_y, 1i32, [y, 0.0]),
-            (&planes[1], &self.metal.pipeline_cbcr, 2i32, [cb, cr]),
-        ];
-        for (texture, pipeline, plane_mode, clear) in passes {
-            let descriptor = MTLRenderPassDescriptor::new();
-            let attachment = platform::metal::pass_color_attachment(&descriptor);
-            attachment.setTexture(Some(texture));
-            attachment.setLoadAction(MTLLoadAction::Clear);
-            attachment.setStoreAction(MTLStoreAction::Store);
-            attachment.setClearColor(MTLClearColor { red: clear[0], green: clear[1], blue: 0.0, alpha: 1.0 });
-            let encoder = command.renderCommandEncoderWithDescriptor(&descriptor)?;
-            encoder.setViewport(MTLViewport {
-                originX: 0.0,
-                originY: 0.0,
-                width: texture.width() as f64,
-                height: texture.height() as f64,
-                znear: 0.0,
-                zfar: 1.0,
-            });
-            encoder.setRenderPipelineState(pipeline);
-            encoder.set_fragment_sampler(&self.metal.sampler, 0);
+        let passes = [(&planes[0], 1i32, [y, 0.0]), (&planes[1], 2i32, [cb, cr])];
+        for (texture, plane_mode, clear) in passes {
+            let clear = [clear[0] as f32, clear[1] as f32, 0.0, 1.0];
+            let pass = self.gpu.renderer.pass(texture, Some(clear), true)?;
             for (uniforms, tex0, tex1, person) in &prepared {
                 let mut uniforms = *uniforms;
                 uniforms.modes[2] = plane_mode;
                 uniforms.modes[3] = flags;
-                encoder.set_vertex_value(&uniforms, 0);
-                encoder.set_fragment_value(&uniforms, 0);
-                encoder.set_fragment_texture(tex0.as_deref(), 0);
-                encoder.set_fragment_texture(tex1.as_deref().or(tex0.as_deref()), 1);
-                encoder.set_fragment_texture(person.as_deref(), 2);
-                encoder.draw_triangles(0, 6);
+                pass.draw(&uniforms, [tex0.as_ref(), tex1.as_ref().or(tex0.as_ref()), person.as_ref()]);
             }
-            encoder.endEncoding();
         }
         Some(())
     }
+}
+
+/// Vistas de los planos de luma y croma de un buffer NV12.
+fn nv12_textures(buffer: &PixelBuffer) -> Option<[Texture; 2]> {
+    Some([buffer.texture(0)?, buffer.texture(1)?])
 }
 
 /// Una capa lista para dibujar: sus uniformes y sus texturas (plano principal,
@@ -1588,12 +1116,8 @@ impl Compositor {
     /// o en el lienzo vertical) se sustituyen por una copia reducida por bloques
     /// hasta que quede 2× o menos: el Lanczos de 4 taps sólo filtra bien hasta
     /// ahí y, sin ella, las líneas finas y el texto salen con moiré y parpadean
-    /// al moverse. Sale en la GPU, en el mismo comando, antes de dibujar.
-    fn reduce_strong_downscales(
-        &mut self,
-        prepared: &mut [PreparedLayer],
-        command: &CommandBuffer,
-    ) -> Option<()> {
+    /// al moverse. Sale en la GPU, en el mismo envío, antes de dibujar.
+    fn reduce_strong_downscales(&mut self, prepared: &mut [PreparedLayer]) -> Option<()> {
         let mut used = vec![false; self.reduced_pool.len()];
         for (uniforms, tex0, tex1, _) in prepared.iter_mut() {
             for slot in [tex0, tex1] {
@@ -1602,16 +1126,16 @@ impl Compositor {
                 if n == 1 {
                     continue;
                 }
-                let format = texture.pixelFormat();
-                let Some((_, pipeline)) = self.metal.reduce.iter().find(|(f, _)| *f == format) else { continue };
+                let format: TextureFormat = texture.format();
                 let (w, h) = (texture.width().div_ceil(n), texture.height().div_ceil(n));
                 let free = self.reduced_pool.iter().enumerate().position(|(i, r)| {
-                    !used[i] && r.pixelFormat() == format && (r.width(), r.height()) == (w, h)
+                    !used[i] && r.format() == format && (r.width(), r.height()) == (w, h)
                 });
                 let ix = match free {
                     Some(ix) => ix,
                     None => {
-                        let Some(created) = platform::metal::private_texture(&self.metal.device, format, w, h) else {
+                        let device = self.gpu.renderer.device();
+                        let Some(created) = platform::gfx::private_texture(device, format, w, h) else {
                             continue;
                         };
                         self.reduced_pool.push(created);
@@ -1621,18 +1145,9 @@ impl Compositor {
                 };
                 used[ix] = true;
                 let reduced = self.reduced_pool[ix].clone();
-                let descriptor = MTLRenderPassDescriptor::new();
-                let attachment = platform::metal::pass_color_attachment(&descriptor);
-                attachment.setTexture(Some(&reduced));
-                attachment.setLoadAction(MTLLoadAction::DontCare);
-                attachment.setStoreAction(MTLStoreAction::Store);
-                let encoder = command.renderCommandEncoderWithDescriptor(&descriptor)?;
-                encoder.setRenderPipelineState(pipeline);
-                encoder.set_fragment_sampler(&self.metal.sampler, 0);
-                encoder.set_fragment_value(&[n as f32, w as f32, h as f32, 0.0], 0);
-                encoder.set_fragment_texture(Some(texture), 0);
-                encoder.draw_triangles(0, 3);
-                encoder.endEncoding();
+                if !self.gpu.renderer.reduce(texture, &reduced, [n as f32, w as f32, h as f32, 0.0]) {
+                    continue;
+                }
                 *slot = Some(reduced);
             }
         }
@@ -1645,13 +1160,12 @@ impl Compositor {
         Some(())
     }
 }
-
 /// ¿El frame declara matriz BT.601? (Por defecto se asume BT.709.)
 fn is_bt601(frame: &PixelBuffer) -> bool {
     frame.is_bt601()
 }
 
-fn load_image(path: &str) -> Option<Retained<CIImage>> {
+fn load_image(path: &str) -> Option<CGImage> {
     if path.is_empty() || !std::path::Path::new(path).is_file() {
         return None;
     }
@@ -1660,34 +1174,24 @@ fn load_image(path: &str) -> Option<Retained<CIImage>> {
 
 /// Tamaño en píxeles de una imagen en disco.
 pub fn image_size(path: &str) -> Option<(f32, f32)> {
-    objc2::rc::autoreleasepool(|_| {
-        let extent = load_image(path)?.bounds();
-        Some((extent.size.width as f32, extent.size.height as f32))
-    })
+    if path.is_empty() || !std::path::Path::new(path).is_file() {
+        return None;
+    }
+    let (w, h) = platform::cg::image_size(path)?;
+    Some((w as f32, h as f32))
 }
 
-// ---------- Textos con CoreGraphics ----------
+// ---------- Textos con DirectWrite ----------
 //
 // Textos, cuentas atrás y mensajes del chat cambian a menudo (una cuenta atrás,
-// cada segundo). Rasterizarlos con CoreImage obliga a crear un `CIContext`:
-// ~20 ms de CPU en el hilo de composición, escrituras en disco (caché de
-// librerías Metal) y un pico de ~150 MB. Con CoreGraphics cuesta ~1 ms y da los
-// mismos píxeles: el texto se dibuja como `CIAttributedTextImageGenerator`
-// (AppKit sin suavizado de fuentes) y, si hay fondo, se compone en luz lineal
-// como haría CoreImage. Las cajas siguen saliendo del generador de CoreImage
-// (medir no necesita contexto), así que los tamaños no cambian.
+// cada segundo): se rasterizan en la CPU con Direct2D y DirectWrite (~1 ms) y
+// se suben una vez a la GPU. Sin suavizado ClearType (el fondo es
+// transparente), como el generador de texto de CoreImage de la versión de macOS.
 
 /// Texto listo para dibujar con su caja.
 struct TextBlock {
-    content: TextContent,
+    line: Line,
     extent: CGRect,
-}
-
-enum TextContent {
-    /// Con AppKit y la caja que le da CoreImage. No vale en segundo plano.
-    AppKit(Retained<NSAttributedString>),
-    /// Una línea de Core Text.
-    Line(Line),
 }
 
 /// Rectángulo redondeado relleno de un color.
@@ -1706,7 +1210,7 @@ impl Fill {
 }
 
 /// Imagen hecha de rectángulos redondeados (el primero, el fondo) y textos
-/// encima, en coordenadas con el origen abajo a la izquierda (como CoreImage).
+/// encima, en coordenadas con el origen abajo a la izquierda (como CoreGraphics).
 struct Card {
     size: (f64, f64),
     /// Se pintan en orden, antes que las imágenes y los textos.
@@ -1719,15 +1223,15 @@ struct Card {
 }
 
 struct CardImage {
-    image: CFRetained<CGImage>,
+    image: CGImage,
     rect: CGRect,
     radius: f64,
 }
 
 impl CardImage {
     /// `image` entera y centrada en `area`, sin deformarla.
-    fn contained(image: CFRetained<CGImage>, area: CGRect) -> Self {
-        let (iw, ih) = (CGImage::width(Some(&image)).max(1) as f64, CGImage::height(Some(&image)).max(1) as f64);
+    fn contained(image: CGImage, area: CGRect) -> Self {
+        let (iw, ih) = (image.width().max(1) as f64, image.height().max(1) as f64);
         let scale = (area.size.width / iw).min(area.size.height / ih);
         let (w, h) = (iw * scale, ih * scale);
         let origin =
@@ -1748,79 +1252,33 @@ impl Card {
     }
 }
 
-/// Crea, mide o dibuja textos de AppKit, de uno en uno: si dos hilos sueltan una
-/// `NSFont` a la vez (la interfaz también mide cuentas atrás), el proceso puede caer.
-fn appkit_text<T>(work: impl FnOnce() -> T) -> T {
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    objc2::rc::autoreleasepool(|_| work())
-}
-
-fn attributed(text: &str, font: &NSFont, rgb: u32) -> Retained<NSAttributedString> {
-    platform::text::attributed(text, font, rgb)
+/// Crea, mide o dibuja textos. DirectWrite admite varios hilos a la vez; se
+/// conserva el envoltorio (que en macOS serializaba AppKit) para no cambiar a
+/// quien lo llama.
+fn with_text<T>(work: impl FnOnce() -> T) -> T {
+    work()
 }
 
 fn text_block(text: &str, font: &NSFont, rgb: u32) -> Option<TextBlock> {
     if text.is_empty() {
         return None;
     }
-    let string = attributed(text, font, rgb);
-    let extent = platform::ci::text_image(&string)?.bounds();
-    Some(TextBlock { content: TextContent::AppKit(string), extent })
+    let line = Line::new(text, font, rgb)?;
+    let extent = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(line.width.ceil(), line.height));
+    Some(TextBlock { line, extent })
 }
 
 /// Como `text_block`, en una línea y desde cualquier hilo.
 fn line_block(text: &str, font: &LineFont, rgb: u32) -> Option<TextBlock> {
-    if text.is_empty() {
-        return None;
-    }
-    let line = Line::new(text, font, rgb)?;
-    let extent = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(line.width, line.height));
-    Some(TextBlock { content: TextContent::Line(line), extent })
+    text_block(text, font, rgb)
 }
 
 fn text_card(text: &str, size: f32, rgb: u32) -> Option<Card> {
-    let font = NSFont::boldSystemFontOfSize(size.clamp(4.0, 2000.0) as f64);
+    let font = NSFont::bold_system(size.clamp(4.0, 2000.0) as f64);
     text_block(text, &font, rgb).map(Card::text)
 }
 
-/// Contexto de mapa de bits BGRA premultiplicado (el formato de las fuentes).
-fn bgra_context(w: usize, h: usize) -> Option<CFRetained<CGContext>> {
-    let color_space = platform::cg::srgb()?;
-    // kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little = BGRA premultiplicado.
-    platform::cg::bitmap_context(w, h, 8, &color_space, 2 | (2 << 12))
-}
-
-/// Dibuja `block` con su caja empezando en `origin`, como CoreImage: sin
-/// suavizado de fuentes (que engorda los trazos sobre fondo transparente).
-fn draw_text(ctx: &CGContext, block: &TextBlock, origin: CGPoint) {
-    CGContext::set_should_smooth_fonts(Some(ctx), false);
-    CGContext::set_allows_font_smoothing(Some(ctx), false);
-    let string = match &block.content {
-        TextContent::AppKit(string) => string,
-        TextContent::Line(line) => return line.draw(ctx, origin),
-    };
-    let graphics = NSGraphicsContext::graphicsContextWithCGContext_flipped(ctx, false);
-    let previous = NSGraphicsContext::currentContext();
-    NSGraphicsContext::setCurrentContext(Some(&graphics));
-    let size = CGSize::new(block.extent.size.width.ceil(), block.extent.size.height.ceil());
-    string.drawWithRect_options_context(
-        CGRect::new(origin, size),
-        NSStringDrawingOptions::UsesLineFragmentOrigin,
-        None,
-    );
-    NSGraphicsContext::setCurrentContext(previous.as_deref());
-}
-
-/// El texto rasterizado a su tamaño (como la imagen del generador de CoreImage).
-fn text_bitmap(block: &TextBlock) -> Option<CFRetained<CGImage>> {
-    let (w, h) = (block.extent.size.width.ceil() as usize, block.extent.size.height.ceil() as usize);
-    let ctx = bgra_context(w.max(1), h.max(1))?;
-    draw_text(&ctx, block, CGPoint::new(0.0, 0.0));
-    CGBitmapContextCreateImage(Some(&ctx))
-}
-
-/// Rasteriza `card` en un buffer BGRA premultiplicado con IOSurface.
+/// Rasteriza `card` en un buffer BGRA premultiplicado.
 #[cfg(test)]
 fn rasterize_card(card: &Card) -> Option<PixelBuffer> {
     let mut pool = None;
@@ -1828,42 +1286,25 @@ fn rasterize_card(card: &Card) -> Option<PixelBuffer> {
 }
 
 /// Pinta los fondos, las imágenes y los textos de `card`.
-fn paint_card(ctx: &CGContext, card: &Card) {
+fn paint_card(ctx: &mut CGContext, card: &Card) {
     for &Fill { rect, rgb, alpha, radius } in &card.fills {
-        let color = CGColor::new_srgb(
+        let color = [
             ((rgb >> 16) & 0xFF) as f64 / 255.0,
             ((rgb >> 8) & 0xFF) as f64 / 255.0,
             (rgb & 0xFF) as f64 / 255.0,
             alpha,
-        );
+        ];
         let radius = radius.clamp(0.0, rect.size.width.min(rect.size.height) / 2.0);
-        let path = platform::cg::rounded_rect(rect, radius);
-        CGContext::set_fill_color_with_color(Some(ctx), Some(&color));
-        CGContext::add_path(Some(ctx), Some(&path));
-        CGContext::fill_path(Some(ctx));
+        ctx.fill_rounded_rect(rect, radius, color);
     }
-    CGContext::set_interpolation_quality(Some(ctx), CGInterpolationQuality::High);
     if card.shadow > 0.0 {
-        let color = CGColor::new_srgb(0.0, 0.0, 0.0, 0.9);
-        CGContext::set_shadow_with_color(Some(ctx), CGSize::new(0.0, -card.shadow * 0.25), card.shadow, Some(&color));
+        ctx.set_shadow(card.shadow, card.shadow * 0.25);
     }
     for CardImage { image, rect, radius } in &card.images {
-        CGContext::save_g_state(Some(ctx));
-        if *radius > 0.0 {
-            CGContext::add_path(Some(ctx), Some(&platform::cg::rounded_rect(*rect, *radius)));
-            CGContext::clip(Some(ctx));
-        }
-        CGContext::draw_image(Some(ctx), *rect, Some(image));
-        CGContext::restore_g_state(Some(ctx));
+        ctx.draw_image(image, *rect, *radius);
     }
     for (block, origin) in &card.texts {
-        if matches!(block.content, TextContent::Line(_)) {
-            draw_text(ctx, block, *origin);
-            continue;
-        }
-        let Some(bitmap) = text_bitmap(block) else { continue };
-        let size = CGSize::new(block.extent.size.width.ceil(), block.extent.size.height.ceil());
-        CGContext::draw_image(Some(ctx), CGRect::new(*origin, size), Some(&bitmap));
+        ctx.draw_line(&block.line, *origin);
     }
 }
 
@@ -1873,37 +1314,15 @@ fn rasterize_card_with_pool(card: &Card, cached_pool: &mut Option<BufferPool>) -
         return None;
     }
     let (wu, hu) = (w as usize, h as usize);
-    // Para la composición: el resultado en luz lineal (16 bits, como CoreImage).
-    let composed = if card.fills.is_empty() && card.images.is_empty() && card.texts.len() == 1 && card.shadow <= 0.0 {
-        None
-    } else {
-        let linear = platform::cg::extended_linear_srgb()?;
-        // kCGImageAlphaPremultipliedLast | kCGBitmapFloatComponents | kCGBitmapByteOrder16Little.
-        let ctx = platform::cg::bitmap_context(wu, hu, 16, &linear, 1 | (1 << 8) | (1 << 12))?;
-        paint_card(&ctx, card);
-        Some(CGBitmapContextCreateImage(Some(&ctx))?)
-    };
-    let image = match composed {
-        Some(image) => image,
-        None => {
-            // Un texto suelto, dibujado a su tamaño (el de la tarjeta).
-            let ctx = bgra_context(wu, hu)?;
-            if let Some((block, origin)) = card.texts.first() {
-                draw_text(&ctx, block, *origin);
-            }
-            CGBitmapContextCreateImage(Some(&ctx))?
-        }
-    };
+    let image = Bitmap::draw(wu, hu, |ctx| paint_card(ctx, card))?.into_image()?;
     let (w32, h32) = (wu as u32, hu as u32);
     let reuse = cached_pool.as_ref().is_some_and(|p| (p.width, p.height) == (w32, h32));
     if !reuse {
         *cached_pool = Some(BufferPool::new(w32, h32, kCVPixelFormatType_32BGRA, ColorMatrix::Bt709)?);
     }
     let mut buffer = cached_pool.as_ref()?.next_mut()?;
-    let color_space = platform::cg::srgb()?;
-    buffer.draw_image(&image, &color_space).then(|| buffer.into_shared())
+    buffer.draw_image(&image).then(|| buffer.into_shared())
 }
-
 // ---------- Mensaje del chat ----------
 
 /// Reparte `text` en líneas que no superan `max` según `measure`. Las palabras
@@ -1999,7 +1418,7 @@ const LEAD: char = '\u{FFFB}';
 /// El texto del mensaje con `EMOTE` en lugar de cada emoji con imagen, y esas
 /// imágenes en orden. Las que no se pueden leer se quedan como texto; las que aún
 /// no han llegado (sin bytes), como un hueco.
-fn chat_text(chat: &ChatHighlight) -> (String, Vec<Option<CFRetained<CGImage>>>) {
+fn chat_text(chat: &ChatHighlight) -> (String, Vec<Option<CGImage>>) {
     rich_text(&chat.text, &chat.emotes)
 }
 
@@ -2007,7 +1426,7 @@ fn chat_text(chat: &ChatHighlight) -> (String, Vec<Option<CFRetained<CGImage>>>)
 fn rich_text(
     message: &str,
     emotes: &[(std::ops::Range<usize>, std::sync::Arc<[u8]>)],
-) -> (String, Vec<Option<CFRetained<CGImage>>>) {
+) -> (String, Vec<Option<CGImage>>) {
     let (mut text, mut images, mut at) = (String::new(), Vec::new(), 0);
     let plain = |part: &str| part.replace([EMOTE, LEAD], "");
     for (range, bytes) in emotes {
@@ -2035,9 +1454,9 @@ fn chat_card(chat: &ChatHighlight, style: &ChatOverlayStyle, max_width: f32) -> 
     let avatar = (size * 1.2).round();
     // Entre el círculo y el nombre, y entre la cabecera y el mensaje.
     let (beside, below) = ((size * 0.35).round(), (size * 0.35).round());
-    let name_font = NSFont::boldSystemFontOfSize(size * 0.8);
-    let initial_font = NSFont::boldSystemFontOfSize(size * 0.62);
-    let text_font = NSFont::systemFontOfSize_weight(size, NSFontWeightMedium());
+    let name_font = NSFont::bold_system(size * 0.8);
+    let initial_font = NSFont::bold_system(size * 0.62);
+    let text_font = NSFont::system(size, NSFontWeightMedium());
     let inner = (max_width as f64 - pad_x * 2.0).max(size * 4.0);
     let (background, text_color) = chat.background.map_or((CHAT_BACKGROUND, 0xFFFFFF), |rgb| (rgb, chat.color));
     let name = text_block(chat.name.trim(), &name_font, chat.color);
@@ -2125,7 +1544,7 @@ fn chat_lines(text: &str, size: f64, max: f64, lead: f64, block: impl Fn(&str) -
 
 impl Card {
     /// Pone las líneas de un mensaje, con sus emojis en orden, desde `top` hacia abajo.
-    fn add_lines(&mut self, lines: Vec<ChatCardLine>, emotes: Vec<Option<CFRetained<CGImage>>>, left: f64, mut top: f64) {
+    fn add_lines(&mut self, lines: Vec<ChatCardLine>, emotes: Vec<Option<CGImage>>, left: f64, mut top: f64) {
         let mut emotes = emotes.into_iter();
         for line in lines {
             for (x, part) in line.parts {
@@ -2156,13 +1575,13 @@ struct ChatCardLine {
 /// Tamaño de la tarjeta de un mensaje (para pruebas).
 #[cfg(test)]
 pub fn chat_size(chat: &ChatHighlight, style: &ChatOverlayStyle, max_width: f32) -> Option<(f32, f32)> {
-    appkit_text(|| chat_card(chat, style, max_width).map(|card| card.pixel_size()))
+    with_text(|| chat_card(chat, style, max_width).map(|card| card.pixel_size()))
 }
 
 // ---------- Cuenta atrás ----------
 
 /// Fuente de la cuenta atrás, siempre con cifras de ancho fijo.
-fn countdown_font(style: &CountdownStyle) -> Retained<NSFont> {
+fn countdown_font(style: &CountdownStyle) -> NSFont {
     let size = style.size.clamp(4.0, 2000.0) as f64;
     let weight = match style.weight {
         CountdownWeight::Regular => NSFontWeightRegular(),
@@ -2171,16 +1590,13 @@ fn countdown_font(style: &CountdownStyle) -> Retained<NSFont> {
         CountdownWeight::Black => NSFontWeightBlack(),
     };
     let design = match style.font {
-        CountdownFont::System => return NSFont::monospacedDigitSystemFontOfSize_weight(size, weight),
-        CountdownFont::Mono => return NSFont::monospacedSystemFontOfSize_weight(size, weight),
+        CountdownFont::System => return NSFont::monospaced_digit(size, weight),
+        CountdownFont::Mono => return NSFont::monospaced(size, weight),
         CountdownFont::Rounded => NSFontDescriptorSystemDesignRounded(),
         CountdownFont::Serif => NSFontDescriptorSystemDesignSerif(),
     };
-    let base = NSFont::monospacedDigitSystemFontOfSize_weight(size, weight);
-    let Some(descriptor) = base.fontDescriptor().fontDescriptorWithDesign(design) else { return base };
     // Cifras tabulares.
-    let descriptor = platform::text::tabular_digits(&descriptor);
-    NSFont::fontWithDescriptor_size(&descriptor, size).unwrap_or(base)
+    NSFont::monospaced_digit(size, weight).with_design(design).with_tabular_digits()
 }
 
 /// Texto de la cuenta atrás con su caja de fondo opcional (esquinas redondeadas).
@@ -2201,7 +1617,7 @@ fn countdown_card(text: &str, style: &CountdownStyle) -> Option<Card> {
 /// Tamaño de la caja de una cuenta atrás: el de su texto más ancho (duración
 /// completa o texto final), en píxeles de lienzo.
 pub fn countdown_size(countdown: &Countdown) -> Option<(f32, f32)> {
-    appkit_text(|| {
+    with_text(|| {
         countdown
             .layout_texts()
             .iter()
@@ -2223,8 +1639,8 @@ mod chat_tests {
 
     #[test]
     fn chat_enters_animated_and_centers_on_vertical() {
-        objc2::rc::autoreleasepool(|_| {
-            let mut comp = Compositor::new(MetalResources::prepare().unwrap());
+        platform::autoreleasepool(|_| {
+            let mut comp = Compositor::new(GpuResources::prepare().unwrap());
             comp.set_canvas(1920, 1080);
             let mut scene = Scene::new("Chat");
             scene.sources.push(Source::new("Chat", SourceKind::Chat(Default::default()), (1920, 1080)));
@@ -2330,7 +1746,7 @@ mod chat_tests {
             emotes: image.iter().flat_map(|i| text.match_indices(":a:").map(|(at, _)| (at..at + 3, i.clone()))).collect(),
             ..Default::default()
         };
-        objc2::rc::autoreleasepool(|_| {
+        platform::autoreleasepool(|_| {
             let card = chat_card(&chat, &ChatOverlayStyle::default(), 640.0).unwrap();
             let buffer = rasterize_card(&card).unwrap();
             platform::ci::write_png(&buffer, &path).unwrap();
@@ -2365,7 +1781,7 @@ mod countdown_tests {
             .iter()
             .map(|font| {
                 let style = CountdownStyle { font: *font, ..CountdownStyle::default() };
-                countdown_font(&style).fontName().to_string()
+                countdown_font(&style).name()
             })
             .collect();
         for (i, a) in names.iter().enumerate() {
@@ -2388,68 +1804,14 @@ mod countdown_tests {
 }
 
 
-/// Los textos se rasterizan con CoreGraphics: deben dar los mismos tamaños y
-/// (salvo redondeos) los mismos píxeles que la composición con CoreImage.
+/// Los textos, las cuentas atrás y las tarjetas del chat se rasterizan del
+/// tamaño que miden (la caja que usa el editor) y con contenido visible.
 #[cfg(test)]
-mod core_image_parity {
+mod raster_parity {
     use super::*;
 
-    fn ci_text(text: &str, font: &NSFont, rgb: u32) -> Option<Retained<CIImage>> {
-        platform::ci::text_image(&attributed(text, font, rgb))
-    }
-
-    fn ci_rounded(w: f64, h: f64, rgb: u32, alpha: f64, radius: f64) -> Retained<CIImage> {
-        let rect = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(w, h));
-        let fill = [
-            ((rgb >> 16) & 0xFF) as f64 / 255.0,
-            ((rgb >> 8) & 0xFF) as f64 / 255.0,
-            (rgb & 0xFF) as f64 / 255.0,
-            alpha,
-        ];
-        platform::ci::rounded_rect(rect, radius.min(w.min(h) / 2.0), fill).unwrap()
-    }
-
-    fn moved(image: &CIImage, tx: f64, ty: f64) -> Retained<CIImage> {
-        image.translated(tx, ty)
-    }
-
-    /// Referencia: la cuenta atrás compuesta con CoreImage.
-    fn ci_countdown(text: &str, style: &CountdownStyle) -> Option<Retained<CIImage>> {
-        let text_image = ci_text(text, &countdown_font(style), style.rgb)?;
-        if !style.background {
-            return Some(text_image);
-        }
-        let extent = text_image.bounds();
-        let pad = style.bg_padding.clamp(0.0, 1000.0).round() as f64;
-        let (w, h) = (extent.size.width.ceil() + pad * 2.0, extent.size.height.ceil() + pad * 2.0);
-        let radius = (style.bg_radius.max(0.0) as f64).min(w.min(h) / 2.0);
-        let background = ci_rounded(w, h, style.bg_rgb, style.bg_opacity.clamp(0.0, 1.0) as f64, radius);
-        let rect = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(w, h));
-        let text = moved(&text_image, pad - extent.origin.x, pad - extent.origin.y);
-        Some(text.over(&background).cropped(rect))
-    }
-
-    /// Referencia: la misma tarjeta (fondos y textos) compuesta con CoreImage.
-    fn ci_card(card: &Card) -> Option<Retained<CIImage>> {
-        let (w, h) = card.size;
-        let bounds = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(w, h));
-        let mut image = platform::ci::rounded_rect(bounds, 0.0, [0.0; 4])?;
-        for fill in &card.fills {
-            let (fw, fh) = (fill.rect.size.width, fill.rect.size.height);
-            let shape = ci_rounded(fw, fh, fill.rgb, fill.alpha, fill.radius);
-            image = moved(&shape, fill.rect.origin.x, fill.rect.origin.y).over(&image);
-        }
-        for (block, origin) in &card.texts {
-            let TextContent::AppKit(string) = &block.content else { return None };
-            let text = platform::ci::text_image(string)?;
-            let extent = text.bounds();
-            image = moved(&text, origin.x - extent.origin.x, origin.y - extent.origin.y).over(&image);
-        }
-        Some(image.cropped(bounds))
-    }
-
     fn pixels(buffer: &PixelBuffer) -> Vec<u8> {
-        let lock = buffer.lock_read().expect("bloqueo");
+        let lock = buffer.lock_read().expect("lectura");
         let plane = lock.plane(0).expect("plano");
         let mut out = Vec::with_capacity(buffer.width() * buffer.height() * 4);
         for row in 0..buffer.height() {
@@ -2458,59 +1820,44 @@ mod core_image_parity {
         out
     }
 
-    /// Mismo tamaño y, por canal, diferencia máxima y media acotadas.
-    fn assert_same(label: &str, reference: Retained<CIImage>, card: Card, comp: &mut Compositor, max_allowed: u8) {
-        let expected = rasterize_on(&comp.metal.device, reference).expect("referencia de CoreImage");
-        let actual = rasterize_card(&card).expect("tarjeta");
-        let size = (expected.width(), expected.height());
-        assert_eq!(size, (actual.width(), actual.height()), "{label}: tamaño");
-        assert_eq!(card.pixel_size(), (size.0 as f32, size.1 as f32), "{label}: tamaño medido");
-        let (a, b) = (pixels(&expected), pixels(&actual));
-        let max = a.iter().zip(&b).map(|(x, y)| x.abs_diff(*y)).max().unwrap_or(0);
-        let mean = a.iter().zip(&b).map(|(x, y)| x.abs_diff(*y) as f64).sum::<f64>() / a.len() as f64;
-        assert!(max <= max_allowed && mean < 0.3, "{label}: diferencia máxima {max}, media {mean:.3}");
+    fn assert_drawn(label: &str, card: Card) {
+        let size = card.pixel_size();
+        let buffer = rasterize_card(&card).expect("tarjeta");
+        assert_eq!((buffer.width() as f32, buffer.height() as f32), size, "{label}: tamaño medido");
+        let alpha = pixels(&buffer).chunks_exact(4).filter(|p| p[3] > 0).count();
+        assert!(alpha > 0, "{label}: sin píxeles");
     }
 
     #[test]
-    fn text_countdown_and_chat_match_core_image() {
-        objc2::rc::autoreleasepool(|_| {
-            let mut comp = Compositor::new(MetalResources::prepare().expect("Metal"));
-            comp.set_canvas(16, 16);
-            for (text, size, rgb) in [
-                ("Midulive en directo", 120.0, 0xFFFFFF),
-                ("Hola", 13.0, 0xFF8800),
-                ("Línea uno\nlínea dos más larga", 48.0, 0x22CC88),
-                ("emoji 🚀 ñ", 40.0, 0xFFFFFF),
-            ] {
-                let font = NSFont::boldSystemFontOfSize(size as f64);
-                assert_same(text, ci_text(text, &font, rgb).unwrap(), text_card(text, size, rgb).unwrap(), &mut comp, 8);
+    fn text_countdown_and_chat_rasterize_at_their_measured_size() {
+        for (text, size, rgb) in [
+            ("Midulive en directo", 120.0, 0xFFFFFF),
+            ("Hola", 13.0, 0xFF8800),
+            ("Línea uno\nlínea dos más larga", 48.0, 0x22CC88),
+            ("emoji 🚀 ñ", 40.0, 0xFFFFFF),
+        ] {
+            assert_drawn(text, text_card(text, size, rgb).unwrap());
+        }
+        let styles = [
+            CountdownStyle::default(),
+            CountdownStyle { background: false, ..CountdownStyle::default() },
+            CountdownStyle { bg_rgb: 0xCC2244, bg_opacity: 0.9, rgb: 0xFFEE00, bg_radius: 60.0, ..CountdownStyle::default() },
+            CountdownStyle { font: CountdownFont::Serif, weight: CountdownWeight::Black, size: 64.0, ..CountdownStyle::default() },
+        ];
+        for style in &styles {
+            for text in ["04:59", "Empezamos en 00:07", "¡Empezamos!"] {
+                assert_drawn(&format!("{text} {style:?}"), countdown_card(text, style).unwrap());
             }
-            let styles = [
-                CountdownStyle::default(),
-                CountdownStyle { background: false, ..CountdownStyle::default() },
-                CountdownStyle { bg_rgb: 0xCC2244, bg_opacity: 0.9, rgb: 0xFFEE00, bg_radius: 60.0, ..CountdownStyle::default() },
-                CountdownStyle { font: CountdownFont::Serif, weight: CountdownWeight::Black, size: 64.0, ..CountdownStyle::default() },
-            ];
-            for style in &styles {
-                for text in ["04:59", "Empezamos en 00:07", "¡Empezamos!"] {
-                    let label = format!("{text} {style:?}");
-                    assert_same(&label, ci_countdown(text, style).unwrap(), countdown_card(text, style).unwrap(), &mut comp, 16);
-                }
-            }
-            let chat = ChatHighlight {
-                name: "midudev".into(),
-                color: 0x9146FF,
-                text: "¿Alguien ha probado ya el nuevo modo para enseñar mensajes del chat en el directo? 🚀".into(),
-                ..Default::default()
-            };
-            let style = ChatOverlayStyle::default();
-            // Las esquinas y el círculo difieren en algún píxel del borde (antialias).
-            let card = chat_card(&chat, &style, 640.0).unwrap();
-            assert_same("chat", ci_card(&card).unwrap(), card, &mut comp, 24);
-        });
+        }
+        let chat = ChatHighlight {
+            name: "midudev".into(),
+            color: 0x9146FF,
+            text: "¿Alguien ha probado ya el nuevo modo para enseñar mensajes del chat en el directo? 🚀".into(),
+            ..Default::default()
+        };
+        assert_drawn("chat", chat_card(&chat, &ChatOverlayStyle::default(), 640.0).unwrap());
     }
 }
-
 #[cfg(test)]
 mod preview_tests {
     use super::*;
@@ -2532,7 +1879,7 @@ mod preview_tests {
     #[test]
     fn strong_downscales_do_not_alias_fine_lines() {
         use super::super::sys::{BufferPool, ColorMatrix};
-        objc2::rc::autoreleasepool(|_| {
+        platform::autoreleasepool(|_| {
             let (sw, sh) = (3840usize, 64usize);
             let pool = BufferPool::new(sw as u32, sh as u32, kCVPixelFormatType_32BGRA, ColorMatrix::Bt709).unwrap();
             let mut buffer = pool.next_mut().unwrap();
@@ -2549,7 +1896,7 @@ mod preview_tests {
             let lines = buffer.into_shared();
             for factor in [2usize, 3, 4, 6] {
                 let (w, h) = (sw / factor, 16);
-                let mut comp = Compositor::new(MetalResources::prepare().expect("Metal"));
+                let mut comp = Compositor::new(GpuResources::prepare().expect("Direct3D 11"));
                 comp.set_canvas(w as u32, h as u32);
                 let mut scene = Scene::new("Líneas");
                 let mut source = Source::new("Pantalla", SourceKind::Display { display_id: 1, show_cursor: false, uuid: None }, (w as u32, h as u32));
@@ -2569,8 +1916,8 @@ mod preview_tests {
 
     #[test]
     fn opaque_clear_matches_the_drawn_background() {
-        objc2::rc::autoreleasepool(|_| {
-            let mut comp = Compositor::new(MetalResources::prepare().expect("Metal"));
+        platform::autoreleasepool(|_| {
+            let mut comp = Compositor::new(GpuResources::prepare().expect("Direct3D 11"));
             comp.set_canvas(32, 32);
             let mut scene = Scene::new("Fondo");
             scene.sources.push(Source::new("Color", SourceKind::Color { rgb: 0 }, (32, 32)));
@@ -2592,8 +1939,8 @@ mod preview_tests {
 
     #[test]
     fn batched_transitions_match_separate_submissions() {
-        objc2::rc::autoreleasepool(|_| {
-            let mut comp = Compositor::new(MetalResources::prepare().expect("Metal"));
+        platform::autoreleasepool(|_| {
+            let mut comp = Compositor::new(GpuResources::prepare().expect("Direct3D 11"));
             comp.set_canvas(96, 64);
             let mut scene = Scene::new("Fundido");
             scene.sources.push(Source::new("Base", SourceKind::Color { rgb: 0x406020 }, (96, 64)));
@@ -2622,8 +1969,8 @@ mod preview_tests {
 
     #[test]
     fn program_and_scaled_preview_match_separate_passes() {
-        objc2::rc::autoreleasepool(|_| {
-            let mut comp = Compositor::new(MetalResources::prepare().expect("Metal"));
+        platform::autoreleasepool(|_| {
+            let mut comp = Compositor::new(GpuResources::prepare().expect("Direct3D 11"));
             let size = (192, 108);
             comp.set_canvas(size.0, size.1);
             let mut scene = Scene::new("Preview");
@@ -2637,7 +1984,7 @@ mod preview_tests {
             for size in [(192, 108), (98, 62), (227, 151), (1, 1)] {
                 let (program, preview) = comp.render_frame(&layers, Target::Program, Some(size)).unwrap();
                 assert_eq!(nv12_pixels(&program), nv12_pixels(&reference));
-                let preview = preview.expect("preview en el mismo envío a Metal");
+                let preview = preview.expect("preview en el mismo envío a la GPU");
                 let expected = comp.render_preview_from_output(&reference, size.0, size.1).unwrap();
                 assert_eq!((preview.width(), preview.height()), (expected.width(), expected.height()));
                 assert_eq!(nv12_pixels(&preview), nv12_pixels(&expected), "preview {size:?}");
@@ -2663,8 +2010,8 @@ mod image_cache_tests {
 
     #[test]
     fn clearing_a_highlight_releases_both_wrapped_cards() {
-        objc2::rc::autoreleasepool(|_| {
-            let mut comp = Compositor::new(MetalResources::prepare().unwrap());
+        platform::autoreleasepool(|_| {
+            let mut comp = Compositor::new(GpuResources::prepare().unwrap());
             let mut scene = Scene::new("Chat");
             scene.sources.push(Source::new("Chat", SourceKind::Chat(Default::default()), (400, 300)));
             let id = scene.sources[0].id;
@@ -2686,8 +2033,8 @@ mod image_cache_tests {
 
     #[test]
     fn raster_texture_is_shared_and_released_on_idle() {
-        objc2::rc::autoreleasepool(|_| {
-            let metal = MetalResources::prepare().unwrap();
+        platform::autoreleasepool(|_| {
+            let metal = GpuResources::prepare().unwrap();
             let (mut main, mut vertical) = (Compositor::new(metal.clone()), Compositor::new(metal));
             vertical.share_images(&main);
             let mut scene = Scene::new("Prueba");
@@ -2702,7 +2049,7 @@ mod image_cache_tests {
                 let raster = cache[&id][0].raster.as_ref().unwrap();
                 let current = raster.texture.get().unwrap();
                 if let Some(previous) = &texture {
-                    assert!(std::ptr::eq(&**current, &**previous));
+                    assert_eq!(current.ptr(), previous.ptr());
                 }
                 texture = Some(current.clone());
             }
@@ -2724,8 +2071,8 @@ mod image_cache_tests {
     /// se rehace y la versión anterior se suelta.
     #[test]
     fn canvases_share_rasterized_images() {
-        objc2::rc::autoreleasepool(|_| {
-            let metal = MetalResources::prepare().expect("Metal");
+        platform::autoreleasepool(|_| {
+            let metal = GpuResources::prepare().expect("Direct3D 11");
             let (mut main, mut vertical) = (Compositor::new(metal.clone()), Compositor::new(metal));
             vertical.share_images(&main);
             let mut scene = Scene::new("Prueba");
@@ -2746,8 +2093,8 @@ mod image_cache_tests {
 
     #[test]
     fn images_of_another_scene_stay_rasterized_within_a_budget() {
-        objc2::rc::autoreleasepool(|_| {
-            let metal = MetalResources::prepare().expect("Metal");
+        platform::autoreleasepool(|_| {
+            let metal = GpuResources::prepare().expect("Direct3D 11");
             let mut comp = Compositor::new(metal);
             let mut scene = Scene::new("Prueba");
             for text in ["Uno", "Dos"] {
@@ -2781,8 +2128,8 @@ mod image_cache_tests {
 
     #[test]
     fn file_images_load_off_the_compositor_thread() {
-        objc2::rc::autoreleasepool(|_| {
-            let mut comp = Compositor::new(MetalResources::prepare().unwrap());
+        platform::autoreleasepool(|_| {
+            let mut comp = Compositor::new(GpuResources::prepare().unwrap());
             let dir = tempfile::tempdir().unwrap();
             let png = dir.path().join("logo.png");
             let card = rasterize_card(&text_card("Logo", 64.0, 0xFFFFFF).unwrap()).unwrap();
@@ -2816,8 +2163,8 @@ mod image_cache_tests {
     #[ignore = "medición de rendimiento"]
     fn image_first_appearance_cost() {
         let paths = std::env::var("MIDULIVE_BENCH_IMAGES").unwrap_or_default();
-        objc2::rc::autoreleasepool(|_| {
-            let mut comp = Compositor::new(MetalResources::prepare().unwrap());
+        platform::autoreleasepool(|_| {
+            let mut comp = Compositor::new(GpuResources::prepare().unwrap());
             for path in paths.split(',').filter(|p| !p.is_empty()) {
                 let mut scene = Scene::new("Bench");
                 scene.sources.push(Source::new("Imagen", SourceKind::Image { path: path.into() }, (1920, 1080)));

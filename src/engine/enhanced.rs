@@ -90,20 +90,25 @@ pub fn request(key: &str, canvases: &[CanvasInfo]) -> Result<Plan> {
 }
 
 fn post_body(key: &str, canvases: &[CanvasInfo]) -> serde_json::Value {
-    let cpu = sysctl_string("machdep.cpu.brand_string").unwrap_or_else(|| "Apple Silicon".into());
+    let cpu = sysctl_string("machdep.cpu.brand_string").unwrap_or_default();
     let total = sysctl_u64("hw.memsize").unwrap_or(0);
-    let free = sysctl_u64("vm.page_free_count").unwrap_or(0).saturating_mul(sysctl_u64("hw.pagesize").unwrap_or(16384));
-    let (os_version_string, release) = objc2::rc::autoreleasepool(|_| {
-        let info = objc2_foundation::NSProcessInfo::processInfo();
-        let version = info.operatingSystemVersion();
-        let release = match version.majorVersion {
-            14 => "Sonoma",
-            15 => "Sequoia",
-            26 => "Tahoe",
-            _ => "unknown",
-        };
-        (info.operatingSystemVersionString().to_string(), release)
-    });
+    let free = sysctl_u64("vm.page_free_count").unwrap_or(0).saturating_mul(sysctl_u64("hw.pagesize").unwrap_or(4096));
+    let os = platform::sys::os();
+    // La GPU del compositor (la primera de DXGI que no sea el rasterizador por software).
+    let gpus: Vec<serde_json::Value> = platform::gfx::adapters()
+        .into_iter()
+        .filter(|a| !a.software)
+        .map(|a| {
+            json!({
+                "model": a.name,
+                "vendor_id": a.vendor_id,
+                "device_id": a.device_id,
+                "dedicated_video_memory": a.dedicated_vram,
+                "shared_system_memory": a.shared_memory,
+                "driver_version": null,
+            })
+        })
+        .collect();
     json!({
         "service": "IVS",
         "schema_version": "2025-01-25",
@@ -123,24 +128,16 @@ fn post_body(key: &str, canvases: &[CanvasInfo]) -> serde_json::Value {
             "memory": { "total": total, "free": free },
             "gaming_features": null,
             "system": {
-                "version": os_version_string,
-                "name": "macOS",
-                "build": 0,
-                "release": release,
-                "revision": "",
+                "version": format!("{}.{}", os.major, os.minor),
+                "name": "Windows",
+                "build": os.build,
+                "release": os.display_version,
+                "revision": "0",
                 "bits": 64,
                 "arm": cfg!(target_arch = "aarch64"),
                 "armEmulation": false,
             },
-            // Apple Silicon: la GPU es la del SoC (vendor_id 0x106b es Apple).
-            "gpu": [{
-                "model": cpu,
-                "vendor_id": 0x106b,
-                "device_id": 0,
-                "dedicated_video_memory": 0,
-                "shared_system_memory": 0,
-                "driver_version": null,
-            }],
+            "gpu": gpus,
         },
         "preferences": {
             "maximum_aggregate_bitrate": null,
@@ -365,7 +362,7 @@ fn sysctl_u64(name: &str) -> Option<u64> {
 /// Cuánto se espera de entrada a una pista atrasada antes de enviar sin ella.
 const MAX_WAIT: Duration = Duration::from_millis(250);
 /// Hasta dónde crece esa espera si una pista llega tarde una y otra vez (un
-/// Media Engine muy cargado): unos cientos de ms más de latencia en Twitch
+/// codificador de la GPU muy cargado): unos cientos de ms más de latencia en Twitch
 /// son mejor que una calidad congelada pidiendo keyframes que también llegan tarde.
 const MAX_WAIT_CAP: Duration = Duration::from_secs(1);
 const WAIT_DECAY_AFTER: Duration = Duration::from_secs(60);
