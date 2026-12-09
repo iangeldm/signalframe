@@ -8,10 +8,8 @@
 //! las páginas pasa por un hilo propio (`on_page_thread`).
 
 use super::capture::FrameSlot;
-use super::sys::{BufferPool, ColorMatrix, PixelBuffer};
+use super::sys::PixelBuffer;
 use crate::config::BrowserSource;
-use platform::cg::CGImage;
-use platform::cv::kCVPixelFormatType_32BGRA;
 use platform::web::WebPage;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -216,16 +214,13 @@ fn css_script(css: &str) -> String {
 fn open_page(id: u64, source: &BrowserSource, slot: Arc<FrameSlot>, health: PageHealth) {
     let Some(url) = source.resolved_url() else { return };
     let (w, h) = (source.width.clamp(16, 4096) as f64, source.height.clamp(16, 4096) as f64);
-    let size = (w as usize, h as usize);
-    let pool = BufferPool::new(size.0 as u32, size.1 as u32, kCVPixelFormatType_32BGRA, ColorMatrix::Bt709).map(Arc::new);
     let last = Arc::new(Mutex::new(None::<PixelBuffer>));
     let script = (!source.css.trim().is_empty()).then(|| css_script(&source.css));
-    // El navegador conserva la retrollamada hasta terminar la instantánea, incluso si se cierra la página.
     let PageHealth { alive, busy, failures, drawn, crashed } = health;
     let alive_cb = alive.clone();
     let terminated_out = Arc::new(Mutex::new(None::<Arc<AtomicBool>>));
     let terminated_cb = terminated_out.clone();
-    let page = WebPage::open((w, h), script.as_deref(), move |cg| {
+    let page = WebPage::open((w, h), script.as_deref(), move |frame| {
         if !alive_cb.load(Ordering::Acquire) {
             return;
         }
@@ -234,35 +229,22 @@ fn open_page(id: u64, source: &BrowserSource, slot: Arc<FrameSlot>, health: Page
             busy.store(false, Ordering::Release);
             return;
         }
-        let Some(pool) = pool.clone() else {
-            busy.store(false, Ordering::Release);
-            return;
-        };
-        let Some(cg) = cg else {
+        let Some(frame) = frame else {
             failures.fetch_add(1, Ordering::Relaxed);
             busy.store(false, Ordering::Release);
             return;
         };
         failures.store(0, Ordering::Relaxed);
         drawn.fetch_add(1, Ordering::Relaxed);
-        // Volcar y comparar la imagen, fuera del hilo de las páginas.
-        let (slot, last, busy, alive) = (slot.clone(), last.clone(), busy.clone(), alive_cb.clone());
-        platform::process::spawn_detached("midulive-browser-frame", move || {
-            if alive.load(Ordering::Acquire)
-                && let Some(frame) = draw(&cg, &pool)
-            {
-                // Una página quieta da la misma imagen: no se publica y el
-                // compositor no recompone ni repinta el preview por ella.
-                let mut last = last.lock();
-                if !last.as_ref().is_some_and(|previous| same_pixels(previous, &frame, size))
-                    && alive.load(Ordering::Acquire)
-                {
-                    *last = Some(frame.clone());
-                    slot.publish(frame);
-                }
-            }
-            busy.store(false, Ordering::Release);
-        });
+        // Una página quieta da la misma imagen (el mismo buffer: la captura sólo
+        // entrega frames nuevos cuando cambia): no se publica y el compositor no
+        // recompone ni repinta el preview por ella.
+        let mut last = last.lock();
+        if last.as_ref() != Some(&frame) {
+            *last = Some(frame.clone());
+            slot.publish(frame);
+        }
+        busy.store(false, Ordering::Release);
     });
     *terminated_out.lock() = Some(page.terminated_flag());
     if !page.load(&url) {
@@ -302,14 +284,6 @@ fn snapshot(id: u64, busy: Arc<AtomicBool>) {
     });
 }
 
-/// Vuelca la instantánea en un buffer BGRA premultiplicado de la GPU.
-fn draw(cg: &CGImage, pool: &BufferPool) -> Option<PixelBuffer> {
-    let mut buffer = pool.next_mut()?;
-    // Copia (sin mezclar): la instantánea cubre todo el buffer, así que no
-    // hace falta borrar antes lo que quedara del frame anterior del pool.
-    buffer.draw_image(cg).then(|| buffer.into_shared())
-}
-
 /// Ejecuta `work` en el hilo de las páginas (el navegador sólo se puede usar
 /// desde el hilo que lo creó), en orden.
 fn on_page_thread(work: impl FnOnce() + Send + 'static) {
@@ -332,21 +306,6 @@ fn on_page_thread(work: impl FnOnce() + Send + 'static) {
     }
 }
 
-/// ¿Los dos buffers (BGRA del mismo pool) tienen los mismos píxeles?
-fn same_pixels(a: &PixelBuffer, b: &PixelBuffer, (w, h): (usize, usize)) -> bool {
-    if a == b {
-        return true;
-    }
-    let (Some(lock_a), Some(lock_b)) = (a.lock_read(), b.lock_read()) else { return false };
-    let (Some(pa), Some(pb)) = (lock_a.plane(0), lock_b.plane(0)) else { return false };
-    let row = w * 4;
-    pa.stride >= row
-        && pb.stride >= row
-        && (0..h).all(|y| {
-            let (ra, rb) = (pa.row(y, row), pb.row(y, row));
-            ra.len() == row && ra == rb
-        })
-}
 
 #[cfg(test)]
 mod tests {

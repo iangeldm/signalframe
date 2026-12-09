@@ -449,7 +449,7 @@ fn capture_item(target: &StreamTarget) -> Option<GraphicsCaptureItem> {
     }
 }
 
-fn winrt_device(device: &GpuDevice) -> Option<IDirect3DDevice> {
+pub(crate) fn winrt_device(device: &GpuDevice) -> Option<IDirect3DDevice> {
     let dxgi: IDXGIDevice = device.raw().cast().ok()?;
     // SAFETY: dispositivo DXGI válido.
     let inspectable = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi) }.ok()?;
