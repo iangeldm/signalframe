@@ -90,6 +90,8 @@ pub struct Surface {
     views: [OnceLock<Option<Texture>>; 2],
     /// Copia en memoria: autoritativa mientras no haya textura.
     cpu: Mutex<Option<Vec<u8>>>,
+    /// La textura se creó compartible con otros dispositivos.
+    shared: bool,
 }
 
 // SAFETY: la textura D3D11 es un objeto COM de un dispositivo libre de hilos y
@@ -105,7 +107,7 @@ impl std::fmt::Debug for Surface {
 }
 
 impl Surface {
-    fn new(width: usize, height: usize, format: u32, matrix: ColorMatrix, gpu: bool) -> Option<Self> {
+    fn new(width: usize, height: usize, format: u32, matrix: ColorMatrix, gpu: bool, shared: bool) -> Option<Self> {
         if !(1..=crate::gfx::MAX_TEXTURE_SIZE).contains(&width) || !(1..=crate::gfx::MAX_TEXTURE_SIZE).contains(&height) {
             return None;
         }
@@ -120,10 +122,15 @@ impl Surface {
             gpu: OnceLock::new(),
             views: [OnceLock::new(), OnceLock::new()],
             cpu: Mutex::new(None),
+            shared: false,
         };
+        let mut surface = surface;
         if gpu && let Some(device) = Device::shared() {
-            let texture = crate::gfx::create_texture(&device, tex_format, width, height, true);
-            if let Some(texture) = texture {
+            let texture = crate::gfx::create_texture_ex(&device, tex_format, width, height, true, shared)
+                .map(|t| (t, shared))
+                .or_else(|| crate::gfx::create_texture(&device, tex_format, width, height, true).map(|t| (t, false)));
+            if let Some((texture, shared)) = texture {
+                surface.shared = shared;
                 let _ = surface.gpu.set(Some((device, texture)));
                 return Some(surface);
             }
@@ -230,6 +237,7 @@ impl PixelBuffer {
             gpu: OnceLock::new(),
             views: [OnceLock::new(), OnceLock::new()],
             cpu: Mutex::new(None),
+            shared: false,
         };
         let _ = surface.gpu.set(Some((device.clone(), texture)));
         Self(Arc::new(surface))
@@ -240,7 +248,7 @@ impl PixelBuffer {
         if data.len() != layouts(format, width, height).1 {
             return None;
         }
-        let surface = Surface::new(width, height, format, matrix, false)?;
+        let surface = Surface::new(width, height, format, matrix, false, false)?;
         *surface.cpu.lock() = Some(data);
         let buffer = Self(Arc::new(surface));
         let _ = buffer.0.gpu();
@@ -298,6 +306,19 @@ impl PixelBuffer {
     /// La textura completa (para el codificador o copias en la GPU).
     pub(crate) fn d3d(&self) -> Option<(&Device, &ID3D11Texture2D)> {
         self.0.gpu().map(|(d, t)| (d, t))
+    }
+
+    /// Handle para abrir la textura en otro dispositivo del mismo adaptador
+    /// (`OpenSharedResource`); `None` si no se creó compartible. No se cierra.
+    pub fn shared_handle(&self) -> Option<isize> {
+        if !self.0.shared {
+            return None;
+        }
+        let (_, texture) = self.0.gpu.get()?.as_ref()?;
+        let resource: windows::Win32::Graphics::Dxgi::IDXGIResource = windows::core::Interface::cast(texture).ok()?;
+        // SAFETY: recurso válido creado con `D3D11_RESOURCE_MISC_SHARED`.
+        let handle = unsafe { resource.GetSharedHandle() }.ok()?;
+        Some(handle.0 as isize)
     }
 
     /// Copia la imagen a memoria para leerla.
@@ -449,6 +470,7 @@ pub struct BufferPool {
     pub height: u32,
     format: u32,
     matrix: ColorMatrix,
+    shared: bool,
 }
 
 impl BufferPool {
@@ -457,7 +479,13 @@ impl BufferPool {
             return None;
         }
         texture_format(pixel_format)?;
-        Some(Self { surfaces: Mutex::new(Vec::new()), width, height, format: pixel_format, matrix })
+        Some(Self { surfaces: Mutex::new(Vec::new()), width, height, format: pixel_format, matrix, shared: false })
+    }
+
+    /// Como `new`, con texturas que la interfaz puede abrir en su dispositivo
+    /// (`PixelBuffer::shared_handle`) para pintarlas sin copiarlas a la CPU.
+    pub fn new_shared(width: u32, height: u32, pixel_format: u32, matrix: ColorMatrix) -> Option<Self> {
+        Some(Self { shared: true, ..Self::new(width, height, pixel_format, matrix)? })
     }
 
     /// Suelta los buffers que nadie usa.
@@ -470,7 +498,7 @@ impl BufferPool {
         if let Some(free) = surfaces.iter().find(|s| Arc::strong_count(s) == 1) {
             return Some(free.clone());
         }
-        let surface = Arc::new(Surface::new(self.width as usize, self.height as usize, self.format, self.matrix, gpu)?);
+        let surface = Arc::new(Surface::new(self.width as usize, self.height as usize, self.format, self.matrix, gpu, self.shared)?);
         surfaces.push(surface.clone());
         Some(surface)
     }

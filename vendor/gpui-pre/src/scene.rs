@@ -771,6 +771,40 @@ pub struct PaintSurface {
     pub content_mask: ContentMask<ScaledPixels>,
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub image_buffer: objc2_core_foundation::CFRetained<objc2_core_video::CVPixelBuffer>,
+    #[cfg(target_os = "windows")]
+    pub surface: SharedSurface,
+}
+
+/// Textura NV12 (rango completo, BT.601) de otro dispositivo Direct3D 11 del
+/// mismo adaptador, compartida con `D3D11_RESOURCE_MISC_SHARED` (Midulive).
+/// `handle` es el de `IDXGIResource::GetSharedHandle`; el renderer la abre con
+/// `OpenSharedResource`. `keep_alive` mantiene la textura reservada mientras
+/// se dibuja (y un frame más): quien la produce no la reutiliza hasta soltarla.
+#[cfg(target_os = "windows")]
+#[derive(Clone)]
+pub struct SharedSurface {
+    /// Identifica la textura (caché del renderer).
+    pub id: u64,
+    /// Handle compartido (no hay que cerrarlo).
+    pub handle: isize,
+    /// Tamaño de la textura en píxeles.
+    pub width: u32,
+    /// Alto de la textura en píxeles.
+    pub height: u32,
+    /// Se retiene mientras la GPU pueda leer la textura.
+    pub keep_alive: std::sync::Arc<dyn std::any::Any + Send + Sync>,
+}
+
+/// El renderer no pudo abrir alguna `SharedSurface` (p. ej. la interfaz va en
+/// otro adaptador): quien las pinta debe volver a otro camino.
+#[cfg(target_os = "windows")]
+pub static SHARED_SURFACE_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(target_os = "windows")]
+impl std::fmt::Debug for SharedSurface {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SharedSurface").field("id", &self.id).field("width", &self.width).field("height", &self.height).finish()
+    }
 }
 
 impl From<PaintSurface> for Primitive {

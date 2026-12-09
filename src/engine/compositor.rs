@@ -924,7 +924,7 @@ impl Compositor {
     fn preview_buffer(&mut self, pw: u32, ph: u32) -> Option<PixelBuffer> {
         let (pw, ph) = (pw.max(16) & !1, ph.max(16) & !1);
         if self.preview_pool.as_ref().is_none_or(|p| (p.width, p.height) != (pw, ph)) {
-            self.preview_pool = BufferPool::new(pw, ph, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, ColorMatrix::Bt601);
+            self.preview_pool = BufferPool::new_shared(pw, ph, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, ColorMatrix::Bt601);
         }
         self.preview_pool.as_ref()?.next()
     }

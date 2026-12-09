@@ -148,7 +148,11 @@ Cada punto indica el objetivo, los archivos, los pasos y cuándo se da por termi
 - Hay una prueba ignorada con una imagen de ejemplo.
 - La CPU sube menos de 5 puntos a 1080p30.
 
-### R2. Preview sin copias en la interfaz — paridad de rendimiento
+### R2. Preview sin copias en la interfaz — ✅ hecho
+
+**Implementado** (detalle en `vendor/gpui-pre-windows/MIDULIVE.md`): `gpui-pre-windows` copiado a `vendor/` y parcheado (`shared_surfaces.rs`); `SharedSurface` + `Window::paint_surface` en `vendor/gpui-pre`; `BufferPool::new_shared` (`D3D11_RESOURCE_MISC_SHARED`, handle legacy con `GetSharedHandle`, sin cerrar) para el preview; `preview_image.rs` usa `paint_surface` y vuelve a la imagen por CPU si `SHARED_SURFACE_FAILED` o `MIDULIVE_PREVIEW_CPU=1`. Se mantiene NV12 (shader YCbCr→RGB en GPUI) y no hace falta keyed mutex: `complete_render` ya espera a la GPU y el renderer retiene el `keep_alive` un frame más. **Medido:** perfil de demostración con cámara, CPU de la app 25,3 % → 11,6 %; colores idénticos al camino por CPU (±1).
+
+**Plan original (referencia):**
 
 **Objetivo:** dejar de leer a CPU cada frame del preview (`src/ui/preview_image.rs`). Que GPUI pinte una textura D3D11 compartida, como el `paint_surface` de macOS.
 

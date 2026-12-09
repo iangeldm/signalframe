@@ -320,6 +320,19 @@ impl Texture {
 
 /// Crea una textura 2D en la GPU.
 pub(crate) fn create_texture(device: &Device, format: Format, width: usize, height: usize, render: bool) -> Option<ID3D11Texture2D> {
+    create_texture_ex(device, format, width, height, render, false)
+}
+
+/// Como `create_texture`; con `shared`, otro dispositivo del mismo adaptador
+/// (la interfaz) puede abrirla con `OpenSharedResource`.
+pub(crate) fn create_texture_ex(
+    device: &Device,
+    format: Format,
+    width: usize,
+    height: usize,
+    render: bool,
+    shared: bool,
+) -> Option<ID3D11Texture2D> {
     if !(1..=MAX_TEXTURE_SIZE).contains(&width) || !(1..=MAX_TEXTURE_SIZE).contains(&height) {
         return None;
     }
@@ -338,7 +351,7 @@ pub(crate) fn create_texture(device: &Device, format: Format, width: usize, heig
         Usage: D3D11_USAGE_DEFAULT,
         BindFlags: bind,
         CPUAccessFlags: 0,
-        MiscFlags: 0,
+        MiscFlags: if shared { D3D11_RESOURCE_MISC_SHARED.0 as u32 } else { 0 },
     };
     let mut texture = None;
     // SAFETY: descripción local válida (tamaños comprobados) y salida local.

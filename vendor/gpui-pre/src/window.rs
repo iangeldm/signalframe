@@ -5600,6 +5600,20 @@ impl Window {
         });
     }
 
+    /// Pinta una textura compartida de otro dispositivo (ver `SharedSurface`)
+    /// en la escena del frame siguiente, al índice z actual. Sólo en la fase
+    /// de pintado.
+    #[cfg(target_os = "windows")]
+    pub fn paint_surface(&mut self, bounds: Bounds<Pixels>, surface: crate::SharedSurface) {
+        use crate::PaintSurface;
+
+        self.invalidator.debug_assert_paint();
+
+        let bounds = self.snap_bounds(bounds);
+        let content_mask = self.snapped_content_mask();
+        self.next_frame.scene.insert_primitive(PaintSurface { order: 0, bounds, content_mask, surface });
+    }
+
     /// Removes an image from the sprite atlas.
     pub fn drop_image(&mut self, data: Arc<RenderImage>) -> Result<()> {
         for frame_index in 0..data.frame_count() {

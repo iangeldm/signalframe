@@ -34,6 +34,8 @@ exclude = ["vendor"]
 # registrar los elementos enfocables ya no reordena un árbol en cada frame.
 [patch.crates-io]
 gpui-pre = { path = "vendor/gpui-pre" }
+# Preview sin copias: dibuja `PaintSurface` (ver vendor/gpui-pre-windows/MIDULIVE.md).
+gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
 
 [profile.dev]
 opt-level = 1
