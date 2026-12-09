@@ -27,7 +27,7 @@
 - **Horizontal and vertical at the same time**: a second 9:16 canvas with its own layout for TikTok, Instagram and YouTube Shorts.
 - **Twitch and YouTube built in**: sign in and the stream key sets itself. Both chats in one panel, stream title and category without leaving the app, Twitch Enhanced Broadcasting.
 - **Sources**: screen, window, camera, mic, images, video, text, countdowns, web pages and on-screen chat.
-- **Camera background removal** without a green screen (coming to the Windows version).
+- **Camera background removal** without a green screen, on the GPU (Robust Video Matting with DirectML).
 - **Recording** to MP4 straight from the stream, no second encode. The file stays playable even if your PC loses power.
 - **Built for long streams**: adaptive bitrate when your upload struggles, and cameras, mics and captures that recover by themselves.
 - In **English and Spanish**.

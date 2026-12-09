@@ -1325,8 +1325,8 @@ impl SourceEditor {
                     )
                     .child(div().text_xs().text_color(muted).child(
                         tr(
-                            "Recorta a la persona con un modelo en la GPU. El recorte rápido gasta la mitad, con bordes algo peores.",
-                            "Cuts out the person with a model on the GPU. Fast cutout uses half as much, with slightly rougher edges.",
+                            "Recorta a la persona con un modelo en la GPU. El recorte rápido trabaja a menos resolución, con bordes algo peores.",
+                            "Cuts out the person with a model on the GPU. Fast cutout works at a lower resolution, with slightly rougher edges.",
                         ),
                     )),
                 app,

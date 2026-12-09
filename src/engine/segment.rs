@@ -1,5 +1,5 @@
-//! Quitar el fondo de la cámara sin croma: Vision calcula, en el Neural Engine,
-//! una máscara de la persona para cada frame nuevo, que se suaviza en el tiempo
+//! Quitar el fondo de la cámara sin croma: un modelo de matting en la GPU
+//! (`platform::vision`) calcula una máscara de la persona para cada frame nuevo, que se suaviza en el tiempo
 //! donde la imagen está quieta. Sólo hay hilo (y consumo) mientras alguna fuente
 //! visible lo pide.
 
@@ -68,14 +68,15 @@ fn run(input: Arc<FrameSlot>, output: Arc<MaskedSlot>, stop: Arc<AtomicBool>, fa
                     return;
                 }
             };
-            if let Some(mask) = mask.and_then(|mask| matte.update(&mask, &frame)) {
+            let luma = segmenter.take_luma();
+            if let Some(mask) = mask.and_then(|mask| matte.update(&mask, &frame, luma)) {
                 output.publish(frame, mask);
             }
         });
     }
 }
 
-/// Peso de la máscara nueva donde la imagen está quieta: Vision duda frame a
+/// Peso de la máscara nueva donde la imagen está quieta: el modelo duda frame a
 /// frame en lo ambiguo (el micro, un objeto con cara) y eso se ve como parpadeo.
 const STILL_WEIGHT: f32 = 0.2;
 /// Diferencia de luma (0-255) que se considera ruido del sensor…
@@ -100,9 +101,10 @@ struct Matte {
 }
 
 impl Matte {
-    /// Suaviza `mask` (OneComponent8 de Vision) con la luma de `frame` y la deja
+    /// Suaviza `mask` (OneComponent8 del modelo) con la luma de `frame` y la deja
     /// en un `PixelBuffer` de la GPU (lo que lee el compositor).
-    fn update(&mut self, mask: &PixelBuffer, frame: &PixelBuffer) -> Option<PixelBuffer> {
+    /// `luma`: la del frame en la rejilla de la máscara, si ya se tiene.
+    fn update(&mut self, mask: &PixelBuffer, frame: &PixelBuffer, luma: Option<Vec<u8>>) -> Option<PixelBuffer> {
         let (w, h) = (mask.width(), mask.height());
         if w == 0 || h == 0 {
             return None;
@@ -119,7 +121,14 @@ impl Matte {
                 self.mask_now[row * w..row * w + src.len()].copy_from_slice(src);
             }
         }
-        let luma = sample_luma(frame, w, h, &mut self.luma_now, &mut self.columns).then_some(self.luma_now.as_slice());
+        let sampled = match luma {
+            Some(luma) if luma.len() == w * h => {
+                self.luma_now = luma;
+                true
+            }
+            _ => sample_luma(frame, w, h, &mut self.luma_now, &mut self.columns),
+        };
+        let luma = sampled.then_some(self.luma_now.as_slice());
         if self.value.len() != w * h {
             // Primer frame: sin historia que suavizar.
             self.value = self.mask_now.iter().map(|&m| m as f32 / 255.0).collect();

@@ -16,6 +16,8 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 windows-core = "0.62"
 windows-numerics = "0.3"
 webview2-com = "0.39"
+# Quitar el fondo: Robust Video Matting en la GPU (DirectML).
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "copy-dylibs", "tls-native", "directml", "api-24"] }
 
 [dependencies.windows]
 version = "0.62"

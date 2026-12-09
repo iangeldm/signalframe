@@ -114,7 +114,13 @@ ffprobe -v error -show_entries stream=codec_name,width,height -of compact ARCHIV
 
 Cada punto indica el objetivo, los archivos, los pasos y cuándo se da por terminado.
 
-### R1. Quitar el fondo (segmentación de personas) — paridad de función
+### R1. Quitar el fondo (segmentación de personas) — ✅ hecho
+
+**Implementado:** `vision.rs` con `ort` 2.0.0-rc.15 (ONNX Runtime enlazado estático, `DirectML.dll` junto al exe por `copy-dylibs`) y Robust Video Matting MobileNetV3 (GPL-3.0) incrustado con `include_bytes!`. El modelo se prepara con `scripts/convert-rvm.py` (ratio fijo 0,5 y dimensiones con nombre propio). La sesión se abre con `with_dimension_override` para el tamaño de entrada: **con formas dinámicas DirectML iba ~3 veces más lento y casi todo en CPU**. Entrada de 768 px de ancho (equilibrada) o 512 px (rápida) con la proporción del frame. Reducción en GPU con `gfx::Scaler` a BGRA. Estado recurrente en la GPU con `IoBinding`. La luma para `Matte` sale de la imagen reducida (`take_luma`), así que ya no se lee el frame entero. Sin DirectML cae a CPU.
+
+**Medido** (RTX 4050, cámara 720p30, `--selftest --camera --remove-bg [--fast-cutout]`, media de 15 s): CPU 10,5 % sin recorte → 20,5 % con él (+10 puntos; antes de fijar formas, +25). **No llega al objetivo de <5 puntos**: lo que queda es coste fijo de ONNX Runtime/DirectML por frame (el modo rápido gasta casi lo mismo). Ideas: segmentar cada 2 frames a 60 fps, entrada en GPU sin pasar por CPU (`IoBinding` con un recurso D3D12 compartido), modelo fp16.
+
+**Plan original (referencia):**
 
 **Objetivo:** igualar a Vision de macOS. Máscara R8 de la persona por frame, a 30–60 fps, en la GPU.
 

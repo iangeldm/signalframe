@@ -31,6 +31,8 @@ if ($LASTEXITCODE -ne 0) { throw 'cargo build --release falló' }
 Remove-Item -Recurse -Force $stage, $zip, "$zip.sha256" -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item target/release/midulive.exe (Join-Path $stage 'Midulive.exe')
+# DirectML para quitar el fondo (ONNX Runtime va enlazado en el exe).
+Copy-Item target/release/DirectML.dll $stage
 foreach ($file in 'LICENSE', 'NOTICE.md', 'THIRD_PARTY_LICENSES.md', 'TRADEMARKS.md') {
     if (Test-Path $file) { Copy-Item $file $stage }
 }

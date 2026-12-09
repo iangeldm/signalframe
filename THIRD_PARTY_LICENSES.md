@@ -61,6 +61,20 @@ YouTube, Twitch, Kick, Instagram, TikTok and X are trademarks of their respectiv
 only to identify each service, and is not affiliated with or endorsed by any of them. Some of the drawings come from
 [Simple Icons](https://simpleicons.org), which publishes them under CC0 1.0.
 
+### Background removal model (`resources/models`)
+
+`rvm_mobilenetv3_r050.onnx` is [Robust Video Matting](https://github.com/PeterL1n/RobustVideoMatting)
+(MobileNetV3, v1.0.0) by Shanchuan Lin, Linjie Yang, Imran Saleemi and Soumyadip Sengupta, released under the
+GNU General Public License v3.0. Midulive fixes its `downsample_ratio` input to 0.5 and renames its symbolic
+dimensions with `scripts/convert-rvm.py`; the weights are unchanged.
+
+### ONNX Runtime and DirectML
+
+The background removal runs on [ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT License, Copyright (c)
+Microsoft Corporation), statically linked through the `ort` crate, with `DirectML.dll` from the
+[Microsoft.AI.DirectML](https://www.nuget.org/packages/Microsoft.AI.DirectML) redistributable (Microsoft DirectML
+License).
+
 ## Rust crates
 
 - [MIT License](#MIT) (374)

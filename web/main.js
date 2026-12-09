@@ -30,7 +30,7 @@ const ES = {
   f4t: "El chat en pantalla",
   f4: "Muestra los últimos mensajes en el directo, o haz clic en uno para destacarlo con la foto de su autor.",
   f5t: "Sin croma",
-  f5: "Quita el fondo de tu cámara en el Neural Engine.",
+  f5: "Quita el fondo de tu cámara en la GPU.",
   f6t: "Grabaciones a prueba de cortes",
   f6: "MP4 directamente de la emisión, sin codificar dos veces. El archivo se abre aunque el PC se apague.",
   perfTitle: "Ligera por diseño",

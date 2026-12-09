@@ -162,6 +162,7 @@ pub fn run(args: &[String]) -> i32 {
             source.effects.shadow = true;
         }
         source.effects.remove_background = args.iter().any(|a| a == "--remove-bg");
+        source.effects.fast_cutout = args.iter().any(|a| a == "--fast-cutout");
     }
     if args.iter().any(|a| a == "--mic") {
         config.audio.mic_enabled = true;
