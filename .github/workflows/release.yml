@@ -1,6 +1,6 @@
 name: Release
 
-# Cada commit «chore(release): vX.Y.Z» que llega a main (lo crea scripts/release.sh)
+# Cada commit «chore(release): vX.Y.Z» que llega a main (lo crea scripts/release.ps1)
 # publica esa versión: compila la app, crea la etiqueta vX.Y.Z y la release con el
 # zip, su SHA-256 y las notas de los commits desde la versión anterior.
 on:
@@ -17,7 +17,7 @@ concurrency:
 jobs:
   release:
     if: startsWith(github.event.head_commit.message, 'chore(release):')
-    runs-on: macos-latest
+    runs-on: windows-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -26,6 +26,7 @@ jobs:
 
       - name: Check version
         id: version
+        shell: bash
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           subject=$(git log -1 --format=%s)
@@ -48,14 +49,16 @@ jobs:
           MIDULIVE_TWITCH_CLIENT_ID: ${{ secrets.MIDULIVE_TWITCH_CLIENT_ID }}
           MIDULIVE_YOUTUBE_CLIENT_ID: ${{ secrets.MIDULIVE_YOUTUBE_CLIENT_ID }}
           MIDULIVE_YOUTUBE_CLIENT_SECRET: ${{ secrets.MIDULIVE_YOUTUBE_CLIENT_SECRET }}
-        run: ./scripts/package.sh
+        shell: pwsh
+        run: ./scripts/package.ps1
 
       - name: Publish
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          zip="dist/Midulive-$VERSION-macos-arm64.zip"
+          zip="dist/Midulive-$VERSION-windows-x64.zip"
           gh release create "v$VERSION" "$zip" "$zip.sha256" \
             --target "$GITHUB_SHA" \
             --title "Midulive $VERSION" \

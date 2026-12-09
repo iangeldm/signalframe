@@ -6,6 +6,28 @@ const BUILD_SETTINGS: [&str; 3] =
 fn main() {
     let root = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
 
+    // Icono y versión del .exe (el manifiesto, con PPP por monitor, lo incrusta GPUI).
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        let version = std::env::var("CARGO_PKG_VERSION").unwrap();
+        let mut parts: Vec<&str> = version.split(['.', '-']).take(3).collect();
+        parts.resize(4, "0");
+        let commas = parts.iter().map(|p| p.parse::<u16>().unwrap_or(0).to_string()).collect::<Vec<_>>().join(",");
+        let dir = root.join("resources/windows");
+        for file in ["midulive.rc", "midulive.ico"] {
+            println!("cargo:rerun-if-changed={}", dir.join(file).display());
+        }
+        // El .rc con la versión y las rutas ya resueltas (sin macros con comillas).
+        let path = |file: &str| dir.join(file).display().to_string().replace('\\', "/");
+        let template = std::fs::read_to_string(dir.join("midulive.rc")).expect("midulive.rc");
+        let rc = template
+            .replace("\"midulive.ico\"", &format!("\"{}\"", path("midulive.ico")))
+            .replace("MIDULIVE_VERSION_COMMAS", &commas)
+            .replace("MIDULIVE_VERSION", &format!("\"{version}\""));
+        let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("midulive.rc");
+        std::fs::write(&out, rc).expect("escribir midulive.rc");
+        embed_resource::compile(out, embed_resource::NONE).manifest_optional().expect("recursos de Windows");
+    }
+
     // Lo que ya viene en el entorno manda sobre `.env.local`. Si el archivo no
     // existe no se vigila (Cargo recompilaría siempre): tras crearlo, `touch build.rs`.
     for key in BUILD_SETTINGS {

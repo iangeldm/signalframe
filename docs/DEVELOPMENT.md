@@ -1,17 +1,16 @@
 # Development
 
-Requires macOS 14 or later and stable Rust.
+Requires Windows 10 (2004) or 11, stable Rust with the MSVC toolchain and the Windows SDK (Visual Studio Build Tools: `rc.exe` and `fxc.exe`).
 
 ```sh
 cargo run --release          # run
 cargo test                   # tests, including UI tests in a headless window (run them in debug)
-./scripts/bundle.sh          # build dist/Midulive.app, sign it and install it in /Applications
-./scripts/make-icon.py       # regenerate the pixel-art icon (resources/AppIcon.icns)
+python scripts/make-icon.py  # regenerate the pixel-art icon (resources/windows/midulive.ico)
 ./scripts/licenses.sh        # regenerate THIRD_PARTY_LICENSES.md after changing dependencies
-./scripts/release.sh 0.2.0   # publish a release (see below)
+./scripts/release.ps1 0.2.0  # publish a release (see below)
 ```
 
-`bundle.sh` signs with the first code-signing identity in your keychain (or `MIDULIVE_SIGN_IDENTITY`), so macOS keeps camera, mic and screen permissions between builds. If Midulive is open, the new build is installed as soon as you quit it.
+`build.rs` embeds the icon and version in the executable. `MIDULIVE_WARP=1` composites with Direct3D's software rasterizer (WARP), for machines without a GPU.
 
 ## Platform credentials
 
@@ -31,13 +30,13 @@ Environment variables with the same names work too, at build time or at run time
 ## Releases
 
 ```sh
-./scripts/release.sh 0.2.0       # set the version, commit "chore(release): v0.2.0" and push
-./scripts/release.sh --dry-run   # only build and zip the current version in dist/
+./scripts/release.ps1 0.2.0      # set the version, commit "chore(release): v0.2.0" and push
+./scripts/release.ps1 -DryRun    # only build and zip the current version in dist/
 ```
 
-The release commit triggers [`.github/workflows/release.yml`](../.github/workflows/release.yml), which builds the app on a macOS runner, tags `vX.Y.Z` and publishes the GitHub release with `Midulive-X.Y.Z-macos-arm64.zip`, its SHA-256 and notes grouped from the conventional commits since the previous tag. The Action needs the `MIDULIVE_TWITCH_CLIENT_ID` repository secret (and, optionally, `MIDULIVE_YOUTUBE_CLIENT_ID` / `MIDULIVE_YOUTUBE_CLIENT_SECRET`).
+The release commit triggers [`.github/workflows/release.yml`](../.github/workflows/release.yml), which builds the app on a Windows runner, tags `vX.Y.Z` and publishes the GitHub release with `Midulive-X.Y.Z-windows-x64.zip`, its SHA-256 and notes grouped from the conventional commits since the previous tag. The Action needs the `MIDULIVE_TWITCH_CLIENT_ID` repository secret (and, optionally, `MIDULIVE_YOUTUBE_CLIENT_ID` / `MIDULIVE_YOUTUBE_CLIENT_SECRET`).
 
-Builds from the Action are ad-hoc signed and not notarized; the release notes explain how to open them. Locally, `scripts/package.sh` (behind `--dry-run`) signs with the hardened runtime, notarizes and staples when there is a **Developer ID Application** certificate in the keychain and a notarytool profile in `MIDULIVE_NOTARY_PROFILE` (`xcrun notarytool store-credentials`).
+Builds from the Action are not signed; the release notes explain how to get past SmartScreen. Locally, `scripts/package.ps1` (behind `-DryRun`) signs `Midulive.exe` with `signtool` when `MIDULIVE_SIGN_CERT` holds the thumbprint of a code-signing certificate in your certificate store.
 
 ## Website
 
@@ -49,12 +48,12 @@ cd web && npx wrangler deploy   # set CLOUDFLARE_ACCOUNT_ID if your login has se
 
 ## Diagnostics
 
-The app logs to `~/Library/Logs/Midulive/midulive.log` (`MIDULIVE_LOG_DIR` to change it): streams starting and stopping, every destination's connections and reconnections, adaptive bitrate changes, devices and captures that reopen, and the exact thread and location of a crash. `MIDULIVE_CONFIG_DIR` uses an alternative settings folder.
+The app logs to `%LOCALAPPDATA%\Midulive\Logs\midulive.log` (`MIDULIVE_LOG_DIR` to change it): streams starting and stopping, every destination's connections and reconnections, adaptive bitrate changes, devices and captures that reopen, and the exact thread and location of a crash. `MIDULIVE_CONFIG_DIR` uses an alternative settings folder.
 
 `MIDULIVE_FAULTS` simulates failures to rehearse recovery (seconds after each capture starts; each happens once): `screen-stop`, `camera-stall`, `mic-stall`.
 
 ```sh
-open -n -a /Applications/Midulive.app --env MIDULIVE_FAULTS=screen-stop=15,camera-stall=20,mic-stall=25
+$env:MIDULIVE_FAULTS = 'screen-stop=15,camera-stall=20,mic-stall=25'; .\target\release\midulive.exe
 ```
 
 End-to-end test without the UI (composites, encodes, records and streams):
@@ -107,7 +106,7 @@ src/
   youtube/             OAuth (PKCE, local port), Data API, chat polling
   ui/                  GPUI interface
 vendor/gpui-pre/       GPUI 0.3.12 with performance patches (see its MIDULIVE.md)
-crates/platform/       safe wrappers over macOS frameworks: all `unsafe` FFI lives here
+crates/platform/       safe wrappers over Windows APIs (Direct3D 11, Media Foundation, WASAPI, WebView2): all `unsafe` FFI lives here
 ```
 
 The app crate has no `unsafe` code: `src/main.rs` declares `#![forbid(unsafe_code)]`. Everything that needs it (C calls, Objective-C methods `objc2` doesn't cover yet, delegates, `CVPixelBuffer` memory) lives in `crates/platform`, with a `SAFETY` comment on every block (`cargo clippy -p midulive-platform -- -W clippy::undocumented_unsafe_blocks`).
@@ -118,4 +117,4 @@ Every visible string carries both languages next to the code that uses it: `tr("
 
 ## Third-party licenses
 
-[`THIRD_PARTY_LICENSES.md`](../THIRD_PARTY_LICENSES.md) lists the licenses of every Rust crate in the app, the Lucide icons (ISC) and the trademark notice for platform logos; `bundle.sh` copies it into the app. Regenerate it with `./scripts/licenses.sh` (needs `cargo install --locked cargo-about --features cli`). `vendor/gpui-pre` is a copy of GPUI (Apache-2.0) with the changes described in its `MIDULIVE.md`.
+[`THIRD_PARTY_LICENSES.md`](../THIRD_PARTY_LICENSES.md) lists the licenses of every Rust crate in the app, the Lucide icons (ISC) and the trademark notice for platform logos; `package.ps1` copies it into the zip. Regenerate it with `./scripts/licenses.sh` (needs `cargo install --locked cargo-about --features cli`). `vendor/gpui-pre` is a copy of GPUI (Apache-2.0) with the changes described in its `MIDULIVE.md`.

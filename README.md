@@ -5,12 +5,12 @@
 <h1 align="center">Midulive</h1>
 
 <p align="center">
-  <b>Go live everywhere at once. Native on macOS, light on your Mac.</b><br>
+  <b>Go live everywhere at once. Native on Windows, light on your PC.</b><br>
   A native alternative to OBS, written in Rust.
 </p>
 
 <p align="center">
-  <a href="https://github.com/midudev/midulive/releases/latest"><b>Download for macOS</b></a>
+  <a href="https://github.com/midudev/midulive/releases/latest"><b>Download for Windows</b></a>
   &nbsp;·&nbsp;
   <a href="docs/GUIDE.md">Guide</a>
   &nbsp;·&nbsp;
@@ -27,8 +27,8 @@
 - **Horizontal and vertical at the same time**: a second 9:16 canvas with its own layout for TikTok, Instagram and YouTube Shorts.
 - **Twitch and YouTube built in**: sign in and the stream key sets itself. Both chats in one panel, stream title and category without leaving the app, Twitch Enhanced Broadcasting.
 - **Sources**: screen, window, camera, mic, images, video, text, countdowns, web pages and on-screen chat.
-- **Camera background removal** without a green screen, on the Neural Engine.
-- **Recording** to MP4 straight from the stream, no second encode. The file stays playable even if your Mac loses power.
+- **Camera background removal** without a green screen (coming to the Windows version).
+- **Recording** to MP4 straight from the stream, no second encode. The file stays playable even if your PC loses power.
 - **Built for long streams**: adaptive bitrate when your upload struggles, and cameras, mics and captures that recover by themselves.
 - In **English and Spanish**.
 
@@ -43,17 +43,17 @@ Midulive vs OBS Studio, streaming the same scene (4K screen, 4K camera, micropho
 | GPU time           | **73 ms/s**  | 120 ms/s      | 39 % less     |
 | Threads            | **46**       | 131           | 65 % less     |
 
-<sub>Apple M4 Max. H.264 1080p30 at 6000 kbps CBR, hardware encoder, to a local RTMP server; average of 60 s. OBS Studio 33.0.3 with the OpenGL renderer; web overlay processes included.</sub>
+<sub>Measured on the macOS version (Apple M4 Max). H.264 1080p30 at 6000 kbps CBR, hardware encoder, to a local RTMP server; average of 60 s. OBS Studio 33.0.3 with the OpenGL renderer; web overlay processes included.</sub>
 
-Video never touches the CPU: capture, compositing (Metal), preview and hardware encoding (VideoToolbox) share the same GPU buffers. When nothing on screen changes, nothing is redrawn. No Electron, no Chromium, no ffmpeg.
+Video stays on the GPU: capture (Windows.Graphics.Capture), compositing (Direct3D 11) and hardware encoding (Media Foundation: NVIDIA NVENC, Intel Quick Sync, AMD AMF) share the same GPU textures. When nothing on screen changes, nothing is redrawn. No Electron, no bundled Chromium, no ffmpeg.
 
 ## Install
 
-1. Download the latest `Midulive-…-macos-arm64.zip` from [Releases](https://github.com/midudev/midulive/releases/latest).
-2. Unzip it and move **Midulive** to Applications.
-3. Open it, add your stream keys in **Settings → Stream** (`⌘,`) and hold **Start Streaming**.
+1. Download the latest `Midulive-…-windows-x64.zip` from [Releases](https://github.com/midudev/midulive/releases/latest).
+2. Unzip it anywhere and open **Midulive.exe**.
+3. Add your stream keys in **Settings → Stream** (`Ctrl+,`) and hold **Start Streaming**.
 
-Requires macOS 14 or later on Apple Silicon.
+Requires Windows 10 (version 2004) or Windows 11, 64-bit, and a Direct3D 11 GPU. Browser sources use the Microsoft Edge WebView2 Runtime (included in Windows 11).
 
 ## Build from source
 

@@ -2,24 +2,24 @@
 
 ## Getting started
 
-1. Open **Settings → Stream** (`⌘,`), paste the stream key of each platform and turn it on. For Twitch and YouTube, **Connect** fills it in for you.
+1. Open **Settings → Stream** (`Ctrl+,`), paste the stream key of each platform and turn it on. For Twitch and YouTube, **Connect** fills it in for you.
 2. Add sources with **+** in the Sources panel. Drag them in the preview to move and resize (they snap to edges and center; hold `Shift` to resize freely).
-3. Hold **Start Streaming** until it fills up (or press `⇧⌘S`). Stopping works the same way.
+3. Hold **Start Streaming** until it fills up (or press `Ctrl+Shift+S`). Stopping works the same way.
 
-macOS asks for camera, microphone and screen recording permission the first time each one is used.
+Windows needs camera and microphone access turned on for desktop apps (**Settings → Privacy & security → Camera / Microphone**). Screen capture needs no permission.
 
 ## Shortcuts
 
 | Keys | Action |
 | --- | --- |
-| `⇧⌘S` | Start / stop streaming |
-| `⇧⌘R` | Start / stop recording |
-| `⌘1` … `⌘9` | Switch scene |
-| `⌘,` | Settings |
-| `⌘Z` / `⇧⌘Z` | Undo / redo |
-| `⌘C` / `⌘V` | Copy / paste a scene or source |
+| `Ctrl+Shift+S` | Start / stop streaming |
+| `Ctrl+Shift+R` | Start / stop recording |
+| `Ctrl+1` … `Ctrl+9` | Switch scene |
+| `Ctrl+,` | Settings |
+| `Ctrl+Z` / `Ctrl+Shift+Z` (or `Ctrl+Y`) | Undo / redo |
+| `Ctrl+C` / `Ctrl+V` | Copy / paste a scene or source |
 | Arrows | Nudge the selected source |
-| `⌘+` / `⌘-` | Chat text size |
+| `Ctrl++` / `Ctrl+-` | Chat text size |
 
 ## Destinations
 
@@ -43,7 +43,7 @@ Turn it on in **Settings → Video** (1080×1920, 720×1280 or 4:5). It has its 
 ## Twitch
 
 - **Connect to Twitch** (Settings → Stream → Twitch) opens the browser to authorize Midulive; no password is ever typed in the app. The stream key, chat and stream info (title, category, tags, language) appear in the side panel.
-- **Enhanced Broadcasting**: Twitch picks the qualities it wants for your Mac; Midulive encodes them all on the Media Engine and sends them over one connection. With **Dual Format** it also sends the vertical canvas.
+- **Enhanced Broadcasting**: Twitch picks the qualities it wants for your PC; Midulive encodes them all on the GPU's encoder (Twitch supports it on NVIDIA GPUs) and sends them over one connection. With **Dual Format** it also sends the vertical canvas.
 - **Test mode**: Twitch receives the stream (Enhanced Broadcasting included) but doesn't publish it or notify followers. Check the result in Twitch Inspector.
 - Chat moderation commands (`/ban`, `/slow`, `/raid`…) autocomplete as you type.
 
@@ -65,12 +65,12 @@ Turn it on in **Settings → Video** (1080×1920, 720×1280 or 4:5). It has its 
 
 ## Recording
 
-`⇧⌘R` records to MP4 or FLV, reusing the stream's encoded video (no second encode). The MP4 is finalized every few minutes, so a crash or power cut keeps everything up to that point. Recording stops cleanly if less than 2 GB of disk space is left.
+`Ctrl+Shift+R` records to MP4 or FLV, reusing the stream's encoded video (no second encode). The MP4 is finalized every few minutes, so a crash or power cut keeps everything up to that point. Recording stops cleanly if less than 2 GB of disk space is left.
 
 ## Staying live
 
 - **Adaptive bitrate**: if your upload can't keep up, the bitrate drops until the network recovers, then climbs back. A single slow destination drops frames without hurting the others.
-- Cameras, microphones, screen and system audio captures reopen by themselves if macOS stops them or a device is unplugged. A lost encoder session is recreated without cutting the stream.
+- Cameras, microphones, screen and system audio captures reopen by themselves if Windows stops them or a device is unplugged. A lost encoder session is recreated without cutting the stream.
 - **Pre-flight checks** warn about a muted or silent mic, a black source or a destination without a key.
 - **Controls → Resync audio and video** flushes the send queues and restarts from a keyframe.
 - The status bar shows GPU usage and whether compositing and encoding really run on the GPU and hardware. Click it for details and one-click fixes.
@@ -80,13 +80,13 @@ Turn it on in **Settings → Video** (1080×1920, 720×1280 or 4:5). It has its 
 With Midulive closed:
 
 ```sh
-/Applications/Midulive.app/Contents/MacOS/midulive --import-obs --dry-run   # preview
-/Applications/Midulive.app/Contents/MacOS/midulive --import-obs             # import
+Midulive.exe --import-obs --dry-run   # preview
+Midulive.exe --import-obs             # import
 ```
 
 Imports the active OBS profile and scene collection: canvas, encoder, bitrates, recording folder, stream service, Aitum Multistream outputs, microphone and the main canvas's scenes and sources. Your previous settings are backed up first, and a report lists anything without an equivalent. `--obs-dir <folder>` reads another OBS installation.
 
 ## Files
 
-- Settings: `~/Library/Application Support/Midulive/config.json` (permissions `600`: it holds your stream keys).
-- Log: `~/Library/Logs/Midulive/midulive.log`.
+- Settings: `%APPDATA%\Midulive\config.json` (inside your user profile: it holds your stream keys).
+- Log: `%LOCALAPPDATA%\Midulive\Logs\midulive.log`.

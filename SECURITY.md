@@ -12,7 +12,7 @@ Midulive is a free side project made in spare time. If you find a security probl
 
 Report it privately from the **Security** tab of this repository, with **Report a vulnerability**. Please don't open a public issue or pull request about it until a fix is out.
 
-Include the Midulive and macOS versions, how to reproduce it and what an attacker could get out of it. Only the latest release gets fixes.
+Include the Midulive and Windows versions, how to reproduce it and what an attacker could get out of it. Only the latest release gets fixes.
 
 ## What counts
 
@@ -23,7 +23,7 @@ Examples of what is in scope:
 
 Out of scope:
 
-- Anything that needs access to your Mac or your user account already. Settings, stream keys and tokens included, live in `~/Library/Application Support/Midulive/config.json`, which only your user can read.
+- Anything that needs access to your PC or your user account already. Settings, stream keys and tokens included, live in `%APPDATA%\Midulive\config.json`, inside your user profile.
 - The OAuth client IDs, and the YouTube desktop client secret, built into the app. Apps installed on your own machine can't keep those secret, and Twitch and Google don't treat them as secrets.
 - Builds that don't come from this repository's releases, and forks.
 - Twitch, YouTube, Kick, TikTok, Instagram, X and any other platform. Report their problems to them.

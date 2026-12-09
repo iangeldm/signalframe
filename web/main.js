@@ -13,11 +13,11 @@ const ES = {
   destinations: "Destinos",
   live: "En directo",
   title: "Emite en todas partes a la vez.",
-  lead: "Una app nativa de macOS para emitir en YouTube, Twitch, Kick, TikTok, Instagram y X al mismo tiempo. Una sola codificación por hardware, ligera para tu Mac.",
-  download: "Descargar para macOS",
+  lead: "Una app nativa de Windows para emitir en YouTube, Twitch, Kick, TikTok, Instagram y X al mismo tiempo. Una sola codificación por hardware, ligera para tu PC.",
+  download: "Descargar para Windows",
   source: "Ver el código",
   version: "Versión",
-  requires: "macOS 14 o superior con Apple Silicon",
+  requires: "Windows 10 (2004) o Windows 11, 64 bits",
   free: "Gratis y de código abierto",
   shotAlt: "Midulive con un lienzo horizontal y otro vertical, emitiendo a YouTube, Twitch, Kick y TikTok",
   featuresTitle: "Qué hace",
@@ -32,7 +32,7 @@ const ES = {
   f5t: "Sin croma",
   f5: "Quita el fondo de tu cámara en el Neural Engine.",
   f6t: "Grabaciones a prueba de cortes",
-  f6: "MP4 directamente de la emisión, sin codificar dos veces. El archivo se abre aunque el Mac se apague.",
+  f6: "MP4 directamente de la emisión, sin codificar dos veces. El archivo se abre aunque el PC se apague.",
   perfTitle: "Ligera por diseño",
   perfLead: "La misma escena emitiendo en 1080p30: pantalla 4K, cámara 4K, micro y un overlay web. El vídeo nunca sale de la GPU, y si la imagen no cambia, no se vuelve a dibujar.",
   memory: "Memoria",
@@ -103,7 +103,7 @@ updateHeader();
 fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: "application/vnd.github+json" } })
   .then((res) => (res.ok ? res.json() : Promise.reject(res.status)))
   .then((release) => {
-    const zip = release.assets.find((a) => a.name.endsWith("-macos-arm64.zip"));
+    const zip = release.assets.find((a) => a.name.endsWith("-windows-x64.zip"));
     if (zip) for (const a of document.querySelectorAll("[data-download]")) a.href = zip.browser_download_url;
     document.querySelector("[data-version]").textContent = release.tag_name.replace(/^v/, "");
   })

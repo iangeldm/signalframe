@@ -1,0 +1,72 @@
+# Compila y empaqueta la versión de Cargo.toml para publicarla:
+#
+#   dist/Midulive-X.Y.Z-windows-x64.zip         la app (midulive.exe y licencias)
+#   dist/Midulive-X.Y.Z-windows-x64.zip.sha256  su suma
+#   dist/release-notes.md                       novedades desde la versión anterior
+#
+# Lo usan la GitHub Action de releases (.github/workflows/release.yml) y
+# `./scripts/release.ps1 -DryRun`.
+#
+# Firma: con MIDULIVE_SIGN_CERT (huella de un certificado de firma de código del
+# almacén del usuario) el ejecutable se firma con signtool y no lo frena
+# SmartScreen. Si no, las notas explican cómo abrirlo la primera vez.
+$ErrorActionPreference = 'Stop'
+Set-Location (Join-Path $PSScriptRoot '..')
+
+$version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+$name = "Midulive-$version-windows-x64"
+$stage = Join-Path dist $name
+$zip = "dist/$name.zip"
+$notes = 'dist/release-notes.md'
+
+# Sin Client ID de Twitch la app publicada no podría iniciar sesión en Twitch.
+$hasEnvFile = (Test-Path .env.local) -and (Select-String -Path .env.local -Pattern '^MIDULIVE_TWITCH_CLIENT_ID=.+' -Quiet)
+if (-not $env:MIDULIVE_TWITCH_CLIENT_ID -and -not $hasEnvFile) {
+    throw 'Falta MIDULIVE_TWITCH_CLIENT_ID (en el entorno o en .env.local)'
+}
+
+cargo build --release
+if ($LASTEXITCODE -ne 0) { throw 'cargo build --release falló' }
+
+Remove-Item -Recurse -Force $stage, $zip, "$zip.sha256" -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force $stage | Out-Null
+Copy-Item target/release/midulive.exe (Join-Path $stage 'Midulive.exe')
+foreach ($file in 'LICENSE', 'NOTICE.md', 'THIRD_PARTY_LICENSES.md', 'TRADEMARKS.md') {
+    if (Test-Path $file) { Copy-Item $file $stage }
+}
+
+$signed = $false
+if ($env:MIDULIVE_SIGN_CERT) {
+    signtool sign /sha1 $env:MIDULIVE_SIGN_CERT /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 (Join-Path $stage 'Midulive.exe')
+    if ($LASTEXITCODE -ne 0) { throw 'signtool falló' }
+    $signed = $true
+} else {
+    Write-Warning 'Sin MIDULIVE_SIGN_CERT el ejecutable no va firmado.'
+}
+
+Compress-Archive -Path $stage -DestinationPath $zip
+$hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
+"$hash  $name.zip" | Set-Content -NoNewline -Encoding ascii "$zip.sha256"
+
+# Notas: los commits desde la versión anterior, por tipo.
+$previous = git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude "v$version" HEAD 2>$null
+$range = if ($previous) { "$previous..HEAD" } else { 'HEAD' }
+$subjects = git log --format=%s $range
+$out = New-Object System.Text.StringBuilder
+function Add-Section($type, $title) {
+    $lines = $subjects | Where-Object { $_ -match "^$type(\(|!?:)" } |
+        ForEach-Object { '- ' + ($_ -replace '^[a-z]+(\([^)]*\))?!?: ', '') }
+    if ($lines) { [void]$out.Append("## $title`n`n" + ($lines -join "`n") + "`n`n") }
+}
+Add-Section 'feat' 'New'
+Add-Section 'fix' 'Fixes'
+Add-Section 'perf' 'Performance'
+[void]$out.Append("## Install`n`nUnzip anywhere and open **Midulive.exe**.")
+if (-not $signed) {
+    [void]$out.Append(" This build is not signed yet, so Windows SmartScreen may warn the first time: click **More info → Run anyway**.")
+}
+[void]$out.Append("`n`nRequires Windows 10 (version 2004) or Windows 11, 64-bit, with the Microsoft Edge WebView2 Runtime (included in Windows 11) for browser sources.`n")
+$out.ToString() | Set-Content -NoNewline -Encoding utf8 $notes
+
+Write-Host "Paquete: $zip"
+Write-Host "Notas: $notes"

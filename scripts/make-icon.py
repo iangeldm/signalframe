@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
-"""Genera resources/AppIcon.icns: una antena de emisión en pixel-art sobre el mismo
-cuadrado oscuro redondeado que los iconos de midterm y Mini.
+"""Genera resources/windows/midulive.ico: una antena de emisión en pixel-art sobre el
+mismo cuadrado oscuro redondeado que los iconos de midterm y Mini.
 
-Requiere Pillow e `iconutil` (macOS).  Uso: ./scripts/make-icon.py [preview.png]
+Requiere Pillow.  Uso: python scripts/make-icon.py [preview.png]
 """
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -40,7 +38,7 @@ def draw() -> Image.Image:
     s = SIZE * SS
     img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    # Cuerpo: rejilla de iconos de macOS (cuadrado de 824 con 100 de margen), como midterm.
+    # Cuerpo: cuadrado de 824 con 100 de margen, como el icono de midterm.
     d.rounded_rectangle(
         (100 * SS, 100 * SS, 924 * SS - 1, 924 * SS - 1),
         radius=185 * SS,
@@ -65,18 +63,11 @@ def main() -> None:
     if len(sys.argv) > 1:  # vista previa: ./scripts/make-icon.py preview.png
         master.save(sys.argv[1])
         return
-    with tempfile.TemporaryDirectory() as tmp:
-        iconset = Path(tmp) / "AppIcon.iconset"
-        iconset.mkdir()
-        for size in (16, 32, 128, 256, 512):
-            for scale in (1, 2):
-                px = size * scale
-                img = master if px == SIZE else master.resize((px, px), Image.LANCZOS)
-                img.save(iconset / f"icon_{size}x{size}{'@2x' if scale == 2 else ''}.png")
-        out = root / "resources" / "AppIcon.icns"
-        subprocess.run(["iconutil", "-c", "icns", str(iconset), "-o", str(out)], check=True)
-        print(f"Listo: {out}")
-
+    # Windows elige el tamaño según el lugar (barra de tareas, Explorador, Alt+Tab…).
+    out = root / "resources" / "windows" / "midulive.ico"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    master.save(out, format="ICO", sizes=[(s, s) for s in (16, 20, 24, 32, 40, 48, 64, 96, 128, 256)])
+    print(f"Listo: {out}")
 
 if __name__ == "__main__":
     main()

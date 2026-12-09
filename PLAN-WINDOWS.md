@@ -66,3 +66,30 @@ Process-loopback & borderless capture need Win11 (build 20348+); minimized windo
 
 ## Verification (every phase)
 `cargo build --release`, `cargo test` (WARP for GPU tests; hardware-encoder tests skip without MFT), `cargo run -- --selftest`, `cargo clippy`, then the manual check listed per phase. Commit on `main` after each phase passes.
+
+---
+
+## Estado (2026-12-09)
+
+Hecho y verificado en Windows 11 (RTX 4050, Ryzen 7 7435HS):
+
+- **Compila y arranca** con la UI completa: barra de título nativa con menú «Midulive», atajos `Ctrl`, textos y fuentes de Windows.
+- **266 tests** pasan (`cargo test --workspace`); 9 ignorados como en macOS.
+- **Composición Direct3D 11**: shaders Metal → HLSL línea a línea, NV12 por planos, reducción por bloques, transiciones.
+- **Texto e imágenes**: Direct2D + DirectWrite + WIC (tarjetas, cuenta atrás, chat con logos y emojis, alertas).
+- **Captura**: pantallas y ventanas (Windows.Graphics.Capture), micrófonos y audio del sistema sin el propio proceso (WASAPI process loopback), cámaras (Media Foundation).
+- **Codificación**: H.264/HEVC por hardware (MFT asíncrono NVENC/QSV/AMF, entrada D3D11 sin copias, escalado en GPU para multipista) y AAC; MP4 grabado validado con ffprobe/ffmpeg.
+- **Fuente de navegador**: WebView2 con controlador de composición capturado con WGC (alfa real, animaciones).
+- Ratón global (`WH_MOUSE_LL`), energía (`PowerSetRequest`, EcoQoS desactivado), uso de GPU (PDH), Enhanced Broadcasting con datos reales de DXGI.
+- Empaquetado: icono `.ico` y versión incrustados, `scripts/package.ps1` / `release.ps1`, workflow en `windows-latest`, docs y web.
+
+Pendiente:
+
+- **Quitar el fondo** (segmentación): `vision.rs` es un stub; falta ONNX Runtime + DirectML con un modelo (MediaPipe Selfie / RVM).
+- **Preview sin copias**: ahora el frame del preview se lee a CPU y se pinta como imagen; falta el parche de `gpui-pre-windows` con texturas compartidas (`paint_surface`).
+- **Audio de las fuentes de navegador**: suena en la salida pero queda fuera del «audio del sistema» (se excluye el árbol de procesos de Midulive); falta llevarlo al mezclador.
+- Cámara y vídeos de archivo pasan por memoria (lector síncrono + subida a GPU); los vídeos girados no se giran.
+- Fuente redondeada: se usa Nunito si está instalada; si no, Bahnschrift (falta incluirla).
+- Identificador de pantalla = `\\.\DISPLAYn` (puede cambiar al reconectar monitores).
+- La compilación `--release` (LTO + shaders de GPUI con `fxc`) no se ha probado por falta de espacio en disco.
+- Las pruebas de codificador por hardware pueden fallar en paralelo con muchas sesiones NVENC a la vez; solas pasan.
