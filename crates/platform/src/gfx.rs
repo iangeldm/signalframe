@@ -352,6 +352,93 @@ pub fn private_texture(device: &Device, format: Format, width: usize, height: us
     Texture::view(device, &resource, format, width, height, true)
 }
 
+// ---------- Escalado NV12 (procesador de vídeo) ----------
+
+/// Escala texturas NV12 a un tamaño fijo con el procesador de vídeo de la GPU
+/// (lo que hacía VideoToolbox al recibir frames de otro tamaño).
+pub(crate) struct Scaler {
+    device: Device,
+    video: ID3D11VideoDevice,
+    context: ID3D11VideoContext,
+    processor: ID3D11VideoProcessor,
+    enumerator: ID3D11VideoProcessorEnumerator,
+    input: (u32, u32),
+    output: (u32, u32),
+}
+
+// SAFETY: ver `Device` (objetos COM de un dispositivo libre de hilos, usados con el contexto protegido).
+unsafe impl Send for Scaler {}
+
+impl Scaler {
+    pub(crate) fn new(device: &Device, input: (u32, u32), output: (u32, u32)) -> Option<Self> {
+        let video: ID3D11VideoDevice = device.raw().cast().ok()?;
+        let context: ID3D11VideoContext = device.context().cast().ok()?;
+        let desc = D3D11_VIDEO_PROCESSOR_CONTENT_DESC {
+            InputFrameFormat: D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
+            InputFrameRate: windows::Win32::Graphics::Dxgi::Common::DXGI_RATIONAL { Numerator: 30, Denominator: 1 },
+            InputWidth: input.0,
+            InputHeight: input.1,
+            OutputFrameRate: windows::Win32::Graphics::Dxgi::Common::DXGI_RATIONAL { Numerator: 30, Denominator: 1 },
+            OutputWidth: output.0,
+            OutputHeight: output.1,
+            Usage: D3D11_VIDEO_USAGE_OPTIMAL_QUALITY,
+        };
+        // SAFETY: descripción local válida; interfaces del mismo dispositivo.
+        unsafe {
+            let enumerator = video.CreateVideoProcessorEnumerator(&desc).ok()?;
+            let processor = video.CreateVideoProcessor(&enumerator, 0).ok()?;
+            Some(Self { device: device.clone(), video, context, processor, enumerator, input, output })
+        }
+    }
+
+    pub(crate) fn sizes(&self) -> ((u32, u32), (u32, u32)) {
+        (self.input, self.output)
+    }
+
+    /// Escala `src` (NV12 de tamaño `input`) sobre `dst` (NV12 de tamaño `output`).
+    pub(crate) fn run(&self, src: &ID3D11Texture2D, dst: &ID3D11Texture2D) -> bool {
+        let _lock = self.device.lock();
+        let in_desc = D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC {
+            FourCC: 0,
+            ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D,
+            Anonymous: D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0 { Texture2D: D3D11_TEX2D_VPIV { MipSlice: 0, ArraySlice: 0 } },
+        };
+        let out_desc = D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
+            ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D,
+            Anonymous: D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 { Texture2D: D3D11_TEX2D_VPOV { MipSlice: 0 } },
+        };
+        // SAFETY: texturas del mismo dispositivo con los tamaños con los que se creó
+        // el procesador; las vistas viven durante la llamada.
+        unsafe {
+            let mut input = None;
+            let mut output = None;
+            if self.video.CreateVideoProcessorInputView(src, &self.enumerator, &in_desc, Some(&mut input)).is_err()
+                || self.video.CreateVideoProcessorOutputView(dst, &self.enumerator, &out_desc, Some(&mut output)).is_err()
+            {
+                return false;
+            }
+            let (Some(input), Some(output)) = (input, output) else { return false };
+            let stream = D3D11_VIDEO_PROCESSOR_STREAM {
+                Enable: true.into(),
+                OutputIndex: 0,
+                InputFrameOrField: 0,
+                PastFrames: 0,
+                FutureFrames: 0,
+                ppPastSurfaces: std::ptr::null_mut(),
+                pInputSurface: std::mem::ManuallyDrop::new(Some(input)),
+                ppFutureSurfaces: std::ptr::null_mut(),
+                ppPastSurfacesRight: std::ptr::null_mut(),
+                pInputSurfaceRight: std::mem::ManuallyDrop::new(None),
+                ppFutureSurfacesRight: std::ptr::null_mut(),
+            };
+            let mut streams = [stream];
+            let ok = self.context.VideoProcessorBlt(&self.processor, &output, 0, &streams).is_ok();
+            std::mem::ManuallyDrop::drop(&mut streams[0].pInputSurface);
+            ok
+        }
+    }
+}
+
 // ---------- Pipeline de capas ----------
 
 /// Compila `entry` de `source` para `target` (`vs_5_0`, `ps_5_0`).

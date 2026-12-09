@@ -267,20 +267,98 @@ fn float_format(rate: u32, channels: u16) -> WAVEFORMATEXTENSIBLE {
     }
 }
 
+#[windows::core::implement(IActivateAudioInterfaceCompletionHandler)]
+struct Activated(std::sync::mpsc::SyncSender<()>);
+
+impl IActivateAudioInterfaceCompletionHandler_Impl for Activated_Impl {
+    fn ActivateCompleted(&self, _: windows::core::Ref<IActivateAudioInterfaceAsyncOperation>) -> windows::core::Result<()> {
+        let _ = self.0.try_send(());
+        Ok(())
+    }
+}
+
+/// Cliente de audio con el sonido de todo el sistema salvo el de este proceso
+/// y sus hijos (Windows 10 2004 / 11). `None` si el sistema no lo admite.
+fn process_loopback_client() -> Option<IAudioClient> {
+    use windows::Win32::System::Com::StructuredStorage::{PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0};
+    use windows::Win32::System::Com::BLOB;
+    use windows::Win32::System::Variant::VT_BLOB;
+    let params = AUDIOCLIENT_ACTIVATION_PARAMS {
+        ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
+        Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
+            ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
+                TargetProcessId: std::process::id(),
+                ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
+            },
+        },
+    };
+    // La PROPVARIANT apunta a `params` (no es suya): no se suelta.
+    let variant = std::mem::ManuallyDrop::new(PROPVARIANT {
+        Anonymous: PROPVARIANT_0 {
+            Anonymous: std::mem::ManuallyDrop::new(PROPVARIANT_0_0 {
+                vt: VT_BLOB,
+                wReserved1: 0,
+                wReserved2: 0,
+                wReserved3: 0,
+                Anonymous: PROPVARIANT_0_0_0 {
+                    blob: BLOB { cbSize: size_of::<AUDIOCLIENT_ACTIVATION_PARAMS>() as u32, pBlobData: (&raw const params).cast_mut().cast() },
+                },
+            }),
+        },
+    });
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let handler: IActivateAudioInterfaceCompletionHandler = Activated(tx).into();
+    // SAFETY: `params` y la PROPVARIANT viven hasta que la activación termina
+    // (se espera a la retrollamada antes de salir).
+    unsafe {
+        let operation = ActivateAudioInterfaceAsync(
+            VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
+            &IAudioClient::IID,
+            Some(&*variant),
+            &handler,
+        )
+        .ok()?;
+        rx.recv_timeout(Duration::from_secs(5)).ok()?;
+        let mut result = windows::core::HRESULT(0);
+        let mut client: Option<windows::core::IUnknown> = None;
+        operation.GetActivateResult(&mut result, &mut client).ok()?;
+        result.ok().ok()?;
+        client?.cast().ok()
+    }
+}
+
 /// Hilo que lee de un cliente de audio de WASAPI y entrega bloques float32.
 fn audio_loop(device: IMMDevice, loopback: bool, rate: u32, handler: Arc<dyn SampleHandler>, stop: Arc<AtomicBool>) -> Result<(), String> {
     let format = float_format(rate, 2);
     // SAFETY: cliente de audio del dispositivo; el formato vive durante la
     // inicialización y los búferes de captura se devuelven tras copiarlos.
     unsafe {
-        let client: IAudioClient = device.Activate(CLSCTX_ALL, None).map_err(|e| e.to_string())?;
+        // El sonido del sistema, sin el de Midulive (como en macOS); si Windows
+        // no lo admite, el de la salida predeterminada entero.
+        let own = if loopback { process_loopback_client() } else { None };
+        if loopback && own.is_none() {
+            log::info!("Audio del sistema: Windows no permite excluir el de Midulive; se captura la salida entera");
+        }
+        let client: IAudioClient = match own {
+            Some(client) => client,
+            None => device.Activate(CLSCTX_ALL, None).map_err(|e| e.to_string())?,
+        };
         let mut flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
         if loopback {
             flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
         }
-        client
-            .Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 1_000_000, 0, (&raw const format).cast(), None)
-            .map_err(|e| e.to_string())?;
+        let mut client = client;
+        if let Err(e) = client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 1_000_000, 0, (&raw const format).cast(), None) {
+            if !loopback {
+                return Err(e.to_string());
+            }
+            // El cliente sin Midulive no aceptó el formato: la salida entera.
+            log::info!("Audio del sistema: sin exclusión de Midulive ({e})");
+            client = device.Activate(CLSCTX_ALL, None).map_err(|e| e.to_string())?;
+            client
+                .Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 1_000_000, 0, (&raw const format).cast(), None)
+                .map_err(|e| e.to_string())?;
+        }
         let capture: IAudioCaptureClient = client.GetService().map_err(|e| e.to_string())?;
         client.Start().map_err(|e| e.to_string())?;
         while !stop.load(Ordering::Acquire) {
@@ -723,4 +801,71 @@ fn camera_loop(id: &str, canvas: Option<(u32, u32)>, _format: u32, handler: Arc<
         let _ = source.Shutdown();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Count(std::sync::atomic::AtomicUsize);
+    impl SampleHandler for Count {
+        fn video(&self, _: &CMSampleBuffer, _: Option<&CMClock>) {}
+        fn audio(&self, sample: &CMSampleBuffer, _: Option<&CMClock>) {
+            use crate::cm::SampleBufferExt;
+            self.0.fetch_add(sample.sample_count(), Ordering::Relaxed);
+        }
+    }
+
+    /// Con algo sonando, el audio del sistema llega (sin el de este proceso).
+    /// `cargo test -p midulive-platform -- --ignored system_audio`
+    #[test]
+    #[ignore = "necesita un dispositivo de audio"]
+    fn system_audio_delivers_samples() {
+        let count = Arc::new(Count(Default::default()));
+        let options = StreamOptions {
+            canvas: (1920.0, 1080.0),
+            interval: CMTime::new(1, 30),
+            max_fps: 30,
+            pixel_format: kCVPixelFormatType_32BGRA,
+            audio_rate: Some(48_000),
+            exact_display: false,
+        };
+        let stream = Stream::build(&StreamTarget::SystemAudio, options, count.clone()).expect("captura");
+        stream.start();
+        std::thread::sleep(Duration::from_secs(2));
+        stream.stop();
+        assert_eq!(stream.stopped_by_system(), None);
+        eprintln!("muestras: {}", count.0.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    #[ignore = "necesita una pantalla"]
+    fn display_capture_delivers_frames() {
+        struct Frames(std::sync::atomic::AtomicUsize);
+        impl SampleHandler for Frames {
+            fn video(&self, sample: &CMSampleBuffer, _: Option<&CMClock>) {
+                use crate::cm::SampleBufferExt;
+                assert!(sample.image().is_some());
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+            fn audio(&self, _: &CMSampleBuffer, _: Option<&CMClock>) {}
+        }
+        let frames = Arc::new(Frames(Default::default()));
+        let id = crate::cg::main_display().expect("pantalla");
+        let options = StreamOptions {
+            canvas: (1920.0, 1080.0),
+            interval: CMTime::new(1, 30),
+            max_fps: 30,
+            pixel_format: kCVPixelFormatType_32BGRA,
+            audio_rate: None,
+            exact_display: true,
+        };
+        let stream = Stream::build(&StreamTarget::Display { id, cursor: true }, options, frames.clone()).expect("captura");
+        stream.start();
+        std::thread::sleep(Duration::from_secs(2));
+        stream.stop();
+        let n = frames.0.load(Ordering::Relaxed);
+        eprintln!("frames: {n}");
+        assert!(n > 0);
+    }
 }

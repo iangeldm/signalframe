@@ -266,6 +266,8 @@ impl Encoder {
                 param_sets: Vec::new(),
                 rx,
                 queued: VecDeque::new(),
+                scaler: None,
+                scaled: None,
                 need_input: 0,
                 drained: false,
             };
@@ -367,6 +369,9 @@ struct Worker {
     rx: Receiver<Command>,
     /// Frames que esperan a que el MFT asíncrono los pida.
     queued: VecDeque<(PixelBuffer, CMTime, CMTime, bool, bool)>,
+    /// Frames de otro tamaño: se escalan en la GPU al de la sesión.
+    scaler: Option<crate::gfx::Scaler>,
+    scaled: Option<crate::cv::BufferPool>,
     /// Peticiones de entrada (`NeedInput`) sin atender.
     need_input: u32,
     drained: bool,
@@ -646,7 +651,35 @@ impl Worker {
         }
     }
 
+    /// El frame al tamaño de la sesión (escalado en la GPU si llega de otro).
+    fn fit(&mut self, frame: PixelBuffer) -> PixelBuffer {
+        let (w, h) = (self.config.width, self.config.height);
+        let input = (frame.width() as u32, frame.height() as u32);
+        if input == (w, h) || !frame.is_planar() {
+            return frame;
+        }
+        let Some((device, source)) = frame.d3d().map(|(d, t)| (d.clone(), t.clone())) else { return frame };
+        if self.scaler.as_ref().is_none_or(|s| s.sizes() != (input, (w, h))) {
+            self.scaler = crate::gfx::Scaler::new(&device, input, (w, h));
+        }
+        if self.scaled.as_ref().is_none_or(|p| (p.width, p.height) != (w, h)) {
+            self.scaled = crate::cv::BufferPool::new(
+                w,
+                h,
+                crate::cv::kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                crate::cv::ColorMatrix::Bt709,
+            );
+        }
+        let (Some(scaler), Some(pool)) = (&self.scaler, &self.scaled) else { return frame };
+        let Some(out) = pool.next() else { return frame };
+        match out.d3d() {
+            Some((_, target)) if scaler.run(&source, target) => out,
+            _ => frame,
+        }
+    }
+
     fn submit(&mut self, frame: PixelBuffer, pts: CMTime, duration: CMTime, key: bool, warm: bool) -> Result<(), i32> {
+        let frame = self.fit(frame);
         let time = pts.to_hns().unwrap_or(0);
         let sample = self.input_sample(&frame).map_err(|_| ENCODER_MALFUNCTION)?;
         // SAFETY: muestra válida recién creada; el MFT es propio de este hilo.
