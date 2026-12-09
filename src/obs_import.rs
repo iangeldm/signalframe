@@ -88,7 +88,7 @@ impl Machine for System {
 fn system_displays() -> Vec<ObsDisplay> {
     platform::cg::displays()
         .into_iter()
-        .map(|d| ObsDisplay { id: d.id, uuid: d.device, pixels: (d.width, d.height) })
+        .map(|d| ObsDisplay { id: d.id, uuid: platform::cg::display_uuid(d.id), pixels: (d.width, d.height) })
         .collect()
 }
 
@@ -656,6 +656,34 @@ impl Importer<'_> {
         found.or_else(|| self.displays.first().cloned())
     }
 
+    /// Captura de una pantalla (la principal si la de OBS no está).
+    fn display_source(&mut self, source: &Value, uuid: Option<&str>, show_cursor: bool) -> Mapped {
+        let name = source["name"].as_str().unwrap_or("");
+        let Some(display) = self.display(name, uuid) else {
+            return Mapped::Unsupported(format!("«{name}» (no hay pantallas)"));
+        };
+        let pixels = (display.pixels.0 as f32, display.pixels.1 as f32);
+        let fit = capture_fit(pixels, self.canvas);
+        let opacity = self.opacity(source);
+        let uuid = (!display.uuid.is_empty()).then(|| display.uuid.clone());
+        let kind = SourceKind::Display { display_id: display.id, show_cursor, uuid };
+        Mapped::Visual { kind, native: Some(pixels), crop_factor: (fit, fit), opacity }
+    }
+
+    /// Captura de una ventana: en macOS OBS guarda su id y su título; en
+    /// Windows, `título:clase:ejecutable` (con los `:` como `#3A`).
+    fn window_source(&mut self, source: &Value) -> Mapped {
+        let name = source["name"].as_str().unwrap_or("");
+        let s = &source["settings"];
+        let (window_id, title) = match &s["window"] {
+            Value::String(spec) => (0, spec.split(':').next().unwrap_or("").replace("#3A", ":")),
+            id => (id.as_u64().unwrap_or(0) as u32, s["window_name"].as_str().unwrap_or("").to_string()),
+        };
+        self.note(format!("«{name}»: captura de ventana importada; vuelve a elegir la ventana (los ids cambian al reiniciar las apps)"));
+        let opacity = self.opacity(source);
+        Mapped::Visual { kind: SourceKind::Window { window_id, title }, native: None, crop_factor: (1.0, 1.0), opacity }
+    }
+
     fn map(&mut self, source: &Value) -> Mapped {
         let name = source["name"].as_str().unwrap_or("");
         let id = source["id"].as_str().unwrap_or("");
@@ -663,32 +691,54 @@ impl Importer<'_> {
         let unsupported = |what: &str| Mapped::Unsupported(format!("«{name}» ({what})"));
         let visual = |kind, native, crop_factor, opacity| Mapped::Visual { kind, native, crop_factor, opacity };
         match id {
-            "coreaudio_input_capture" => Mapped::Mic,
-            "coreaudio_output_capture" | "sck_audio_capture" => Mapped::SystemAudio,
+            "coreaudio_input_capture" | "wasapi_input_capture" => Mapped::Mic,
+            "coreaudio_output_capture" | "sck_audio_capture" | "wasapi_output_capture" => Mapped::SystemAudio,
+            "wasapi_process_output_capture" => {
+                self.note(format!("«{name}»: Midulive no captura el audio de una sola aplicación; se usa el audio del sistema"));
+                Mapped::SystemAudio
+            }
             "screen_capture" | "display_capture" | "window_capture" => {
-                let show_cursor = s["show_cursor"].as_bool().unwrap_or(true);
+                let show_cursor = s["show_cursor"].as_bool().or(s["cursor"].as_bool()).unwrap_or(true);
                 let kind = if id == "window_capture" { 1 } else if id == "display_capture" { 0 } else { s["type"].as_u64().unwrap_or(0) };
                 match kind {
-                    0 => {
-                        let Some(display) = self.display(name, s["display_uuid"].as_str()) else {
-                            return unsupported("no hay pantallas");
-                        };
-                        let pixels = (display.pixels.0 as f32, display.pixels.1 as f32);
-                        let fit = capture_fit(pixels, self.canvas);
-                        let opacity = self.opacity(source);
-                        let uuid = (!display.uuid.is_empty()).then(|| display.uuid.clone());
-                        let kind = SourceKind::Display { display_id: display.id, show_cursor, uuid };
-                        visual(kind, Some(pixels), (fit, fit), opacity)
-                    }
-                    1 => {
-                        let window_id = s["window"].as_u64().unwrap_or(0) as u32;
-                        let title = s["window_name"].as_str().unwrap_or("").to_string();
-                        self.note(format!("«{name}»: captura de ventana importada; vuelve a elegir la ventana (los ids cambian al reiniciar las apps)"));
-                        let opacity = self.opacity(source);
-                        visual(SourceKind::Window { window_id, title }, None, (1.0, 1.0), opacity)
-                    }
+                    0 => self.display_source(source, s["display_uuid"].as_str(), show_cursor),
+                    1 => self.window_source(source),
                     _ => unsupported("captura de aplicación"),
                 }
+            }
+            // Windows: pantalla por la ruta del monitor (la misma que guarda Midulive).
+            "monitor_capture" => {
+                let show_cursor = s["capture_cursor"].as_bool().unwrap_or(true);
+                self.display_source(source, s["monitor_id"].as_str(), show_cursor)
+            }
+            "game_capture" => {
+                if s["capture_mode"].as_str() == Some("window") {
+                    self.window_source(source)
+                } else {
+                    self.note(format!("«{name}»: la captura de juego a pantalla completa se importa como captura de la pantalla principal"));
+                    let show_cursor = s["capture_cursor"].as_bool().unwrap_or(false);
+                    let primary = self.displays.first().map(|d| d.uuid.clone());
+                    self.display_source(source, primary.as_deref(), show_cursor)
+                }
+            }
+            "dshow_input" => {
+                // `Nombre:\\?\usb#vid_…#{interfaz}\global`, con los `:` del nombre como `#3A`.
+                let id_text = s["video_device_id"].as_str().unwrap_or("");
+                let (label, path) = id_text.split_once(':').unwrap_or(("", id_text));
+                let label = label.replace("#3A", ":");
+                // DirectShow y Media Foundation nombran el mismo dispositivo con
+                // otra interfaz (`#{…}`): se compara lo de antes.
+                let stem = |id: &str| id.split("#{").next().unwrap_or(id).to_ascii_lowercase();
+                let found = self.machine.cameras().into_iter().find(|c| !path.is_empty() && stem(c) == stem(path));
+                if found.is_none() && !path.is_empty() {
+                    let device = if label.is_empty() { path } else { label.as_str() };
+                    self.note(format!("«{name}»: la cámara {device} no está conectada ahora"));
+                }
+                let device_id = found.unwrap_or_else(|| path.to_string());
+                let custom = s["res_type"].as_u64() == Some(1);
+                let native = s["resolution"].as_str().filter(|_| custom).and_then(parse_size).unwrap_or((1920.0, 1080.0));
+                let opacity = self.opacity(source);
+                visual(SourceKind::Camera { device_id }, Some(native), (1.0, 1.0), opacity)
             }
             "macos-avcapture" | "macos-avcapture-fast" | "av_capture_input" | "av_capture_input_v2" => {
                 let device_id = s["device"].as_str().unwrap_or("").to_string();
@@ -724,15 +774,17 @@ impl Importer<'_> {
                 let opacity = self.opacity(source) * alpha;
                 visual(SourceKind::Color { rgb }, Some(native), (1.0, 1.0), opacity)
             }
-            "text_ft2_source" | "text_ft2_source_v2" => {
-                let from_file = s["from_file"].as_bool() == Some(true);
+            "text_ft2_source" | "text_ft2_source_v2" | "text_gdiplus" | "text_gdiplus_v2" | "text_gdiplus_v3" => {
+                // FreeType (macOS/Linux) o GDI+ (Windows): mismas ideas, otras claves.
+                let gdi = id.starts_with("text_gdiplus");
+                let from_file = s[if gdi { "read_from_file" } else { "from_file" }].as_bool() == Some(true);
                 let text = if from_file {
-                    s["text_file"].as_str().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default()
+                    s[if gdi { "file" } else { "text_file" }].as_str().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default()
                 } else {
                     s["text"].as_str().unwrap_or("").to_string()
                 };
-                let size = f32_of(&s["font"]["size"]).unwrap_or(32.0);
-                let (rgb, _) = obs_color(&s["color1"]).unwrap_or((0xFFFFFF, 1.0));
+                let size = f32_of(&s["font"]["size"]).unwrap_or(if gdi { 36.0 } else { 32.0 });
+                let (rgb, _) = obs_color(&s[if gdi { "color" } else { "color1" }]).unwrap_or((0xFFFFFF, 1.0));
                 if let Some(face) = s["font"]["face"].as_str() {
                     self.note(format!("«{name}»: la tipografía {face} no se importa (se usa la del sistema)"));
                 }
@@ -1141,12 +1193,7 @@ pub fn cli(args: &[String]) -> i32 {
 
 /// ¿Hay otra instancia de Midulive (la app, no esta orden) en marcha?
 fn app_running() -> bool {
-    let own = std::process::id().to_string();
-    std::process::Command::new("pgrep")
-        .args(["-x", "midulive"])
-        .output()
-        .map(|out| String::from_utf8_lossy(&out.stdout).lines().any(|pid| pid.trim() != own))
-        .unwrap_or(false)
+    platform::process::count_running("midulive.exe") > 1
 }
 
 fn print_report(result: &Import) {
@@ -1221,13 +1268,14 @@ mod tests {
             vec![
                 ObsDisplay { id: 1, uuid: "AAAA-MAIN".into(), pixels: (3456, 2234) },
                 ObsDisplay { id: 7, uuid: "00D24A4D-6E2A-4563-8F8E-C9F8EE692AA8".into(), pixels: (3840, 2160) },
+                ObsDisplay { id: 2, uuid: WIN_MONITOR.into(), pixels: (2560, 1440) },
             ]
         }
         fn microphones(&self) -> Vec<String> {
-            vec!["mic-usb".into()]
+            vec!["mic-usb".into(), WIN_MIC.into()]
         }
         fn cameras(&self) -> Vec<String> {
-            vec!["0xcam".into()]
+            vec!["0xcam".into(), WIN_CAMERA.into()]
         }
         fn image_size(&self, _: &str) -> Option<(f32, f32)> {
             Some((400.0, 200.0))
@@ -1239,6 +1287,11 @@ mod tests {
             Some((c.style.size * 4.0, c.style.size * 1.2))
         }
     }
+
+    const WIN_MONITOR: &str = r"\\?\DISPLAY#GSM5B09#5&1a2b3c&0&UID4353#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}";
+    const WIN_MIC: &str = "{0.0.1.00000000}.{8c3a1e2f-0000-4000-8000-000000000001}";
+    /// La cámara como la nombra Media Foundation (interfaz de cámara).
+    const WIN_CAMERA: &str = r"\\?\usb#vid_04f2&pid_b7b4&mi_00#6&2f5c&0&0000#{e5323777-f976-4f5b-9b55-b94699c46e44}\global";
 
     fn write(dir: &Path, rel: &str, text: &str) {
         let path = dir.join(rel);
@@ -1327,6 +1380,69 @@ mod tests {
         });
         write(&dir, "basic/scenes/Directo.json", &collection.to_string());
         dir
+    }
+
+    /// Escenas de OBS para Windows: WASAPI, `monitor_capture`, `window_capture`,
+    /// `game_capture`, `dshow_input` y `text_gdiplus`.
+    #[test]
+    fn imports_obs_sources_from_windows() {
+        let dir = std::env::temp_dir().join(format!("midulive-obs-win-{}", new_id()));
+        write(&dir, "user.ini", "[Basic]\nProfileDir=Win\nSceneCollectionFile=Win.json\n");
+        write(&dir, "basic/profiles/Win/basic.ini", "[Video]\nBaseCX=1920\nBaseCY=1080\nOutputCX=1920\nOutputCY=1080\n");
+        // DirectShow nombra la misma cámara con otra interfaz.
+        let dshow = WIN_CAMERA.replace("e5323777-f976-4f5b-9b55-b94699c46e44", "65e8773d-8f56-11d0-a3b9-00a0c9223196");
+        let collection = serde_json::json!({
+            "current_program_scene": "Juego",
+            "scene_order": [{"name": "Juego"}],
+            "sources": [
+                {"name": "Mic/Aux", "uuid": "w-mic", "id": "wasapi_input_capture", "volume": 1.0, "settings": {"device_id": WIN_MIC}},
+                {"name": "Escritorio", "uuid": "w-desk", "id": "wasapi_output_capture", "volume": 0.5, "settings": {"device_id": "default"}},
+                {"name": "Monitor", "uuid": "w-mon", "id": "monitor_capture",
+                 "settings": {"monitor_id": WIN_MONITOR, "capture_cursor": false}},
+                {"name": "Ventana", "uuid": "w-win", "id": "window_capture",
+                 "settings": {"window": "Visual Studio Code#3A main.rs:Chrome_WidgetWin_1:Code.exe"}},
+                {"name": "Juego", "uuid": "w-game", "id": "game_capture",
+                 "settings": {"capture_mode": "window", "window": "Minecraft:GLFW30:javaw.exe"}},
+                {"name": "Pantalla completa", "uuid": "w-full", "id": "game_capture", "settings": {"capture_mode": "any_fullscreen"}},
+                {"name": "Cámara", "uuid": "w-cam", "id": "dshow_input",
+                 "settings": {"video_device_id": format!("HD Webcam#3A USB:{dshow}"), "res_type": 1, "resolution": "1280x720"}},
+                {"name": "Título", "uuid": "w-text", "id": "text_gdiplus_v3",
+                 "settings": {"text": "Hola", "font": {"face": "Arial", "size": 48}, "color": 0xFF0000FFu32}},
+                {"name": "Juego", "uuid": "s-juego", "id": "scene", "settings": {"items": [
+                    item("Mic/Aux", "w-mic", serde_json::json!({})),
+                    item("Escritorio", "w-desk", serde_json::json!({})),
+                    item("Monitor", "w-mon", serde_json::json!({})),
+                    item("Ventana", "w-win", serde_json::json!({})),
+                    item("Juego", "w-game", serde_json::json!({})),
+                    item("Pantalla completa", "w-full", serde_json::json!({})),
+                    item("Cámara", "w-cam", serde_json::json!({})),
+                    item("Título", "w-text", serde_json::json!({}))
+                ]}}
+            ]
+        });
+        write(&dir, "basic/scenes/Win.json", &collection.to_string());
+        let result = import(&dir, &Config::default(), &Fake).unwrap();
+        let c = &result.config;
+
+        assert_eq!(c.audio.mic_device.as_deref(), Some(WIN_MIC));
+        assert!(c.audio.system_enabled);
+        assert_eq!(c.audio.system_volume, 0.5);
+
+        let kinds: Vec<&SourceKind> = c.scenes[0].sources.iter().map(|s| &s.kind).collect();
+        assert_eq!(kinds.len(), 6, "{kinds:?}");
+        assert_eq!(*kinds[0], SourceKind::Display { display_id: 2, show_cursor: false, uuid: Some(WIN_MONITOR.into()) });
+        assert_eq!(*kinds[1], SourceKind::Window { window_id: 0, title: "Visual Studio Code: main.rs".into() });
+        assert_eq!(*kinds[2], SourceKind::Window { window_id: 0, title: "Minecraft".into() });
+        assert!(matches!(kinds[3], SourceKind::Display { display_id: 1, .. }), "{:?}", kinds[3]);
+        assert_eq!(*kinds[4], SourceKind::Camera { device_id: WIN_CAMERA.into() });
+        assert_eq!(c.scenes[0].sources[4].rect(), (0.0, 0.0, 1280.0, 720.0));
+        let SourceKind::Text { text, size, rgb } = kinds[5] else { panic!("{:?}", kinds[5]) };
+        assert_eq!((text.as_str(), *size, *rgb), ("Hola", 48.0, 0xFF0000));
+
+        let notes = result.notes.join("\n");
+        assert!(notes.contains("pantalla completa"), "{notes}");
+        assert!(!notes.contains("no está conectad"), "todo está conectado:\n{notes}");
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

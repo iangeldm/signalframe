@@ -89,6 +89,5 @@ Pendiente:
 - **Preview sin copias**: ahora el frame del preview se lee a CPU y se pinta como imagen; falta el parche de `gpui-pre-windows` con texturas compartidas (`paint_surface`).
 - Cámara y vídeos de archivo pasan por memoria (lector síncrono + subida a GPU); los vídeos girados no se giran.
 - Fuente redondeada: se usa Nunito si está instalada; si no, Bahnschrift (falta incluirla).
-- Identificador de pantalla = `\\.\DISPLAYn` (puede cambiar al reconectar monitores).
 - La compilación `--release` (LTO + shaders de GPUI con `fxc`) no se ha probado por falta de espacio en disco.
 - Las pruebas de codificador por hardware pueden fallar en paralelo con muchas sesiones NVENC a la vez; solas pasan.

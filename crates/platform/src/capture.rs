@@ -190,6 +190,12 @@ pub fn default_device(video: bool) -> Option<Device> {
     crate::capture_win::default_device(video)
 }
 
+/// Nombre de un micrófono por su id, aunque ahora esté desconectado (Windows
+/// recuerda los que se han conectado alguna vez).
+pub fn audio_device_name(id: &str) -> Option<String> {
+    crate::capture_win::audio_device_name(id)
+}
+
 /// Identificador del dispositivo `id` (o del predeterminado) si está conectado.
 pub fn connected_device_id(video: bool, id: Option<&str>) -> Option<String> {
     match id {

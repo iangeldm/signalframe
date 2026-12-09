@@ -187,22 +187,26 @@ impl Drop for Activity {
 
 /// ¿Hay un proceso con este nombre de ejecutable (`obs64.exe`)?
 pub fn is_running(exe: &str) -> bool {
+    count_running(exe) > 0
+}
+
+/// Procesos con este nombre de ejecutable (incluido el propio, si coincide).
+pub fn count_running(exe: &str) -> usize {
     // SAFETY: instantánea de procesos recorrida con una estructura local de su
     // tamaño; el handle se cierra al acabar.
     unsafe {
-        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return false };
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return 0 };
         let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-        let mut found = false;
+        let mut count = 0;
         let mut ok = Process32FirstW(snapshot, &mut entry).is_ok();
         while ok {
             if crate::from_wide(&entry.szExeFile).eq_ignore_ascii_case(exe) {
-                found = true;
-                break;
+                count += 1;
             }
             ok = Process32NextW(snapshot, &mut entry).is_ok();
         }
         let _ = CloseHandle(snapshot);
-        found
+        count
     }
 }
 

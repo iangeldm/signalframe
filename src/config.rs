@@ -877,6 +877,12 @@ pub struct BrowserSource {
     pub muted: bool,
 }
 
+/// Uuid de pantalla guardado por versiones anteriores para Windows: el nombre
+/// de GDI (`\\.\DISPLAY1`), que cambia al reordenar las pantallas.
+pub fn legacy_display_uuid(uuid: &str) -> bool {
+    uuid.starts_with(r"\\.\")
+}
+
 pub const BROWSER_DEFAULT_CSS: &str = "body { background-color: rgba(0, 0, 0, 0); margin: 0 auto; overflow: hidden; }";
 pub const BROWSER_FPS: [u32; 5] = [10, 15, 24, 30, 60];
 
@@ -1512,11 +1518,15 @@ impl Source {
 
     /// Aplica un recorte manteniendo en su sitio y a su escala lo que ya se veía.
     /// Pone al día la pantalla de una captura con las conectadas (`(id, uuid)`):
-    /// con UUID, el id que tiene ahora; sin él, el UUID de la que tiene su id.
-    /// Devuelve si ha cambiado algo.
+    /// con UUID, el id que tiene ahora; sin él (o con el nombre de GDI que se
+    /// guardaba antes), el UUID de la que tiene su id. Devuelve si ha cambiado algo.
     pub fn sync_display(&mut self, displays: &[(u32, String)]) -> bool {
         let SourceKind::Display { display_id, uuid, .. } = &mut self.kind else { return false };
-        match uuid {
+        let legacy = uuid.as_deref().is_some_and(legacy_display_uuid);
+        if legacy {
+            *uuid = None;
+        }
+        legacy | match uuid {
             Some(known) => match displays.iter().find(|(_, u)| u.eq_ignore_ascii_case(known)) {
                 Some((id, _)) if id != display_id => {
                     *display_id = *id;
@@ -2310,6 +2320,14 @@ mod tests {
         assert_eq!(legacy.kind, screen(3, Some("BBBB-MSI")).kind, "las antiguas toman el UUID de su pantalla");
         let mut legacy_gone = screen(2, None);
         assert!(!legacy_gone.sync_display(&displays), "sin su pantalla no se adivina cuál era");
+
+        // El nombre de GDI que se guardaba antes en Windows pasa a la ruta del monitor.
+        let mut gdi = screen(3, Some(r"\\.\DISPLAY3"));
+        assert!(gdi.sync_display(&displays));
+        assert_eq!(gdi.kind, screen(3, Some("BBBB-MSI")).kind);
+        let mut gdi_gone = screen(4, Some(r"\\.\DISPLAY4"));
+        assert!(gdi_gone.sync_display(&displays), "el nombre de GDI se olvida aunque no esté");
+        assert_eq!(gdi_gone.kind, screen(4, None).kind);
 
         // Las configuraciones de antes no tienen `uuid`.
         let mut json = serde_json::to_value(screen(2, None)).unwrap();

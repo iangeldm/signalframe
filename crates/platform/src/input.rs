@@ -90,6 +90,7 @@ fn run() {
             Ok(hook) => hook,
             Err(e) => {
                 log::warn!("Botones del ratón: no se pudo instalar el gancho: {e}");
+                HOOK_FAILED.store(true, Ordering::Relaxed);
                 return;
             }
         };
@@ -140,7 +141,11 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
     if swallow { LRESULT(1) } else { pass() }
 }
 
-/// En Windows el gancho no necesita permisos.
+/// Windows no dejó instalar el gancho (no hace falta permiso, pero puede fallar).
+static HOOK_FAILED: AtomicBool = AtomicBool::new(false);
+
+/// En Windows el gancho no necesita permisos: `false` sólo si no se pudo
+/// instalar (la interfaz pide reiniciar).
 pub fn has_permission() -> bool {
-    true
+    !HOOK_FAILED.load(Ordering::Relaxed)
 }

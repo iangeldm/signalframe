@@ -232,6 +232,14 @@ fn cameras() -> Vec<Camera> {
     }
 }
 
+pub(crate) fn audio_device_name(id: &str) -> Option<String> {
+    let enumerator = enumerator()?;
+    let wide = crate::wide(id);
+    // SAFETY: id terminado en nulo que vive durante la llamada.
+    let device = unsafe { enumerator.GetDevice(PCWSTR(wide.as_ptr())) }.ok()?;
+    describe_audio(&device).map(|d| d.name).filter(|name| !name.is_empty())
+}
+
 pub(crate) fn list_devices(video: bool) -> Vec<Device> {
     if video { cameras().into_iter().map(|c| c.device).collect() } else { audio_devices() }
 }
@@ -579,8 +587,21 @@ impl Stream {
     }
 
     pub(crate) fn set_frame_interval(&self, interval: CMTime) {
-        self.interval_hns.store(interval.to_hns().unwrap_or(0), Ordering::Relaxed);
+        let hns = interval.to_hns().unwrap_or(0);
+        self.interval_hns.store(hns, Ordering::Relaxed);
+        if let Some(capture) = self.capture.lock().as_ref() {
+            limit_updates(&capture.session, hns);
+        }
     }
+}
+
+/// Windows 11 24H2+: que WGC no despierte en cada refresco de la pantalla
+/// (144 Hz) si se piden menos fps. Un poco por debajo del intervalo pedido:
+/// quien manda es el filtro por tiempo del handler, con su margen de 2 ms.
+fn limit_updates(session: &GraphicsCaptureSession, interval_hns: i64) {
+    const SLACK_HNS: i64 = 30_000; // 3 ms
+    let min = (interval_hns - SLACK_HNS).max(0);
+    let _ = session.SetMinUpdateInterval(windows::Foundation::TimeSpan { Duration: min });
 }
 
 fn start_capture(
@@ -598,6 +619,7 @@ fn start_capture(
     let _ = session.SetIsCursorCaptureEnabled(cursor);
     // Sin el borde amarillo (Windows 11; en versiones anteriores no se puede quitar).
     let _ = session.SetIsBorderRequired(false);
+    limit_updates(&session, interval.load(Ordering::Relaxed));
     let buffers = Arc::new(Mutex::new(None::<BufferPool>));
     let last = Arc::new(Mutex::new(None::<Instant>));
     let current = Arc::new(Mutex::new(size));

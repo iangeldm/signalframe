@@ -20,7 +20,9 @@ pub enum DisplayRef {
 impl DisplayRef {
     pub fn of(display_id: u32, uuid: Option<&str>) -> Self {
         match uuid {
-            Some(uuid) if !uuid.is_empty() => DisplayRef::Uuid(uuid.to_string()),
+            // Los nombres de GDI (`\\.\DISPLAY1`) que se guardaban antes no
+            // identifican el monitor: se busca por id hasta que se actualicen.
+            Some(uuid) if !uuid.is_empty() && !crate::config::legacy_display_uuid(uuid) => DisplayRef::Uuid(uuid.to_string()),
             _ => DisplayRef::Id(display_id),
         }
     }
@@ -184,6 +186,8 @@ mod tests {
         // Sin UUID sólo vale su id.
         assert_eq!(DisplayRef::of(2, None).resolve([1, 9], uuid_of), None);
         assert_eq!(DisplayRef::of(3, Some("")).resolve([1, 3], uuid_of), Some(3));
+        // El nombre de GDI de versiones anteriores no identifica el monitor: vale su id.
+        assert_eq!(DisplayRef::of(3, Some(r"\\.\DISPLAY3")).resolve([1, 3], uuid_of), Some(3));
     }
 
     #[test]

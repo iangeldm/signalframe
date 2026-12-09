@@ -396,9 +396,13 @@ pub fn default_microphone() -> Option<DeviceInfo> {
     platform::capture::default_device(false).map(to_info)
 }
 
-/// Nombre aproximado de un dispositivo que no está conectado, sacado de su uniqueID
-/// (los USB de CoreAudio son «AppleUSBAudioEngine:Fabricante:Producto:Serie:Canales»).
+/// Nombre de un micrófono que no está conectado: el que recuerda Windows o,
+/// en configuraciones de macOS, el sacado de su uniqueID (los USB de CoreAudio
+/// son «AppleUSBAudioEngine:Fabricante:Producto:Serie:Canales»).
 pub fn name_from_unique_id(id: &str) -> Option<String> {
+    if id.starts_with('{') {
+        return platform::capture::audio_device_name(id);
+    }
     let mut parts = id.split(':');
     if parts.next()? != "AppleUSBAudioEngine" {
         return None;

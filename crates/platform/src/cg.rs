@@ -588,33 +588,59 @@ pub fn active_displays() -> Vec<u32> {
     displays().into_iter().take(16).map(|d| d.id).collect()
 }
 
-/// Identificador persistente de una pantalla (vacío si no existe).
+/// Identificador persistente de una pantalla (vacío si no existe): la ruta del
+/// monitor (`\\?\DISPLAY#GSM5B09#…#{e6f07b5f-…}`), que no cambia al reconectarlo
+/// ni al reordenar las pantallas, y es la que guarda OBS (`monitor_id`). Si
+/// Windows no la da, el nombre de GDI (`\\.\DISPLAY1`).
 pub fn display_uuid(id: u32) -> String {
-    displays().into_iter().find(|d| d.id == id).map(|d| d.device).unwrap_or_default()
+    let Some(display) = displays().into_iter().find(|d| d.id == id) else { return String::new() };
+    monitors()
+        .into_iter()
+        .find(|m| m.gdi == display.device && !m.path.is_empty())
+        .map_or(display.device, |m| m.path)
 }
 
 /// Nombre de cada pantalla («DELL U2723QE», «Pantalla integrada»…) por identificador.
 pub fn display_names() -> std::collections::HashMap<u32, String> {
+    let by_device: std::collections::HashMap<String, u32> = displays().into_iter().map(|d| (d.device, d.id)).collect();
+    let mut names = std::collections::HashMap::new();
+    for monitor in monitors() {
+        if let Some(&id) = by_device.get(&monitor.gdi) {
+            let name = if monitor.name.is_empty() { format!("Pantalla {id}") } else { monitor.name };
+            names.insert(id, name);
+        }
+    }
+    names
+}
+
+/// Monitor activo según la configuración de pantallas.
+struct Monitor {
+    /// Nombre de GDI de su origen (`\\.\DISPLAY1`).
+    gdi: String,
+    name: String,
+    path: String,
+}
+
+fn monitors() -> Vec<Monitor> {
     use windows::Win32::Devices::Display::{
         DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, DISPLAYCONFIG_MODE_INFO,
         DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_SOURCE_DEVICE_NAME, DISPLAYCONFIG_TARGET_DEVICE_NAME,
         DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
     };
-    let mut names = std::collections::HashMap::new();
-    let by_device: std::collections::HashMap<String, u32> = displays().into_iter().map(|d| (d.device, d.id)).collect();
+    let mut out = Vec::new();
     let (mut paths_len, mut modes_len) = (0u32, 0u32);
     // SAFETY: primero se piden los tamaños y luego se rellenan vectores de ese
     // tamaño; las consultas de nombre usan estructuras locales con su cabecera.
     unsafe {
         if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths_len, &mut modes_len).is_err() {
-            return names;
+            return out;
         }
         let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); paths_len as usize];
         let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); modes_len as usize];
         if QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut paths_len, paths.as_mut_ptr(), &mut modes_len, modes.as_mut_ptr(), None)
             .is_err()
         {
-            return names;
+            return out;
         }
         for path in &paths[..paths_len as usize] {
             let mut source = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
@@ -630,18 +656,37 @@ pub fn display_names() -> std::collections::HashMap<u32, String> {
             if DisplayConfigGetDeviceInfo(&mut source.header) != 0 || DisplayConfigGetDeviceInfo(&mut target.header) != 0 {
                 continue;
             }
-            let device = crate::from_wide(&source.viewGdiDeviceName);
-            let name = crate::from_wide(&target.monitorFriendlyDeviceName);
-            if let Some(&id) = by_device.get(&device) {
-                let name = if name.is_empty() { format!("Pantalla {id}") } else { name };
-                names.insert(id, name);
-            }
+            out.push(Monitor {
+                gdi: crate::from_wide(&source.viewGdiDeviceName),
+                name: crate::from_wide(&target.monitorFriendlyDeviceName),
+                path: crate::from_wide(&target.monitorDevicePath),
+            });
         }
     }
-    names
+    out
 }
 
 /// La pantalla principal.
 pub fn main_display() -> Option<u32> {
     displays().first().map(|d| d.id)
+}
+
+#[cfg(test)]
+mod tests {
+    /// Con pantallas reales: el uuid es la ruta del monitor y no se repite.
+    #[test]
+    #[ignore = "necesita pantallas reales"]
+    fn display_uuids_are_monitor_paths() {
+        let ids: Vec<u32> = super::displays().into_iter().map(|d| d.id).collect();
+        let uuids: Vec<String> = ids.iter().map(|&id| super::display_uuid(id)).collect();
+        println!("{:?}", ids.iter().zip(&uuids).collect::<Vec<_>>());
+        assert!(!uuids.is_empty());
+        for uuid in &uuids {
+            assert!(uuid.starts_with(r"\\?\DISPLAY#"), "{uuid}");
+        }
+        let mut unique = uuids.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), uuids.len());
+    }
 }
