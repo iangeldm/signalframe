@@ -277,9 +277,10 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for Activated_Impl {
     }
 }
 
-/// Cliente de audio con el sonido de todo el sistema salvo el de este proceso
-/// y sus hijos (Windows 10 2004 / 11). `None` si el sistema no lo admite.
-fn process_loopback_client() -> Option<IAudioClient> {
+/// Cliente de audio en bucle de un árbol de procesos (Windows 10 2004 / 11):
+/// con `include`, sólo el sonido de `pid` y sus hijos; sin él, el de todo el
+/// sistema salvo ese árbol. `None` si el sistema no lo admite.
+fn process_loopback_client(pid: u32, include: bool) -> Option<IAudioClient> {
     use windows::Win32::System::Com::StructuredStorage::{PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0};
     use windows::Win32::System::Com::BLOB;
     use windows::Win32::System::Variant::VT_BLOB;
@@ -287,8 +288,12 @@ fn process_loopback_client() -> Option<IAudioClient> {
         ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
         Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
             ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
-                TargetProcessId: std::process::id(),
-                ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
+                TargetProcessId: pid,
+                ProcessLoopbackMode: if include {
+                    PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE
+                } else {
+                    PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE
+                },
             },
         },
     };
@@ -335,7 +340,7 @@ fn audio_loop(device: IMMDevice, loopback: bool, rate: u32, handler: Arc<dyn Sam
     unsafe {
         // El sonido del sistema, sin el de Midulive (como en macOS); si Windows
         // no lo admite, el de la salida predeterminada entero.
-        let own = if loopback { process_loopback_client() } else { None };
+        let own = if loopback { process_loopback_client(std::process::id(), false) } else { None };
         if loopback && own.is_none() {
             log::info!("Audio del sistema: Windows no permite excluir el de Midulive; se captura la salida entera");
         }
@@ -359,9 +364,33 @@ fn audio_loop(device: IMMDevice, loopback: bool, rate: u32, handler: Arc<dyn Sam
                 .Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 1_000_000, 0, (&raw const format).cast(), None)
                 .map_err(|e| e.to_string())?;
         }
+        pump(&client, rate, &handler, &|| !stop.load(Ordering::Acquire))
+    }
+}
+
+/// Sonido de `pid` y de sus procesos hijos (el navegador de las fuentes web)
+/// mientras `keep` devuelva `true`.
+pub(crate) fn process_tree_audio(pid: u32, rate: u32, handler: &Arc<dyn SampleHandler>, keep: &dyn Fn() -> bool) -> Result<(), String> {
+    let client = process_loopback_client(pid, true).ok_or("Windows no admite capturar el audio de un proceso")?;
+    let format = float_format(rate, 2);
+    let flags = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+    // SAFETY: el formato vive durante la inicialización.
+    unsafe {
+        client
+            .Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 1_000_000, 0, (&raw const format).cast(), None)
+            .map_err(|e| e.to_string())?;
+    }
+    pump(&client, rate, handler, keep)
+}
+
+/// Lee de un cliente de audio ya inicializado (float32 estéreo a `rate`) y
+/// entrega bloques a `handler` mientras `keep` devuelva `true`.
+fn pump(client: &IAudioClient, rate: u32, handler: &Arc<dyn SampleHandler>, keep: &dyn Fn() -> bool) -> Result<(), String> {
+    // SAFETY: cliente inicializado; los búferes de captura se devuelven tras copiarlos.
+    unsafe {
         let capture: IAudioCaptureClient = client.GetService().map_err(|e| e.to_string())?;
         client.Start().map_err(|e| e.to_string())?;
-        while !stop.load(Ordering::Acquire) {
+        while keep() {
             std::thread::sleep(Duration::from_millis(5));
             loop {
                 let Ok(size) = capture.GetNextPacketSize() else { break };

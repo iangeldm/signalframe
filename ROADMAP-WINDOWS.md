@@ -169,7 +169,12 @@ Cada punto indica el objetivo, los archivos, los pasos y cuándo se da por termi
 - No hay parpadeos ni desgarros.
 - Las pruebas de la UI pasan.
 
-### R3. Audio de las fuentes de navegador al mezclador — decisión del usuario
+### R3. Audio de las fuentes de navegador al mezclador — ✅ hecho
+
+**Implementado:** `web::PageAudio` (hilo `midulive-web-audio`) captura con `process_tree_audio` (loopback INCLUDE) el PID de `ICoreWebView2::BrowserProcessId`, y sigue al navegador si se relanza. Todas las páginas comparten ese proceso, así que es **una sola entrada** del mezclador (`Inner::browser_audio` en `core.rs`), que se crea mientras haya alguna captura de navegador y suena si alguna fuente de navegador visible no tiene `BrowserSource::muted`. `muted` no forma parte de la `CaptureKey` (no reabre la página). La salida local de la página no se silencia. Verificado: una página con un tono de 1 kHz por WebAudio aparece en el MP4 de `--selftest --browser` a −13,6 dB RMS.
+
+**Plan original (referencia):**
+
 
 **Problema:** el loopback del sistema excluye el árbol de procesos de Midulive, y WebView2 es hijo suyo. El audio de una página suena por los altavoces pero no entra en la emisión. En macOS sí entraba, porque WebKit corría en otro proceso.
 

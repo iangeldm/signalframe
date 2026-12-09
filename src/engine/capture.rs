@@ -56,7 +56,8 @@ impl CaptureKey {
             SourceKind::Window { window_id, .. } => Some(CaptureKey::Window(*window_id)),
             SourceKind::Camera { device_id } => Some(CaptureKey::Camera(device_id.clone())),
             SourceKind::Video { path, .. } => Some(CaptureKey::Video(path.clone())),
-            SourceKind::Browser(browser) => Some(CaptureKey::Browser(browser.clone())),
+            // El silencio no cambia la página: no la vuelve a abrir.
+            SourceKind::Browser(browser) => Some(CaptureKey::Browser(BrowserSource { muted: false, ..browser.clone() })),
             _ => None,
         }
     }

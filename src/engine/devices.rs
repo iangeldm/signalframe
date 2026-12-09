@@ -264,6 +264,12 @@ fn push_audio_sample(sample: &CMSampleBuffer, input: &AudioInput, at: Instant) {
     }
 }
 
+/// Sonido de las fuentes de navegador hacia `input` (ver `PageAudio`).
+pub fn page_audio(input: Arc<AudioInput>) -> platform::web::PageAudio {
+    let sink = Sink { slot: None, audio: Some(input), seen: None, cancelled: Arc::default(), stall_at: None, health: None };
+    platform::web::PageAudio::start(SAMPLE_RATE, Arc::new(sink))
+}
+
 // ---------- Permisos ----------
 
 /// En Windows capturar la pantalla no necesita permiso.

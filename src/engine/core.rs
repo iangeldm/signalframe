@@ -5,7 +5,7 @@
 //! su codificador y su reparto a destinos; el audio se codifica una sola vez y
 //! va a todos (salvo a los que lo piden a otra frecuencia).
 
-use super::audio::{Mixer, SAMPLE_RATE};
+use super::audio::{AudioInput, Mixer, SAMPLE_RATE};
 use super::capture::{CaptureKey, FrameSlot, MaskedSlot};
 use super::compositor::{Compositor, GpuResources, SourceFrame, Target};
 use super::enhanced::{EnhancedState, Interleaver};
@@ -321,6 +321,9 @@ struct Inner {
     /// (o grabando) siguen abiertas: al cambiar de escena ya tienen imagen.
     standby: Mutex<Vec<CaptureKey>>,
     capture_slots: Mutex<Arc<CaptureSlots>>,
+    /// Sonido de las fuentes de navegador (una sola entrada del mezclador:
+    /// todas las páginas comparten el proceso del navegador) y su captura.
+    browser_audio: Mutex<Option<(Arc<AudioInput>, platform::web::PageAudio)>>,
     audio_sessions: Mutex<AudioSessions>,
     /// Último preview de cada lienzo.
     preview: Mutex<[Option<PixelBuffer>; 2]>,
@@ -501,6 +504,21 @@ impl Inner {
             control.audio.set_muted(muted);
             control.looping.store(looping, Ordering::Relaxed);
         }
+        // Las páginas suenan si alguna fuente de navegador que se ve no está
+        // silenciada (las de otras escenas abiertas en directo, no).
+        let mut browser_audio = self.browser_audio.lock();
+        if captures.keys().any(|key| matches!(key, CaptureKey::Browser(_))) {
+            let (input, _) = browser_audio.get_or_insert_with(|| {
+                let input = Arc::new(AudioInput::default());
+                self.mixer.add_input(&input);
+                let tap = super::devices::page_audio(input.clone());
+                (input, tap)
+            });
+            input.set_muted(!sources.iter().any(|s| matches!(&s.kind, SourceKind::Browser(b) if !b.muted)));
+        } else {
+            *browser_audio = None;
+        }
+        drop(browser_audio);
         // El render lee una instantánea inmutable, incluso mientras se abre una captura nueva.
         *self.capture_slots.lock() = Arc::new(captures.iter().map(|(key, entry)| {
             (key.clone(), CaptureSlot { raw: entry.slot.clone(), mask: entry.segmenter.as_ref().map(|s| s.output.clone()) })
@@ -539,6 +557,7 @@ impl Engine {
             captures: Mutex::new(HashMap::new()),
             standby: Mutex::new(standby_captures(&config.scenes, vertical.is_some())),
             capture_slots: Mutex::default(),
+            browser_audio: Mutex::new(None),
             audio_sessions: Mutex::new(AudioSessions::default()),
             preview: Mutex::new([None, None]),
             preview_size: Mutex::new([(960, 540), (540, 960)]),

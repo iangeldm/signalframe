@@ -11,7 +11,7 @@
 use crate::cv::{BufferPool, ColorMatrix, PixelBuffer, kCVPixelFormatType_32BGRA};
 use parking_lot::Mutex;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, OnceLock};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -230,6 +230,10 @@ impl PageImpl {
                 let _ = c2.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR { A: 0, R: 0, G: 0, B: 0 });
             }
             let webview = controller.CoreWebView2().map_err(err)?;
+            let mut pid = 0u32;
+            if webview.BrowserProcessId(&mut pid).is_ok() && pid != 0 {
+                BROWSER_PID.store(pid, Ordering::Release);
+            }
             if let Ok(settings) = webview.Settings() {
                 let _ = settings.SetAreDefaultContextMenusEnabled(false);
                 let _ = settings.SetIsStatusBarEnabled(false);
@@ -318,6 +322,60 @@ fn start_capture(visual: &ContainerVisual, size: (u32, u32), shared: Arc<Shared>
 }
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Proceso principal del navegador de las páginas (0 hasta abrir la primera).
+/// Todas comparten el mismo: su sonido sale de él o de sus hijos.
+static BROWSER_PID: AtomicU32 = AtomicU32::new(0);
+
+/// Sonido de las páginas web (de todas a la vez: comparten el proceso del
+/// navegador), capturado en bucle del árbol de procesos del navegador. Como es
+/// hijo de Midulive, el audio del sistema no lo incluye. Se para al soltarlo.
+pub struct PageAudio {
+    stop: Arc<AtomicBool>,
+}
+
+impl PageAudio {
+    /// Entrega bloques float32 estéreo a `rate` Hz a `handler.audio`. Si el
+    /// navegador aún no existe espera a que se abra una página, y si se
+    /// relanza (otro proceso) sigue con el nuevo.
+    pub fn start(rate: u32, handler: Arc<dyn crate::capture::SampleHandler>) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_stop = stop.clone();
+        crate::process::spawn_detached("midulive-web-audio", move || {
+            crate::com::ensure();
+            crate::process::set_thread_qos(crate::process::ThreadQos::UserInteractive);
+            let mut warned = 0;
+            while !thread_stop.load(Ordering::Acquire) {
+                let pid = BROWSER_PID.load(Ordering::Acquire);
+                if pid == 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                    continue;
+                }
+                let keep = || !thread_stop.load(Ordering::Acquire) && BROWSER_PID.load(Ordering::Acquire) == pid;
+                if let Err(e) = crate::capture_win::process_tree_audio(pid, rate, &handler, &keep) {
+                    if warned != pid {
+                        log::warn!("Fuente de navegador: no se pudo capturar su audio: {e}");
+                        warned = pid;
+                    }
+                    // Reintenta despacio mientras siga siendo el mismo navegador.
+                    for _ in 0..20 {
+                        if !keep() {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                    }
+                }
+            }
+        });
+        Self { stop }
+    }
+}
+
+impl Drop for PageAudio {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+    }
+}
 
 /// Página cargada fuera de pantalla.
 pub struct WebPage {

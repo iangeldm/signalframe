@@ -768,8 +768,8 @@ impl Importer<'_> {
                             height: page.1.round().clamp(16.0, 4096.0) as u32,
                             fps: fps.clamp(1, 60) as u32,
                             css: s["css"].as_str().map(str::to_string).unwrap_or_else(|| crate::config::BROWSER_DEFAULT_CSS.into()),
+                            muted: source["muted"].as_bool() == Some(true),
                         };
-                        self.note(format!("«{name}»: página web importada; su audio (alertas con sonido) no se captura"));
                         let opacity = self.opacity(source);
                         visual(SourceKind::Browser(browser), Some(page), (1.0, 1.0), opacity)
                     }
@@ -1397,9 +1397,11 @@ mod tests {
         assert!((cx - 439.0).abs() <= 1.0 && (cy - 538.0).abs() <= 1.0, "centro ({cx}, {cy})");
 
         let notes = result.notes.join("\n");
-        for expected in ["Chat", "Limitador", "Escena vertical", "29.97", "fragmented_mov"] {
+        for expected in ["Limitador", "Escena vertical", "29.97", "fragmented_mov"] {
             assert!(notes.contains(expected), "falta «{expected}» en las notas:\n{notes}");
         }
+        // El audio de las páginas ya entra en la mezcla: no hay nada que avisar.
+        assert!(!notes.contains("Chat"), "{notes}");
         std::fs::remove_dir_all(dir).ok();
     }
 

@@ -61,7 +61,7 @@ Turn it on in **Settings → Video** (1080×1920, 720×1280 or 4:5). It has its 
 
 - **Effects** for any source with an image: rounded or circular mask, border, shadow and **background removal** for cameras (no green screen).
 - **Scenes** switch with a cut, fade or fade through black, from 150 ms to 1.5 s.
-- **Browser source**: any `http(s)` URL or local HTML file, with a transparent background and custom CSS, at 10–60 fps. It only runs while visible in some scene. Page audio is not captured.
+- **Browser source**: any `http(s)` URL or local HTML file, with a transparent background and custom CSS, at 10–60 fps. It only runs while visible in some scene. Page audio (alerts with sound) goes to the mix as one input shared by all pages; turn on **Mute audio** in a source to leave it out.
 
 ## Recording
 

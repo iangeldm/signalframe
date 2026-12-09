@@ -79,7 +79,7 @@ Hecho y verificado en Windows 11 (RTX 4050, Ryzen 7 7435HS):
 - **Texto e imágenes**: Direct2D + DirectWrite + WIC (tarjetas, cuenta atrás, chat con logos y emojis, alertas).
 - **Captura**: pantallas y ventanas (Windows.Graphics.Capture), micrófonos y audio del sistema sin el propio proceso (WASAPI process loopback), cámaras (Media Foundation).
 - **Codificación**: H.264/HEVC por hardware (MFT asíncrono NVENC/QSV/AMF, entrada D3D11 sin copias, escalado en GPU para multipista) y AAC; MP4 grabado validado con ffprobe/ffmpeg.
-- **Fuente de navegador**: WebView2 con controlador de composición capturado con WGC (alfa real, animaciones).
+- **Fuente de navegador**: WebView2 con controlador de composición capturado con WGC (alfa real, animaciones). Su audio entra en el mezclador (loopback del árbol de procesos del navegador, en modo INCLUDE), con «Silenciar audio» por fuente.
 - Ratón global (`WH_MOUSE_LL`), energía (`PowerSetRequest`, EcoQoS desactivado), uso de GPU (PDH), Enhanced Broadcasting con datos reales de DXGI.
 - Empaquetado: icono `.ico` y versión incrustados, `scripts/package.ps1` / `release.ps1`, workflow en `windows-latest`, docs y web.
 
@@ -87,7 +87,6 @@ Pendiente:
 
 - **Quitar el fondo** (segmentación): `vision.rs` es un stub; falta ONNX Runtime + DirectML con un modelo (MediaPipe Selfie / RVM).
 - **Preview sin copias**: ahora el frame del preview se lee a CPU y se pinta como imagen; falta el parche de `gpui-pre-windows` con texturas compartidas (`paint_surface`).
-- **Audio de las fuentes de navegador**: suena en la salida pero queda fuera del «audio del sistema» (se excluye el árbol de procesos de Midulive); falta llevarlo al mezclador.
 - Cámara y vídeos de archivo pasan por memoria (lector síncrono + subida a GPU); los vídeos girados no se giran.
 - Fuente redondeada: se usa Nunito si está instalada; si no, Bahnschrift (falta incluirla).
 - Identificador de pantalla = `\\.\DISPLAYn` (puede cambiar al reconectar monitores).

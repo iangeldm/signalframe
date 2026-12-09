@@ -873,6 +873,22 @@ impl SourceEditor {
         cx.notify();
     }
 
+    /// Silencia la página en la mezcla (no la vuelve a abrir).
+    fn set_browser_muted(&mut self, on: bool, cx: &mut Context<Self>) {
+        let id = self.source_id;
+        self.main
+            .update(cx, |m, cx| {
+                if let Some(SourceKind::Browser(b)) = m.source_mut(id).map(|s| &mut s.kind)
+                    && b.muted != on
+                {
+                    b.muted = on;
+                    m.scene_changed(cx);
+                }
+            })
+            .ok();
+        cx.notify();
+    }
+
     fn set_browser_fps(&mut self, fps: u32, cx: &mut Context<Self>) {
         let id = self.source_id;
         self.main
@@ -1209,6 +1225,22 @@ impl SourceEditor {
                 app,
             ),
             row("CSS", Input::new(&fields.css), app),
+            row(
+                tr("Audio", "Audio"),
+                v_flex()
+                    .gap_1()
+                    .child(Switch::new("browser-mute").small().label(tr("Silenciar audio", "Mute audio")).checked(browser.muted).on_change(
+                        cx.listener(move |this, on: &bool, _, cx| {
+                            let on = *on;
+                            this.set_browser_muted(on, cx);
+                        }),
+                    ))
+                    .child(div().text_xs().text_color(muted).child(tr(
+                        "El sonido de todas las páginas entra en la mezcla como una sola entrada; suena si alguna fuente visible no está silenciada.",
+                        "Sound from all pages enters the mix as one input; it plays if any visible browser source is not muted.",
+                    ))),
+                app,
+            ),
         ]
     }
 

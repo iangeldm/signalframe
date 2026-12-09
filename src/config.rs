@@ -873,6 +873,8 @@ pub struct BrowserSource {
     pub fps: u32,
     /// CSS que se inyecta en la página (fondo transparente por defecto).
     pub css: String,
+    /// El sonido de la página no entra en la mezcla (sigue oyéndose en local).
+    pub muted: bool,
 }
 
 pub const BROWSER_DEFAULT_CSS: &str = "body { background-color: rgba(0, 0, 0, 0); margin: 0 auto; overflow: hidden; }";
@@ -880,7 +882,7 @@ pub const BROWSER_FPS: [u32; 5] = [10, 15, 24, 30, 60];
 
 impl Default for BrowserSource {
     fn default() -> Self {
-        Self { url: String::new(), width: 1920, height: 1080, fps: 30, css: BROWSER_DEFAULT_CSS.into() }
+        Self { url: String::new(), width: 1920, height: 1080, fps: 30, css: BROWSER_DEFAULT_CSS.into(), muted: false }
     }
 }
 
