@@ -83,13 +83,16 @@ fn post(job: impl FnOnce(&mut WebState) + Send + 'static) {
 fn environment() -> Result<ICoreWebView2Environment, String> {
     let options = CoreWebView2EnvironmentOptions::default();
     // Fuera de pantalla Chromium pararía temporizadores y animaciones, y no
-    // reproduciría vídeo ni audio sin un gesto del usuario.
+    // reproduciría vídeo ni audio sin un gesto del usuario. La GPU en el
+    // proceso del navegador ahorra el ir y venir con el proceso de GPU: con un
+    // overlay animado, ~30 % menos de CPU (con vídeo también). Probado y
+    // descartado `--disable-gpu-compositing`: casi duplica el gasto con vídeo.
     // SAFETY: escribe la cadena de opciones antes de pasarlas a WebView2.
     unsafe {
         options.set_additional_browser_arguments(
             "--autoplay-policy=no-user-gesture-required --disable-background-timer-throttling \
              --disable-renderer-backgrounding --disable-backgrounding-occluded-windows \
-             --disable-features=CalculateNativeWinOcclusion"
+             --disable-features=CalculateNativeWinOcclusion --in-process-gpu"
                 .into(),
         );
     }
@@ -176,7 +179,7 @@ struct PageImpl {
 }
 
 impl PageImpl {
-    fn open(state: &WebState, size: (u32, u32), script: Option<String>, shared: Arc<Shared>) -> Result<Self, String> {
+    fn open(state: &WebState, size: (u32, u32), interval_hns: i64, script: Option<String>, shared: Arc<Shared>) -> Result<Self, String> {
         let err = |e: windows::core::Error| e.to_string();
         let class = crate::wide("STATIC");
         // SAFETY: ventana emergente oculta (nunca se muestra) que sólo sirve de
@@ -255,7 +258,7 @@ impl PageImpl {
             }));
             let mut token = Default::default();
             let _ = webview.add_ProcessFailed(&handler, &mut token);
-            let capture = start_capture(&visual, size, shared);
+            let capture = start_capture(&visual, size, interval_hns, shared);
             if capture.is_none() {
                 log::warn!("Fuente de navegador: no se pudo capturar la página");
             }
@@ -287,7 +290,7 @@ struct Shared {
     pool: Mutex<Option<BufferPool>>,
 }
 
-fn start_capture(visual: &ContainerVisual, size: (u32, u32), shared: Arc<Shared>) -> Option<(GraphicsCaptureSession, Direct3D11CaptureFramePool)> {
+fn start_capture(visual: &ContainerVisual, size: (u32, u32), interval_hns: i64, shared: Arc<Shared>) -> Option<(GraphicsCaptureSession, Direct3D11CaptureFramePool)> {
     let device = crate::gfx::Device::shared()?;
     let winrt = crate::capture_win::winrt_device(&device)?;
     let item = GraphicsCaptureItem::CreateFromVisual(&visual.cast::<Visual>().ok()?).ok()?;
@@ -296,6 +299,8 @@ fn start_capture(visual: &ContainerVisual, size: (u32, u32), shared: Arc<Shared>
     let session = pool.CreateCaptureSession(&item).ok()?;
     let _ = session.SetIsCursorCaptureEnabled(false);
     let _ = session.SetIsBorderRequired(false);
+    // Sólo los frames que pide la fuente (la página se dibuja al refresco de la pantalla).
+    crate::capture_win::limit_updates(&session, interval_hns);
     let arrived = TypedEventHandler::<Direct3D11CaptureFramePool, windows::core::IInspectable>::new(move |pool, _| {
         let Some(pool) = pool.as_ref() else { return Ok(()) };
         let Ok(frame) = pool.TryGetNextFrame() else { return Ok(()) };
@@ -391,6 +396,7 @@ impl WebPage {
     /// pedida con `snapshot` (BGRA premultiplicado con alfa).
     pub fn open(
         (w, h): (f64, f64),
+        fps: u32,
         user_script: Option<&str>,
         on_snapshot: impl Fn(Option<PixelBuffer>) + Send + Sync + 'static,
     ) -> Self {
@@ -401,7 +407,8 @@ impl WebPage {
         let blank = PixelBuffer::from_bytes(w as usize, h as usize, kCVPixelFormatType_32BGRA, ColorMatrix::Bt709, vec![0; w as usize * h as usize * 4])
             .expect("buffer transparente");
         let (script, page_shared) = (user_script.map(str::to_string), shared.clone());
-        post(move |state| match PageImpl::open(state, (w, h), script, page_shared) {
+        let interval_hns = 10_000_000 / i64::from(fps.clamp(1, 240));
+        post(move |state| match PageImpl::open(state, (w, h), interval_hns, script, page_shared) {
             Ok(page) => {
                 state.pages.insert(id, page);
             }

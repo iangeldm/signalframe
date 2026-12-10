@@ -34,16 +34,16 @@
 
 ## Light by design
 
-Midulive vs OBS Studio, streaming the same scene (4K screen, 4K camera, microphone and a web overlay):
+Midulive vs OBS Studio 33 on Windows, with the same scene (1080p screen, 4K camera at 1080p30, microphone and an animated web overlay):
 
 |                    | Midulive     | OBS Studio 33 | Midulive uses |
 | ------------------ | ------------ | ------------- | ------------- |
-| CPU (one core)     | **27 %**     | 37 %          | 27 % less     |
-| Memory             | **659 MB**   | 1,579 MB      | 58 % less     |
-| GPU time           | **73 ms/s**  | 120 ms/s      | 39 % less     |
-| Threads            | **46**       | 131           | 65 % less     |
+| CPU (one core)     | 46 %         | **32 %**      | 44 % more     |
+| Memory             | **372 MB**   | 768 MB        | 52 % less     |
+| GPU time           | **154 ms/s** | 274 ms/s      | 44 % less     |
+| Threads            | **206**      | 232           | 11 % less     |
 
-<sub>Measured on the macOS version (Apple M4 Max). H.264 1080p30 at 6000 kbps CBR, hardware encoder, to a local RTMP server; average of 60 s. OBS Studio 33.0.3 with the OpenGL renderer; web overlay processes included.</sub>
+<sub>Measured on Windows 11 (Ryzen 7 7435HS, RTX 4050 Laptop). H.264 1080p30 at 10 Mbps CBR with NVENC, recording to a file; average of 60 s after 15 s of warm-up, every process of each app included (WebView2 for Midulive, CEF for OBS). Midulive ran without its window (`--selftest`) and OBS minimized to the tray. About half of Midulive's CPU is the WebView2 overlay; without it, Midulive uses ~17 %.</sub>
 
 Video stays on the GPU: capture (Windows.Graphics.Capture), compositing (Direct3D 11) and hardware encoding (Media Foundation: NVIDIA NVENC, Intel Quick Sync, AMD AMF) share the same GPU textures. When nothing on screen changes, nothing is redrawn. No Electron, no bundled Chromium, no ffmpeg.
 

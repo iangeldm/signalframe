@@ -220,7 +220,7 @@ fn open_page(id: u64, source: &BrowserSource, slot: Arc<FrameSlot>, health: Page
     let alive_cb = alive.clone();
     let terminated_out = Arc::new(Mutex::new(None::<Arc<AtomicBool>>));
     let terminated_cb = terminated_out.clone();
-    let page = WebPage::open((w, h), script.as_deref(), move |frame| {
+    let page = WebPage::open((w, h), source.fps.clamp(1, 60), script.as_deref(), move |frame| {
         if !alive_cb.load(Ordering::Acquire) {
             return;
         }

@@ -240,9 +240,9 @@ Cada punto indica el objetivo, los archivos, los pasos y cuándo se da por termi
 1. ✅ **Compilación `--release`** (hecho el 2026-12-09: 17,5 min desde cero, exe de 68 MB, zip de 42 MB con `DirectML.dll`; subsistema GUI sin consola, icono y versión correctos; `--selftest` en release con cámara, recorte, vídeo girado, navegador con audio y HEVC, todo bien. Sin Client ID: `./scripts/package.ps1 -Local` hace un paquete de prueba que no inicia sesión en Twitch). Plan original: probarla con ≥ 6 GB libres (`cargo build --release`, LTO fat). Luego `./scripts/package.ps1` (necesita `MIDULIVE_TWITCH_CLIENT_ID` en `.env.local`) y comprobar el zip, el icono del exe y que arranca sin consola.
 2. **Firma:** con un certificado, `MIDULIVE_SIGN_CERT` y `signtool` (ya contemplado en `package.ps1`).
 3. **Workflow de pruebas en `windows-latest` con `MIDULIVE_WARP=1`:** antes hay que hacer que las pruebas de codificador por hardware **se salten** si `platform::vt::hardware_encoders(false)` está vacío (añadir un `fn hardware_or_skip()` en los tests de `video_encoder.rs`, `enhanced_session.rs` y `recorder.rs`).
-4. **Licencias:** regenerar `THIRD_PARTY_LICENSES.md` con `scripts/licenses.sh` (cargo-about; `about.toml` ya apunta a Windows). Entran nuevas dependencias: `windows`, `webview2-com`, `image`, `embed-resource`.
+4. ✅ **Licencias** (regeneradas con cargo-about 0.9.3; la sección del modelo y de ONNX Runtime vive en `scripts/licenses.hbs`). Plan original: regenerar `THIRD_PARTY_LICENSES.md` con `scripts/licenses.sh` (cargo-about; `about.toml` ya apunta a Windows). Entran nuevas dependencias: `windows`, `webview2-com`, `image`, `embed-resource`.
 5. **Instalador (opcional):** Inno Setup o MSIX que compruebe el WebView2 Runtime (en Windows 10 puede faltar) y cree el acceso directo del menú Inicio.
-6. **Tiempos de la web:** en `web/` y README, la tabla «Light by design» es de macOS (ya lo indica). Medir en Windows con `MIDULIVE_FRAME_TIMINGS=1` y actualizarla.
+6. ✅ **Tiempos de la web** (hecho: README y web con Windows frente a OBS 33. Midulive gasta **más CPU** que OBS (46 % frente a 32 %), la mitad de memoria y ~45 % menos GPU. La mitad de su CPU es el overlay de WebView2; `--in-process-gpu` la bajó de 52 a 46 %. Pendiente bajarla más: ver R8). Plan original: en `web/` y README, la tabla «Light by design» es de macOS (ya lo indica). Medir en Windows con `MIDULIVE_FRAME_TIMINGS=1` y actualizarla.
 
 ### R7. Robustez (después de R1–R4) — parcial
 
@@ -268,3 +268,10 @@ Cada punto indica el objetivo, los archivos, los pasos y cuándo se da por termi
 3. `cargo check --tests` y la suite de pruebas para confirmar el punto de partida.
 4. Elegir el siguiente punto: **R1** (función visible) o **R2** (rendimiento).
 5. Al terminar cada punto: pruebas, `--selftest`, commit en `main` y actualizar la sección «Estado» de `PLAN-WINDOWS.md`.
+
+### R8. CPU frente a OBS (medido el 2026-12-09)
+
+Misma escena (pantalla 1080p, BRIO a 1080p30, micro y overlay web animado; NVENC H.264 10 Mbps a archivo): Midulive 46 % de un núcleo, OBS 33 32 %. Desglose de Midulive: WebView2 ~25 (proceso de GPU ~19 y render ~5), proceso principal ~17. Ideas:
+- **Overlay:** WebView2 dibuja al refresco del monitor por composición. OBS usa CEF sin ventana con textura compartida y fps limitados. Opciones: CEF (pesa), o `ICoreWebView2` con un `requestAnimationFrame` limitado por script (riesgo: cambia el comportamiento de la página).
+- **Proceso principal:** perfilar con ETW/WPR (`wpr -start CPU`) las ~17 % (captura WGC a 1080p30, compositor, codificador, audio).
+- Script de medición reproducible: ver la sesión del 2026-12-09 (bench.ps1 mide el árbol de procesos; OBS con perfil y colección temporales, restaurando `user.ini`/`global.ini` y `.sentinel`). Convendría llevarlo a `scripts/bench.ps1`.

@@ -636,7 +636,7 @@ impl Stream {
 /// Windows 11 24H2+: que WGC no despierte en cada refresco de la pantalla
 /// (144 Hz) si se piden menos fps. Un poco por debajo del intervalo pedido:
 /// quien manda es el filtro por tiempo del handler, con su margen de 2 ms.
-fn limit_updates(session: &GraphicsCaptureSession, interval_hns: i64) {
+pub(crate) fn limit_updates(session: &GraphicsCaptureSession, interval_hns: i64) {
     const SLACK_HNS: i64 = 30_000; // 3 ms
     let min = (interval_hns - SLACK_HNS).max(0);
     let _ = session.SetMinUpdateInterval(windows::Foundation::TimeSpan { Duration: min });
