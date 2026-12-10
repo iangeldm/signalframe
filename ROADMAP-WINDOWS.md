@@ -237,7 +237,7 @@ Cada punto indica el objetivo, los archivos, los pasos y cuándo se da por termi
 
 ### R6. Release y CI
 
-1. **Compilación `--release`:** probarla con ≥ 6 GB libres (`cargo build --release`, LTO fat). Luego `./scripts/package.ps1` (necesita `MIDULIVE_TWITCH_CLIENT_ID` en `.env.local`) y comprobar el zip, el icono del exe y que arranca sin consola.
+1. ✅ **Compilación `--release`** (hecho el 2026-12-09: 17,5 min desde cero, exe de 68 MB, zip de 42 MB con `DirectML.dll`; subsistema GUI sin consola, icono y versión correctos; `--selftest` en release con cámara, recorte, vídeo girado, navegador con audio y HEVC, todo bien. Sin Client ID: `./scripts/package.ps1 -Local` hace un paquete de prueba que no inicia sesión en Twitch). Plan original: probarla con ≥ 6 GB libres (`cargo build --release`, LTO fat). Luego `./scripts/package.ps1` (necesita `MIDULIVE_TWITCH_CLIENT_ID` en `.env.local`) y comprobar el zip, el icono del exe y que arranca sin consola.
 2. **Firma:** con un certificado, `MIDULIVE_SIGN_CERT` y `signtool` (ya contemplado en `package.ps1`).
 3. **Workflow de pruebas en `windows-latest` con `MIDULIVE_WARP=1`:** antes hay que hacer que las pruebas de codificador por hardware **se salten** si `platform::vt::hardware_encoders(false)` está vacío (añadir un `fn hardware_or_skip()` en los tests de `video_encoder.rs`, `enhanced_session.rs` y `recorder.rs`).
 4. **Licencias:** regenerar `THIRD_PARTY_LICENSES.md` con `scripts/licenses.sh` (cargo-about; `about.toml` ya apunta a Windows). Entran nuevas dependencias: `windows`, `webview2-com`, `image`, `embed-resource`.

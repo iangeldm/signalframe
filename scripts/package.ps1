@@ -10,6 +10,10 @@
 # Firma: con MIDULIVE_SIGN_CERT (huella de un certificado de firma de código del
 # almacén del usuario) el ejecutable se firma con signtool y no lo frena
 # SmartScreen. Si no, las notas explican cómo abrirlo la primera vez.
+#
+# -Local: paquete para probar en este equipo aunque falte el Client ID de
+# Twitch (esa build no puede iniciar sesión en Twitch). No es para publicar.
+param([switch]$Local)
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 
@@ -22,7 +26,8 @@ $notes = 'dist/release-notes.md'
 # Sin Client ID de Twitch la app publicada no podría iniciar sesión en Twitch.
 $hasEnvFile = (Test-Path .env.local) -and (Select-String -Path .env.local -Pattern '^MIDULIVE_TWITCH_CLIENT_ID=.+' -Quiet)
 if (-not $env:MIDULIVE_TWITCH_CLIENT_ID -and -not $hasEnvFile) {
-    throw 'Falta MIDULIVE_TWITCH_CLIENT_ID (en el entorno o en .env.local)'
+    if (-not $Local) { throw 'Falta MIDULIVE_TWITCH_CLIENT_ID (en el entorno o en .env.local)' }
+    Write-Warning 'Sin MIDULIVE_TWITCH_CLIENT_ID: este paquete de prueba no podrá iniciar sesión en Twitch.'
 }
 
 cargo build --release

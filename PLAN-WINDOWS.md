@@ -89,5 +89,4 @@ Hecho y verificado en Windows 11 (RTX 4050, Ryzen 7 7435HS):
 Pendiente:
 
 - Fuente redondeada: se usa Nunito si está instalada; si no, Bahnschrift (falta incluirla).
-- La compilación `--release` (LTO + shaders de GPUI con `fxc`) no se ha probado por falta de espacio en disco.
 - Las pruebas de codificador por hardware pueden fallar en paralelo con muchas sesiones NVENC a la vez; solas pasan.
