@@ -372,7 +372,45 @@ fn audio_loop(device: IMMDevice, loopback: bool, rate: u32, handler: Arc<dyn Sam
                 .Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 1_000_000, 0, (&raw const format).cast(), None)
                 .map_err(|e| e.to_string())?;
         }
-        pump(&client, rate, &handler, &|| !stop.load(Ordering::Acquire))
+        if !loopback {
+            return pump(&client, rate, &handler, &|| !stop.load(Ordering::Acquire));
+        }
+        // La salida predeterminada puede cambiar (auriculares, HDMI…): el bucle
+        // de la anterior se quedaría mudo. Se termina y el motor la reabre.
+        let output = default_render_id();
+        let (changed, last_check) = (AtomicBool::new(false), Mutex::new(Instant::now()));
+        let keep = || {
+            if stop.load(Ordering::Acquire) {
+                return false;
+            }
+            let mut last = last_check.lock();
+            if last.elapsed() >= Duration::from_secs(1) {
+                *last = Instant::now();
+                if default_render_id() != output {
+                    changed.store(true, Ordering::Relaxed);
+                    return false;
+                }
+            }
+            true
+        };
+        pump(&client, rate, &handler, &keep)?;
+        if changed.load(Ordering::Relaxed) {
+            return Err("cambió la salida de audio predeterminada".into());
+        }
+        Ok(())
+    }
+}
+
+/// Id de la salida de audio predeterminada (para notar que cambia).
+fn default_render_id() -> Option<String> {
+    let enumerator = enumerator()?;
+    // SAFETY: consulta del dispositivo predeterminado; la cadena se libera tras copiarla.
+    unsafe {
+        let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+        let id = device.GetId().ok()?;
+        let text = id.to_string().ok();
+        CoTaskMemFree(Some(id.0 as *const _));
+        text
     }
 }
 
@@ -438,7 +476,7 @@ fn spawn_audio(device: IMMDevice, loopback: bool, rate: u32, handler: Arc<dyn Sa
         let device = device;
         crate::process::set_thread_qos(crate::process::ThreadQos::UserInteractive);
         if let Err(e) = audio_loop(device.0, loopback, rate, handler, stop) {
-            log::warn!("WASAPI: no se pudo capturar el audio: {e}");
+            log::warn!("WASAPI: captura de audio terminada: {e}");
             *failed.lock() = Some(-1);
         }
     });

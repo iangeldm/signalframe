@@ -45,6 +45,8 @@ struct DeviceInner {
     adapter: AdapterInfo,
     lock: ReentrantMutex<()>,
     nv12_render: bool,
+    /// Pérdida simulada (`simulate_loss`, para probar la recuperación).
+    simulated_lost: std::sync::atomic::AtomicBool,
 }
 
 /// Dispositivo Direct3D 11 compartido por todo el proceso.
@@ -163,7 +165,7 @@ fn create(warp: bool) -> Option<Device> {
         level.0,
         if nv12_render { "sí" } else { "no" }
     );
-    Some(Device(Arc::new(DeviceInner { device, context, adapter, lock: ReentrantMutex::new(()), nv12_render })))
+    Some(Device(Arc::new(DeviceInner { device, context, adapter, lock: ReentrantMutex::new(()), nv12_render, simulated_lost: Default::default() })))
 }
 
 impl Device {
@@ -185,8 +187,18 @@ impl Device {
 
     /// El dispositivo se ha perdido (TDR, controlador actualizado…).
     pub fn is_lost(&self) -> bool {
+        if self.0.simulated_lost.load(std::sync::atomic::Ordering::Relaxed) {
+            return true;
+        }
         // SAFETY: dispositivo válido.
         unsafe { self.0.device.GetDeviceRemovedReason() }.is_err()
+    }
+
+    /// Da el dispositivo por perdido sin perderlo (pruebas de la recuperación,
+    /// `--selftest --lose-gpu-at`): `shared()` creará otro y quien use éste
+    /// debe rehacer lo suyo, como tras un TDR real.
+    pub fn simulate_loss(&self) {
+        self.0.simulated_lost.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub fn adapter(&self) -> &AdapterInfo {

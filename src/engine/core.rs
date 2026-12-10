@@ -1802,6 +1802,34 @@ fn compositor_loop(weak: Weak<Inner>, adapt_tx: crossbeam_channel::Sender<()>) {
         if !inner.running.load(Ordering::Relaxed) {
             break;
         }
+        // Dispositivo perdido (TDR, controlador actualizado): todo lo de la GPU
+        // vieja es inútil. Se preparan otra vez los recursos y se rehacen las
+        // capturas, que copian a texturas del dispositivo nuevo. Los
+        // codificadores se rehacen solos al fallar su sesión.
+        if comps[0].device_lost() {
+            log::warn!("Se perdió el dispositivo de la GPU: se vuelve a preparar");
+            *inner.renderer.lock() = Renderer::Pending;
+            let Some(metal) = platform::autoreleasepool(|_| GpuResources::prepare()) else {
+                *inner.renderer.lock() = Renderer::Failed;
+                drop(inner);
+                std::thread::sleep(Duration::from_millis(500));
+                continue;
+            };
+            comps = [Compositor::new(metal.clone()), Compositor::new(metal)];
+            let [main_comp, vertical_comp] = &mut comps;
+            vertical_comp.share_images(main_comp);
+            *inner.renderer.lock() = comps[0].renderer();
+            outputs = [None, None];
+            twitch_outputs = [None, None];
+            scenes = [None, None];
+            outgoing = [None, None];
+            last_version = 0;
+            *inner.preview.lock() = [None, None];
+            let old: Vec<_> = inner.captures.lock().drain().map(|(_, entry)| entry).collect();
+            platform::process::spawn_detached("midulive-close-capture", move || drop(old));
+            inner.sync_captures();
+            continue;
+        }
         let begin = profile.then(Instant::now);
         let video = inner.video.lock().clone();
         let vertical = *inner.vertical.lock();

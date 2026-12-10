@@ -329,7 +329,20 @@ impl GpuResources {
     }
 }
 
+impl GpuResources {
+    /// El dispositivo de estos recursos se perdió (TDR, controlador
+    /// actualizado o reiniciado): hay que prepararlos otra vez.
+    pub fn is_lost(&self) -> bool {
+        self.renderer.device().is_lost()
+    }
+}
+
 impl Compositor {
+    /// Ver `GpuResources::is_lost`.
+    pub fn device_lost(&self) -> bool {
+        self.gpu.is_lost()
+    }
+
     pub fn new(gpu: GpuResources) -> Self {
         Self {
             gpu,

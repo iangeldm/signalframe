@@ -264,7 +264,13 @@ pub fn run(args: &[String]) -> i32 {
     }
     let resync = args.iter().any(|a| a == "--resync");
     let transition = args.iter().any(|a| a == "--transition");
+    // Pérdida simulada del dispositivo de la GPU a los N segundos (recuperación tras un TDR).
+    let lose_gpu_at: Option<u64> = value_of("--lose-gpu-at").and_then(|v| v.parse().ok());
     for i in 0..secs {
+        if lose_gpu_at == Some(i as u64) && let Some(device) = platform::gfx::Device::shared() {
+            println!("t={i}s − GPU perdida (simulado)");
+            device.simulate_loss();
+        }
         for _ in 0..10 {
             // Mantiene vivo el preview (en la app lo marca la ventana al pintarse).
             engine.preview_seen();

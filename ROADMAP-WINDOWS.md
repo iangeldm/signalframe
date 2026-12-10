@@ -244,7 +244,15 @@ Cada punto indica el objetivo, los archivos, los pasos y cuándo se da por termi
 5. **Instalador (opcional):** Inno Setup o MSIX que compruebe el WebView2 Runtime (en Windows 10 puede faltar) y cree el acceso directo del menú Inicio.
 6. **Tiempos de la web:** en `web/` y README, la tabla «Light by design» es de macOS (ya lo indica). Medir en Windows con `MIDULIVE_FRAME_TIMINGS=1` y actualizarla.
 
-### R7. Robustez (después de R1–R4)
+### R7. Robustez (después de R1–R4) — parcial
+
+**Hecho:**
+- **TDR:** `compositor_loop` comprueba `Compositor::device_lost()` en cada vuelta; si se perdió, prepara `GpuResources` y compositores nuevos, vacía salidas, escenas y preview, y rehace todas las capturas (`sync_captures`), que copian a texturas del dispositivo nuevo. Los codificadores se rehacen solos. Para probarlo sin resetear la GPU del sistema: `Device::simulate_loss()` y `--selftest --lose-gpu-at N` (con cámara y vídeo: ~1 s de tropiezo, el MP4 decodifica sin errores y las fuentes vuelven a Ok). **No se ha probado con un TDR real** (`dxcap -forcetdr` afecta a todo el sistema).
+- **Salida de audio predeterminada:** el bucle del audio del sistema comprueba cada segundo el id de la salida predeterminada y, si cambia, termina con error y el motor lo reabre sobre la nueva. No se ha probado cambiando la salida en vivo.
+
+**Pendiente:** hot-plug por notificaciones (hoy sondeo) y la prueba de larga duración con RTMP local.
+
+**Plan original (referencia):**
 
 - **Dispositivo perdido (TDR):** `Device::shared()` recrea si `is_lost()`, pero los `BufferPool` y `Renderer` existentes quedan inválidos. Revisar que el bucle `compositor_loop` (`engine/core.rs`) recree `GpuResources` al fallar `complete_render`, y que los codificadores vuelvan a crear la sesión (ya lo hacen con `INVALID_SESSION`).
 - **Cambio de salida de audio predeterminada:** el loopback no sigue al dispositivo nuevo. Usar `IMMNotificationClient` o el `RENEW_AGE` existente en `devices.rs`.
