@@ -30,6 +30,7 @@ pub mod gfx;
 pub mod input;
 pub mod iokit;
 mod mf_encoder;
+mod mf_gpu;
 pub mod nal;
 pub mod net;
 pub mod process;

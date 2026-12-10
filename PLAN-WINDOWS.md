@@ -79,6 +79,7 @@ Hecho y verificado en Windows 11 (RTX 4050, Ryzen 7 7435HS):
 - **Texto e imágenes**: Direct2D + DirectWrite + WIC (tarjetas, cuenta atrás, chat con logos y emojis, alertas).
 - **Captura**: pantallas y ventanas (Windows.Graphics.Capture), micrófonos y audio del sistema sin el propio proceso (WASAPI process loopback), cámaras (Media Foundation).
 - **Codificación**: H.264/HEVC por hardware (MFT asíncrono NVENC/QSV/AMF, entrada D3D11 sin copias, escalado en GPU para multipista) y AAC; MP4 grabado validado con ffprobe/ffmpeg.
+- **Cámara y vídeos en la GPU**: decodificación y NV12 con D3D en Media Foundation, copia en GPU y giro de los vídeos verticales.
 - **Preview sin copias**: textura NV12 compartida que GPUI pinta con `paint_surface` (parche en `vendor/gpui-pre-windows`).
 - **Quitar el fondo**: Robust Video Matting con ONNX Runtime + DirectML (formas fijas, estado recurrente en GPU).
 - **Fuente de navegador**: WebView2 con controlador de composición capturado con WGC (alfa real, animaciones). Su audio entra en el mezclador (loopback del árbol de procesos del navegador, en modo INCLUDE), con «Silenciar audio» por fuente.
@@ -87,7 +88,6 @@ Hecho y verificado en Windows 11 (RTX 4050, Ryzen 7 7435HS):
 
 Pendiente:
 
-- Cámara y vídeos de archivo pasan por memoria (lector síncrono + subida a GPU); los vídeos girados no se giran.
 - Fuente redondeada: se usa Nunito si está instalada; si no, Bahnschrift (falta incluirla).
 - La compilación `--release` (LTO + shaders de GPUI con `fxc`) no se ha probado por falta de espacio en disco.
 - Las pruebas de codificador por hardware pueden fallar en paralelo con muchas sesiones NVENC a la vez; solas pasan.

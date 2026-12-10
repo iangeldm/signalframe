@@ -4,6 +4,7 @@
 use crate::cg::{CGAffineTransform, CGSize};
 use crate::cm::{CMSampleBuffer, CMTime};
 use crate::cv::{ColorMatrix, PixelBuffer, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange};
+use crate::mf_gpu::GpuFrames;
 use parking_lot::Mutex;
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,7 +24,9 @@ struct SendReader(IMFSourceReader);
 // SAFETY: el lector de Media Foundation es libre de hilos y se usa con un Mutex.
 unsafe impl Send for SendReader {}
 
-fn open_reader(path: &str, video_processing: bool) -> Option<IMFSourceReader> {
+/// Lector del archivo. Con `video_processing`, el vídeo sale en NV12: con
+/// `gpu`, decodificado y convertido en la GPU (cada muestra trae una textura).
+fn open_reader(path: &str, video_processing: bool, gpu: Option<&GpuFrames>) -> Option<IMFSourceReader> {
     if path.is_empty() || !crate::com::media_foundation() {
         return None;
     }
@@ -31,9 +34,9 @@ fn open_reader(path: &str, video_processing: bool) -> Option<IMFSourceReader> {
     // SAFETY: ruta terminada en nulo; atributos locales.
     unsafe {
         let mut attrs = None;
-        MFCreateAttributes(&mut attrs, 2).ok()?;
+        MFCreateAttributes(&mut attrs, 3).ok()?;
         let attrs = attrs?;
-        if video_processing {
+        if video_processing && !gpu.is_some_and(|gpu| gpu.configure(&attrs)) {
             let _ = attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1);
         }
         MFCreateSourceReaderFromURL(PCWSTR(wide.as_ptr()), &attrs).ok()
@@ -48,7 +51,35 @@ pub struct Asset {
 
 impl Asset {
     pub fn open(path: &str) -> Self {
-        Self { path: path.to_string(), reader: Mutex::new(open_reader(path, false).map(SendReader)) }
+        Self { path: path.to_string(), reader: Mutex::new(open_reader(path, false, None).map(SendReader)) }
+    }
+
+    /// Si el vídeo no se puede decodificar porque falta el códec, su nombre
+    /// (HEVC, AV1, VP9… vienen de extensiones de Microsoft Store).
+    pub fn missing_video_codec(&self) -> Option<String> {
+        let native = self.stream_type(FIRST_VIDEO_STREAM)?;
+        // SAFETY: tipo de medio válido; sólo lee atributos.
+        let subtype = unsafe { native.GetGUID(&MF_MT_SUBTYPE).ok()? };
+        let reader = open_reader(&self.path, true, None)?;
+        // SAFETY: lector válido; tipo de medio local.
+        let decodes = unsafe {
+            let kind = MFCreateMediaType().ok()?;
+            kind.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).ok()?;
+            kind.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12).ok()?;
+            reader.SetCurrentMediaType(FIRST_VIDEO_STREAM, None, &kind).is_ok()
+        };
+        if decodes {
+            return None;
+        }
+        Some(crate::mf_gpu::codec_name(&subtype).map_or_else(|| format!("{subtype:?}"), str::to_string))
+    }
+
+    /// Giro (grados en sentido horario) con el que hay que mostrar el vídeo.
+    fn rotation(&self) -> u32 {
+        self.stream_type(FIRST_VIDEO_STREAM)
+            // SAFETY: tipo de medio válido; sólo lee un atributo.
+            .and_then(|kind| unsafe { kind.GetUINT32(&MF_MT_VIDEO_ROTATION).ok() })
+            .unwrap_or(0)
     }
 
     /// Duración en segundos (NaN si no se conoce).
@@ -97,7 +128,25 @@ impl Asset {
         if !(8_000..=384_000).contains(&audio_rate) || !(1..=32).contains(&channels) {
             return Err("Formato PCM fuera de rango".into());
         }
-        let reader = open_reader(&self.path, true).ok_or("No se pudo abrir el archivo")?;
+        let mut gpu = if with_video { GpuFrames::new() } else { None };
+        let reader = match open_reader(&self.path, true, gpu.as_ref()) {
+            Some(reader) => reader,
+            None if gpu.is_some() => {
+                gpu = None;
+                open_reader(&self.path, true, None).ok_or("No se pudo abrir el archivo")?
+            }
+            None => return Err("No se pudo abrir el archivo".into()),
+        };
+        // Los vídeos de móvil en vertical se guardan apaisados con el giro aparte.
+        let rotation = self.rotation();
+        if let Some(gpu) = gpu.as_mut() {
+            gpu.set_rotation(rotation);
+        } else if rotation != 0 {
+            gpu = GpuFrames::new().map(|mut g| {
+                g.set_rotation(rotation);
+                g
+            });
+        }
         // SAFETY: lector válido; tipos de medio locales.
         unsafe {
             let _ = reader.SetStreamSelection(MEDIA_SOURCE, false);
@@ -131,6 +180,12 @@ impl Asset {
                     let _ = reader.SetStreamSelection(FIRST_AUDIO_STREAM, false);
                 }
             }
+            if with_video
+                && video.is_none()
+                && let Some(codec) = self.missing_video_codec()
+            {
+                return Err(format!("Falta el decodificador de vídeo {codec} (Microsoft Store)"));
+            }
             if video.is_none() && !audio {
                 return Err("El archivo no tiene pistas de vídeo ni de audio".into());
             }
@@ -144,6 +199,7 @@ impl Asset {
                 video,
                 audio: audio.then_some((audio_rate, channels as usize)),
                 error: Mutex::new(None),
+                gpu: Mutex::new(gpu),
             })
         }
     }
@@ -159,6 +215,8 @@ pub struct Reader {
     video: Option<(usize, usize, usize)>,
     audio: Option<(u32, usize)>,
     error: Mutex<Option<String>>,
+    /// Copia y giro en la GPU (ver `mf_gpu`).
+    gpu: Mutex<Option<GpuFrames>>,
 }
 
 impl Reader {
@@ -199,6 +257,12 @@ impl Reader {
     pub fn next_video(&self) -> Option<CMSampleBuffer> {
         let (w, h, stride) = self.video?;
         let (sample, ts) = self.read(FIRST_VIDEO_STREAM)?;
+        // SAFETY: muestra válida.
+        let duration = unsafe { sample.GetSampleDuration() }.unwrap_or(0);
+        let mut gpu = self.gpu.lock();
+        if let Some(frame) = gpu.as_mut().and_then(|gpu| gpu.frame(&sample, w as u32, h as u32)) {
+            return Some(CMSampleBuffer::image(frame, CMTime::from_hns(ts), CMTime::from_hns(duration)));
+        }
         // SAFETY: muestra válida; el búfer se bloquea y desbloquea en pareja.
         let data = unsafe {
             let buffer = sample.ConvertToContiguousBuffer().ok()?;
@@ -224,8 +288,10 @@ impl Reader {
         let (w, h) = (w & !1, h & !1);
         let data = if data.len() == w * h * 3 / 2 { data } else { data[..w * h * 3 / 2].to_vec() };
         let frame = PixelBuffer::from_bytes(w, h, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, ColorMatrix::Bt709, data)?;
-        // SAFETY: muestra válida.
-        let duration = unsafe { sample.GetSampleDuration() }.unwrap_or(0);
+        let frame = match gpu.as_mut() {
+            Some(gpu) => gpu.rotated(frame)?,
+            None => frame,
+        };
         Some(CMSampleBuffer::image(frame, CMTime::from_hns(ts), CMTime::from_hns(duration)))
     }
 
@@ -249,5 +315,35 @@ impl Reader {
     /// Termina la pasada y devuelve el error si falló.
     pub fn finish(&self) -> Option<String> {
         self.error.lock().take()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cm::SampleBufferExt;
+
+    /// Vídeo de móvil en vertical: guardado apaisado (1280×720) con giro de
+    /// 90° en los metadatos y una franja roja arriba de la imagen vertical.
+    const PHONE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/phone-rotated.mp4");
+
+    #[test]
+    #[ignore = "necesita Media Foundation y la GPU"]
+    fn phone_videos_come_out_upright() {
+        let asset = Asset::open(PHONE);
+        assert_eq!(asset.missing_video_codec(), None);
+        let reader = asset.reader(Duration::ZERO, true, 48_000, 2).unwrap();
+        let sample = reader.next_video().expect("frame");
+        let frame = sample.image().expect("imagen");
+        assert_eq!((frame.width(), frame.height()), (720, 1280));
+        let lock = frame.lock_read().unwrap();
+        let luma = lock.plane(0).unwrap();
+        let chroma = lock.plane(1).unwrap();
+        // Rojo arriba (Cr alto), azul abajo (Cb alto).
+        let cr = |y: usize| chroma.data[(y / 2) * chroma.stride + 360 + 1];
+        let cb = |y: usize| chroma.data[(y / 2) * chroma.stride + 360];
+        println!("arriba Y={} Cb={} Cr={}; abajo Cb={} Cr={}", luma.data[50 * luma.stride + 360], cb(50), cr(50), cb(1200), cr(1200));
+        assert!(cr(50) > 180, "arriba debe ser rojo");
+        assert!(cb(1200) > 150 && cr(1200) < 140, "abajo debe ser azul");
     }
 }

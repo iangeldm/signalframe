@@ -130,6 +130,18 @@ pub fn add_source(m: &mut MainView, kind: NewSource, window: &mut Window, cx: &m
                         );
                         return;
                     }
+                    // HEVC, AV1 o VP9 necesitan extensiones de Microsoft Store.
+                    if let Some(codec) = ::platform::av::Asset::open(&path.to_string_lossy()).missing_video_codec() {
+                        window.push_notification(
+                            Notification::warning(trf!(
+                                "Windows no tiene el decodificador de {codec}. Instala su extensión de vídeo desde Microsoft Store (por ejemplo, «Extensiones de vídeo HEVC») o convierte el archivo a H.264.",
+                                "Windows has no {codec} decoder. Install its video extension from the Microsoft Store (e.g. “HEVC Video Extensions”) or convert the file to H.264."
+                            ))
+                            .title(tr("Falta un códec de vídeo", "Missing video codec"))
+                            .autohide(false),
+                            cx,
+                        );
+                    }
                     let name = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or(tr("Vídeo", "Video").into());
                     let kind = SourceKind::Video { path: path.to_string_lossy().to_string(), looping: true, muted: false };
                     m.add_source(name, kind, cx);

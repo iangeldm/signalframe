@@ -377,6 +377,8 @@ pub(crate) struct Scaler {
     enumerator: ID3D11VideoProcessorEnumerator,
     input: (u32, u32),
     output: (u32, u32),
+    /// Giro en sentido horario (0, 90, 180 o 270 grados).
+    rotation: u32,
 }
 
 // SAFETY: ver `Device` (objetos COM de un dispositivo libre de hilos, usados con el contexto protegido).
@@ -384,6 +386,11 @@ unsafe impl Send for Scaler {}
 
 impl Scaler {
     pub(crate) fn new(device: &Device, input: (u32, u32), output: (u32, u32)) -> Option<Self> {
+        Self::rotated(device, input, output, 0)
+    }
+
+    /// Escala y gira `rotation` grados en sentido horario (`output` ya va girado).
+    pub(crate) fn rotated(device: &Device, input: (u32, u32), output: (u32, u32), rotation: u32) -> Option<Self> {
         let video: ID3D11VideoDevice = device.raw().cast().ok()?;
         let context: ID3D11VideoContext = device.context().cast().ok()?;
         let desc = D3D11_VIDEO_PROCESSOR_CONTENT_DESC {
@@ -400,7 +407,7 @@ impl Scaler {
         unsafe {
             let enumerator = video.CreateVideoProcessorEnumerator(&desc).ok()?;
             let processor = video.CreateVideoProcessor(&enumerator, 0).ok()?;
-            Some(Self { device: device.clone(), video, context, processor, enumerator, input, output })
+            Some(Self { device: device.clone(), video, context, processor, enumerator, input, output, rotation })
         }
     }
 
@@ -445,6 +452,13 @@ impl Scaler {
                 ppFutureSurfacesRight: std::ptr::null_mut(),
             };
             let mut streams = [stream];
+            let rotation = match self.rotation {
+                90 => D3D11_VIDEO_PROCESSOR_ROTATION_90,
+                180 => D3D11_VIDEO_PROCESSOR_ROTATION_180,
+                270 => D3D11_VIDEO_PROCESSOR_ROTATION_270,
+                _ => D3D11_VIDEO_PROCESSOR_ROTATION_IDENTITY,
+            };
+            self.context.VideoProcessorSetStreamRotation(&self.processor, 0, self.rotation != 0, rotation);
             let ok = self.context.VideoProcessorBlt(&self.processor, &output, 0, &streams).is_ok();
             std::mem::ManuallyDrop::drop(&mut streams[0].pInputSurface);
             ok

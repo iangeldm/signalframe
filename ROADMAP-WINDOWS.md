@@ -199,7 +199,15 @@ Cada punto indica el objetivo, los archivos, los pasos y cuándo se da por termi
 
 **Terminado cuando:** un overlay con sonido (alerta de Streamlabs) se oye en el MP4 grabado y se ve en el medidor del mezclador.
 
-### R4. Cámaras y vídeos de archivo sin pasar por CPU
+### R4. Cámaras y vídeos de archivo sin pasar por CPU — ✅ hecho (salvo el paso 3)
+
+**Implementado:** `mf_gpu.rs` (`GpuFrames`): `IMFDXGIDeviceManager` sobre `Device::shared()`, `MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS` y `MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING`; cada muestra se copia en la GPU (`CopySubresourceRegion` desde `IMFDXGIBuffer`) a un pool NV12 propio. Si la muestra no trae textura, se usa la copia por memoria de siempre; `MIDULIVE_MF_CPU=1` la fuerza. Los vídeos con `MF_MT_VIDEO_ROTATION` se giran con `gfx::Scaler::rotated` (`VideoProcessorSetStreamRotation`), también por el camino de CPU. `Asset::missing_video_codec` y aviso en la UI al añadir un vídeo sin decodificador (HEVC/AV1/VP9 de Microsoft Store); el lector devuelve el mismo motivo. Prueba ignorada `av::tests::phone_videos_come_out_upright` con `tests/data/phone-rotated.mp4`.
+
+**Medido** (`--selftest`, media de 15 s): vídeo H.264 1080p30, CPU 68,6 % → 14,1 %; cámara 720p, 10,5 % → 8,0 %. Probados giros de +90 y −90 y HEVC.
+
+**Pendiente:** paso 3 (cámara con `IMFSourceReaderCallback` asíncrono). Hoy `ReadSample` bloquea como mucho un intervalo de frame, así que parar la cámara tarda ≤ 33 ms.
+
+**Plan original (referencia):**
 
 **Archivos:** `capture_win.rs` (`camera_loop`) y `av.rs`.
 

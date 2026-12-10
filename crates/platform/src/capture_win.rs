@@ -782,8 +782,22 @@ fn camera_loop(id: &str, canvas: Option<(u32, u32)>, _format: u32, handler: Arc<
         let mut attrs = None;
         MFCreateAttributes(&mut attrs, 2).map_err(|e| e.to_string())?;
         let attrs = attrs.ok_or("atributos")?;
-        let _ = attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1);
-        let reader = MFCreateSourceReaderFromMediaSource(&source, &attrs).map_err(|e| e.to_string())?;
+        // Decodificación (MJPEG) y conversión a NV12 en la GPU; si no se
+        // puede, en la CPU como siempre.
+        let mut gpu = crate::mf_gpu::GpuFrames::new().filter(|gpu| gpu.configure(&attrs));
+        if gpu.is_none() {
+            let _ = attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1);
+        }
+        let reader = match MFCreateSourceReaderFromMediaSource(&source, &attrs) {
+            Ok(reader) => reader,
+            Err(_) if gpu.is_some() => {
+                gpu = None;
+                let _ = attrs.DeleteAllItems();
+                let _ = attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1);
+                MFCreateSourceReaderFromMediaSource(&source, &attrs).map_err(|e| e.to_string())?
+            }
+            Err(e) => return Err(e.to_string()),
+        };
         // El formato nativo más cercano al lienzo (alto y fps).
         let (want_h, want_fps) = canvas.unwrap_or((1080, 30));
         let mut best: Option<(i64, IMFMediaType)> = None;
@@ -819,6 +833,12 @@ fn camera_loop(id: &str, canvas: Option<(u32, u32)>, _format: u32, handler: Arc<
                 return Err("la cámara dejó de enviar imagen".into());
             }
             let Some(sample) = sample else { continue };
+            if let Some(frame) = gpu.as_mut().and_then(|gpu| gpu.frame(&sample, w as u32, h as u32)) {
+                let (pts, clock) = now_time();
+                let sample = CMSampleBuffer::image(frame, pts, CMTime::INVALID);
+                crate::from_system(|| handler.video(&sample, Some(&clock)));
+                continue;
+            }
             let Ok(buffer) = sample.ConvertToContiguousBuffer() else { continue };
             let (mut ptr, mut len) = (std::ptr::null_mut(), 0u32);
             if buffer.Lock(&mut ptr, None, Some(&mut len)).is_err() || ptr.is_null() {
