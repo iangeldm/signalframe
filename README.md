@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/icon.png" width="128" height="128" alt="Midulive icon">
+  <img src="docs/icon.png" width="128" height="128" alt="SignalFrame icon">
 </p>
 
-<h1 align="center">Midulive</h1>
+<h1 align="center">SignalFrame</h1>
 
 <p align="center">
   <b>Go live everywhere at once. Native on Windows, light on your PC.</b><br>
@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/midudev/midulive/releases/latest"><b>Download for Windows</b></a>
+  <a href="https://github.com/iangelmanuel/signalframe/releases/latest"><b>Download for Windows</b></a>
   &nbsp;·&nbsp;
   <a href="docs/GUIDE.md">Guide</a>
   &nbsp;·&nbsp;
@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshot.png" alt="Midulive with a horizontal and a vertical canvas, streaming to YouTube, Twitch, Kick and TikTok">
+  <img src="docs/screenshot.png" alt="SignalFrame with a horizontal and a vertical canvas, streaming to YouTube, Twitch, Kick and TikTok">
 </p>
 
 ## Features
@@ -30,28 +30,28 @@
 - **Camera background removal** without a green screen, on the GPU (Robust Video Matting with DirectML).
 - **Recording** to MP4 straight from the stream, no second encode. The file stays playable even if your PC loses power.
 - **Built for long streams**: adaptive bitrate when your upload struggles, and cameras, mics and captures that recover by themselves.
-- **Updates itself**: when a new version is out, an **Update** button shows up in the title bar. One click downloads it, checks it's signed and notarized, and restarts Midulive on it, showing what's new since the version you had. Never in the middle of a stream.
+- **Updates itself**: when a new version is out, an **Update** button shows up in the title bar. One click downloads it, checks it's signed and notarized, and restarts SignalFrame on it, showing what's new since the version you had. Never in the middle of a stream.
 - In **English and Spanish**.
 
 ## Light by design
 
-Midulive vs OBS Studio 33 on Windows, with the same scene (1080p screen, 4K camera at 1080p30, microphone and an animated web overlay):
+SignalFrame vs OBS Studio 33 on Windows, with the same scene (1080p screen, 4K camera at 1080p30, microphone and an animated web overlay):
 
-|                    | Midulive     | OBS Studio 33 | Midulive uses |
+|                    | SignalFrame     | OBS Studio 33 | SignalFrame uses |
 | ------------------ | ------------ | ------------- | ------------- |
 | CPU (one core)     | 46 %         | **32 %**      | 44 % more     |
 | Memory             | **372 MB**   | 768 MB        | 52 % less     |
 | GPU time           | **154 ms/s** | 274 ms/s      | 44 % less     |
 | Threads            | **206**      | 232           | 11 % less     |
 
-<sub>Measured on Windows 11 (Ryzen 7 7435HS, RTX 4050 Laptop). H.264 1080p30 at 10 Mbps CBR with NVENC, recording to a file; average of 60 s after 15 s of warm-up, every process of each app included (WebView2 for Midulive, CEF for OBS). Midulive ran without its window (`--selftest`) and OBS minimized to the tray. About half of Midulive's CPU is the WebView2 overlay; without it, Midulive uses ~17 %.</sub>
+<sub>Measured on Windows 11 (Ryzen 7 7435HS, RTX 4050 Laptop). H.264 1080p30 at 10 Mbps CBR with NVENC, recording to a file; average of 60 s after 15 s of warm-up, every process of each app included (WebView2 for SignalFrame, CEF for OBS). SignalFrame ran without its window (`--selftest`) and OBS minimized to the tray. About half of SignalFrame's CPU is the WebView2 overlay; without it, SignalFrame uses ~17 %.</sub>
 
 Video stays on the GPU: capture (Windows.Graphics.Capture), compositing (Direct3D 11) and hardware encoding (Media Foundation: NVIDIA NVENC, Intel Quick Sync, AMD AMF) share the same GPU textures. When nothing on screen changes, nothing is redrawn. No Electron, no bundled Chromium, no ffmpeg.
 
 ## Install
 
-1. Download the latest `Midulive-…-windows-x64.zip` from [Releases](https://github.com/midudev/midulive/releases/latest).
-2. Unzip it anywhere and open **Midulive.exe**.
+1. Download the latest `SignalFrame-…-windows-x64.zip` from [Releases](https://github.com/iangelmanuel/signalframe/releases/latest).
+2. Unzip it anywhere and open **SignalFrame.exe**.
 3. Add your stream keys in **Settings → Stream** (`Ctrl+,`) and hold **Start Streaming**.
 
 Requires Windows 10 (version 2004) or Windows 11, 64-bit, and a Direct3D 11 GPU. Browser sources use the Microsoft Edge WebView2 Runtime (included in Windows 11).
@@ -59,7 +59,7 @@ Requires Windows 10 (version 2004) or Windows 11, 64-bit, and a Direct3D 11 GPU.
 ## Build from source
 
 ```sh
-git clone https://github.com/midudev/midulive && cd midulive
+git clone https://github.com/iangelmanuel/signalframe && cd signalframe
 cargo run --release
 ```
 
@@ -67,13 +67,15 @@ Signing in to Twitch or YouTube needs your own app credentials in `.env.local`: 
 
 ## Thanks
 
-To [OBS Studio](https://obsproject.com) and everyone who has built it over the years. For more than a decade they have made live streaming free and open for everyone, and their work is the bar every streaming app is measured against. Midulive is an independent project that shares no code with OBS Studio, but it owes a lot to the path they opened. Thank you.
+To [OBS Studio](https://obsproject.com) and everyone who has built it over the years. For more than a decade they have made live streaming free and open for everyone, and their work is the bar every streaming app is measured against. SignalFrame is an independent project that shares no code with OBS Studio, but it owes a lot to the path they opened. Thank you.
 
 ## License
 
-Midulive is free software under the [GNU GPL v3](LICENSE), with two [additional terms](NOTICE.md):
+SignalFrame is a modified version (fork) of [Midulive](https://github.com/midudev/midulive) by midudev. It is free software under the [GNU GPL v3](LICENSE) with the original [additional terms](NOTICE.md):
 
-- **Credit**: anything built from Midulive must say *"Based on Midulive by midudev"* in its About window.
-- **Name and icon**: forks need their own name and icon. See [TRADEMARKS.md](TRADEMARKS.md).
+> Based on Midulive by midudev (https://github.com/midudev/midulive)
+
+- **Credit**: the notice above appears in the About window, and the source files keep the original copyright.
+- **Name and icon**: SignalFrame is not Midulive, is not official and is not endorsed by its author. It does not use the Midulive name or icon. See [TRADEMARKS.md](TRADEMARKS.md).
 
 Third-party notices are in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). Platform logos are trademarks of their owners.
