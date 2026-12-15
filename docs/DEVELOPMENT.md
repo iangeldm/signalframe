@@ -6,9 +6,9 @@ Requires Windows 10 (2004) or 11, stable Rust with the MSVC toolchain and the Wi
 cargo run --release          # run
 cargo fast                   # incremental development build, then run ./target/debug/signalframe
 cargo test                   # tests, including UI tests in a headless window (run them in debug)
-python scripts/make-icon.py  # regenerate the pixel-art icon (resources/windows/signalframe.ico)
+python scripts/make-brand.py  # regenerate every logo format from assets/brand/signalframe.png
 ./scripts/licenses.sh        # regenerate THIRD_PARTY_LICENSES.md after changing dependencies
-./scripts/release.ps1 0.2.0  # publish a release (see below)
+./scripts/release.ps1 0.5.0  # publish a release (see below)
 ```
 
 `build.rs` embeds the icon and version in the executable. `SIGNALFRAME_WARP=1` composites with Direct3D's software rasterizer (WARP), for machines without a GPU.
@@ -31,7 +31,7 @@ Environment variables with the same names work too, at build time or at run time
 ## Releases
 
 ```sh
-./scripts/release.ps1 0.2.0      # set the version, commit "chore(release): v0.2.0" and push
+./scripts/release.ps1 0.5.0      # set the version, commit "chore(release): v0.5.0" and push
 ./scripts/release.ps1 -DryRun    # only build and zip the current version in dist/
 ```
 
@@ -39,12 +39,20 @@ The release commit triggers [`.github/workflows/release.yml`](../.github/workflo
 
 Builds from the Action are not signed; the release notes explain how to get past SmartScreen. Locally, `scripts/package.ps1` (behind `-DryRun`) signs `SignalFrame.exe` with `signtool` when `SIGNALFRAME_SIGN_CERT` holds the thumbprint of a code-signing certificate in your certificate store.
 
+Which number to bump, how tags are created and the full flow are in [VERSIONING.md](VERSIONING.md).
+
+### How the app updates
+
+The app asks GitHub for the latest release when it opens and every 6 hours (**Settings → General → Check for updates**). If it's newer, an **Update** button shows up in the title bar that opens the release page so you can download the zip. The Windows build never replaces itself: the in-app installer of the upstream project relies on macOS code signing.
+
+The profile remembers the last version that opened it (`last_version`). When a newer one opens it, the app reads the notes of every release in between from GitHub and shows them as a timeline.
+
 ## Website
 
-[`web/`](../web) is the site at [midu.live](https://midu.live): plain HTML, CSS and JS, served by a static-assets Cloudflare Worker ([`web/cloudflare.config.ts`](../web/cloudflare.config.ts)). Cloudflare's Git integration (Workers Builds) publishes it on every push to `main` that touches `web/`. Preview it with any static server and publish it by hand with:
+[`web/`](../web) is the project site: plain HTML, CSS and JS, served as static assets by a Cloudflare Worker ([`web/wrangler.jsonc`](../web/wrangler.jsonc)). Preview it with any static server and publish it by hand with:
 
 ```sh
-cd web && npx cf deploy .   # set CLOUDFLARE_ACCOUNT_ID if your login has several accounts
+cd web && npx wrangler deploy
 ```
 
 ## Diagnostics
