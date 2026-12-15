@@ -59,7 +59,7 @@ impl MouseButtonHook {
             on_press: Box::new(move |b| (on_press.lock().unwrap_or_else(|e| e.into_inner()))(b)),
         });
         *STATE.get_or_init(Default::default).write() = Some(shared);
-        let spawned = std::thread::Builder::new().name("midulive-mouse".into()).spawn(run);
+        let spawned = std::thread::Builder::new().name("signalframe-mouse".into()).spawn(run);
         if let Err(e) = spawned {
             log::warn!("No se pudo crear el hilo del ratón: {e}");
         }

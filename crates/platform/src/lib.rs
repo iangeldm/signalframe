@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright © 2026 Miguel Ángel Durán (midudev). Additional terms under
 // section 7 of the license (attribution, trademarks): see NOTICE.md.
-//! Capa segura sobre las APIs de Windows que usa Midulive.
+//! Capa segura sobre las APIs de Windows que usa SignalFrame.
 //!
 //! Todo el código `unsafe` del proyecto vive en este crate: Direct3D 11, DXGI,
 //! Direct2D, DirectWrite, WIC, Media Foundation, WASAPI, Windows.Graphics.Capture
-//! y Win32. La aplicación (`midulive`) declara `#![forbid(unsafe_code)]` y sólo
+//! y Win32. La aplicación (`signalframe`) declara `#![forbid(unsafe_code)]` y sólo
 //! usa estas APIs.
 //!
 //! Para que el motor conserve su lógica y su estructura, los tipos públicos

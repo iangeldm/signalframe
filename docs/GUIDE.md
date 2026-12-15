@@ -1,4 +1,4 @@
-# Midulive guide
+# SignalFrame guide
 
 ## Getting started
 
@@ -44,8 +44,8 @@ Turn it on in **Settings → Video** (1080×1920, 720×1280 or 4:5). It has its 
 
 ## Twitch
 
-- **Connect to Twitch** (Settings → Stream → Twitch) opens the browser to authorize Midulive; no password is ever typed in the app. The stream key, chat and stream info (title, category, tags, language) appear in the side panel.
-- **Enhanced Broadcasting**: Twitch picks the qualities it wants for your PC; Midulive encodes them all on the GPU's encoder (Twitch supports it on NVIDIA GPUs) and sends them over one connection. With **Dual Format** it also sends the vertical canvas.
+- **Connect to Twitch** (Settings → Stream → Twitch) opens the browser to authorize SignalFrame; no password is ever typed in the app. The stream key, chat and stream info (title, category, tags, language) appear in the side panel.
+- **Enhanced Broadcasting**: Twitch picks the qualities it wants for your PC; SignalFrame encodes them all on the GPU's encoder (Twitch supports it on NVIDIA GPUs) and sends them over one connection. With **Dual Format** it also sends the vertical canvas.
 - **Test mode**: Twitch receives the stream (Enhanced Broadcasting included) but doesn't publish it or notify followers. Check the result in Twitch Inspector.
 - Chat moderation commands (`/ban`, `/slow`, `/raid`…) autocomplete as you type.
 
@@ -79,16 +79,16 @@ Turn it on in **Settings → Video** (1080×1920, 720×1280 or 4:5). It has its 
 
 ## Importing from OBS
 
-With Midulive closed:
+With SignalFrame closed:
 
 ```sh
-Midulive.exe --import-obs --dry-run   # preview
-Midulive.exe --import-obs             # import
+SignalFrame.exe --import-obs --dry-run   # preview
+SignalFrame.exe --import-obs             # import
 ```
 
 Imports the active OBS profile and scene collection: canvas, encoder, bitrates, recording folder, stream service, Aitum Multistream outputs, microphone and the main canvas's scenes and sources. Your previous settings are backed up first, and a report lists anything without an equivalent. `--obs-dir <folder>` reads another OBS installation.
 
 ## Files
 
-- Settings: `%APPDATA%\Midulive\config.json` (inside your user profile: it holds your stream keys).
-- Log: `%LOCALAPPDATA%\Midulive\Logs\midulive.log`.
+- Settings: `%APPDATA%\SignalFrame\config.json` (inside your user profile: it holds your stream keys).
+- Log: `%LOCALAPPDATA%\SignalFrame\Logs\signalframe.log`.

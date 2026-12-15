@@ -728,7 +728,7 @@ impl Compositor {
         entries.clear();
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let path = path.to_string();
-        platform::process::spawn_detached("midulive-image", move || {
+        platform::process::spawn_detached("signalframe-image", move || {
             let buffer = load_image(&path).and_then(rasterize);
             if tx.send(buffer).is_ok() {
                 ready.store(true, std::sync::atomic::Ordering::Release);
@@ -1899,15 +1899,15 @@ mod chat_tests {
         assert!(lh > sh * 1.5, "el mensaje largo ocupa varias líneas: {sh} → {lh}");
     }
 
-    /// `MIDULIVE_CHAT_PNG=/ruta.png cargo test -- --ignored chat_card_png`: guarda la tarjeta para verla.
+    /// `SIGNALFRAME_CHAT_PNG=/ruta.png cargo test -- --ignored chat_card_png`: guarda la tarjeta para verla.
     #[test]
     #[ignore]
     fn chat_card_png() {
-        let path = std::env::var("MIDULIVE_CHAT_PNG").expect("MIDULIVE_CHAT_PNG");
-        // Con `MIDULIVE_CHAT_IMAGE=/ruta.png`, esa imagen hace de avatar y de emoji.
+        let path = std::env::var("SIGNALFRAME_CHAT_PNG").expect("SIGNALFRAME_CHAT_PNG");
+        // Con `SIGNALFRAME_CHAT_IMAGE=/ruta.png`, esa imagen hace de avatar y de emoji.
         let image: Option<std::sync::Arc<[u8]>> =
-            std::env::var("MIDULIVE_CHAT_IMAGE").ok().map(|path| std::fs::read(path).unwrap().into());
-        let text = "¿Alguien ha probado :a: ya el nuevo modo de Midulive para enseñar mensajes del chat en el directo? 🚀 :a::a:";
+            std::env::var("SIGNALFRAME_CHAT_IMAGE").ok().map(|path| std::fs::read(path).unwrap().into());
+        let text = "¿Alguien ha probado :a: ya el nuevo modo de SignalFrame para enseñar mensajes del chat en el directo? 🚀 :a::a:";
         let chat = ChatHighlight {
             name: "midudev".into(),
             color: 0x9146FF,
@@ -2001,7 +2001,7 @@ mod raster_parity {
     #[test]
     fn text_countdown_and_chat_rasterize_at_their_measured_size() {
         for (text, size, rgb) in [
-            ("Midulive en directo", 120.0, 0xFFFFFF),
+            ("SignalFrame en directo", 120.0, 0xFFFFFF),
             ("Hola", 13.0, 0xFF8800),
             ("Línea uno\nlínea dos más larga", 48.0, 0x22CC88),
             ("emoji 🚀 ñ", 40.0, 0xFFFFFF),
@@ -2328,11 +2328,11 @@ mod image_cache_tests {
     }
 
     /// Lo que cuesta en el hilo de composición la primera aparición de una
-    /// imagen y las siguientes. `MIDULIVE_BENCH_IMAGES=a.png,b.png`.
+    /// imagen y las siguientes. `SIGNALFRAME_BENCH_IMAGES=a.png,b.png`.
     #[test]
     #[ignore = "medición de rendimiento"]
     fn image_first_appearance_cost() {
-        let paths = std::env::var("MIDULIVE_BENCH_IMAGES").unwrap_or_default();
+        let paths = std::env::var("SIGNALFRAME_BENCH_IMAGES").unwrap_or_default();
         platform::autoreleasepool(|_| {
             let mut comp = Compositor::new(GpuResources::prepare().unwrap());
             for path in paths.split(',').filter(|p| !p.is_empty()) {

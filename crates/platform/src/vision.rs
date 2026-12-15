@@ -37,7 +37,7 @@ const RECURRENT: [(&str, i64, f64); 4] = [("r1", 16, 2.0), ("r2", 20, 4.0), ("r3
 
 fn environment() -> Option<&'static ort::environment::Environment> {
     static ENV: OnceLock<Option<ort::environment::Environment>> = OnceLock::new();
-    ENV.get_or_init(|| match ort::init().with_name("midulive").build() {
+    ENV.get_or_init(|| match ort::init().with_name("signalframe").build() {
         Ok(env) => Some(env),
         Err(e) => {
             log::warn!("Quitar el fondo: no se pudo iniciar ONNX Runtime: {e}");

@@ -53,10 +53,10 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-/// `MIDULIVE_DEBUG_UI`: traza ticks y repintados del preview. Se lee una vez
+/// `SIGNALFRAME_DEBUG_UI`: traza ticks y repintados del preview. Se lee una vez
 /// (consultar el entorno en cada frame toma un cerrojo global y reserva memoria).
 fn debug_ui() -> bool {
-    static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("MIDULIVE_DEBUG_UI").is_some());
+    static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("SIGNALFRAME_DEBUG_UI").is_some());
     *ON
 }
 
@@ -1699,7 +1699,7 @@ impl Shell {
         self.close_state = CloseState::Confirming;
         let answer = window.prompt(
             PromptLevel::Warning,
-            tr("¿Quieres salir de Midulive?", "Quit Midulive?"),
+            tr("¿Quieres salir de SignalFrame?", "Quit SignalFrame?"),
             Some(detail),
             &[
                 PromptButton::cancel(tr("Cancelar", "Cancel")),
@@ -1825,7 +1825,7 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.close_state == CloseState::Stopping {
             return v_flex().size_full().bg(cx.theme().background).items_center().justify_center()
-                .child(tr("Cerrando Midulive…", "Closing Midulive…")).into_any_element();
+                .child(tr("Cerrando SignalFrame…", "Closing SignalFrame…")).into_any_element();
         }
         let main = &self.main;
         let top_style = StyleRefinement::default().w_full().h(px(TOP_HEIGHT)).flex_none();
@@ -1833,7 +1833,7 @@ impl Render for Shell {
         v_flex()
             .size_full()
             .bg(cx.theme().background)
-            .key_context("Midulive")
+            .key_context("SignalFrame")
             .track_focus(&self.focus)
             // Arrastre del borde superior del panel inferior: cambia su altura.
             .on_drag_move(cx.listener(|this, ev: &DragMoveEvent<DockResize>, _, cx| {
@@ -2052,8 +2052,8 @@ impl Render for TopBar {
                     .gap_2()
                     // En Windows no hay barra de menús global: el menú de la app va aquí.
                     .child(own_clicks(div().id("app-menu-area")).child(
-                        Button::new("app-menu").ghost().small().label("Midulive").font_bold().dropdown_menu(|menu, _, _| {
-                            menu.menu(tr("Acerca de Midulive", "About Midulive"), Box::new(super::ShowAbout))
+                        Button::new("app-menu").ghost().small().label("SignalFrame").font_bold().dropdown_menu(|menu, _, _| {
+                            menu.menu(tr("Acerca de SignalFrame", "About SignalFrame"), Box::new(super::ShowAbout))
                                 .separator()
                                 .menu(tr("Ajustes…", "Settings…"), Box::new(super::OpenSettings))
                                 .separator()
@@ -2066,7 +2066,7 @@ impl Render for TopBar {
                                 .menu(tr("Iniciar / detener grabación", "Start / Stop Recording"), Box::new(super::ToggleRecord))
                                 .menu(tr("Mostrar / ocultar panel de chat", "Show / Hide Chat Panel"), Box::new(super::ToggleChatPanel))
                                 .separator()
-                                .menu(tr("Salir de Midulive", "Quit Midulive"), Box::new(super::Quit))
+                                .menu(tr("Salir de SignalFrame", "Quit SignalFrame"), Box::new(super::Quit))
                         }),
                     ))
                     .child(div().text_color(theme.muted_foreground).text_xs().child("/"))
@@ -3090,8 +3090,8 @@ pub fn preflight_problems(config: &Config, mic_live: bool, health: &[(u64, Frame
     } else if audio.mic_enabled && !mic_live {
         problems.push(
             tr(
-                "El micrófono no recibe señal: revisa que esté conectado y que Midulive tenga permiso.",
-                "The microphone has no signal: check that it's connected and that Midulive has permission.",
+                "El micrófono no recibe señal: revisa que esté conectado y que SignalFrame tenga permiso.",
+                "The microphone has no signal: check that it's connected and that SignalFrame has permission.",
             )
             .into(),
         );
@@ -3626,8 +3626,8 @@ impl Dock {
                     .text_color(theme.muted_foreground)
                     .truncate()
                     .child(tr(
-                        "Todo lo que suena en el equipo (excepto Midulive)",
-                        "Everything playing on the computer (except Midulive)",
+                        "Todo lo que suena en el equipo (excepto SignalFrame)",
+                        "Everything playing on the computer (except SignalFrame)",
                     ))
                     .into_any_element(),
                 audio.system_enabled,

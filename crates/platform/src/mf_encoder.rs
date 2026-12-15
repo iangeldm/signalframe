@@ -29,9 +29,9 @@ enum Command {
     Flush(Sender<i32>),
 }
 
-/// `MIDULIVE_DEBUG_ENCODER`: traza el codificador en stderr.
+/// `SIGNALFRAME_DEBUG_ENCODER`: traza el codificador en stderr.
 fn debug() -> bool {
-    static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("MIDULIVE_DEBUG_ENCODER").is_some());
+    static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("SIGNALFRAME_DEBUG_ENCODER").is_some());
     *ON
 }
 
@@ -238,7 +238,7 @@ impl Encoder {
         let props = Arc::new(Mutex::new(HashMap::new()));
         let invalid = Arc::new(AtomicBool::new(false));
         let (thread_props, thread_invalid) = (props.clone(), invalid.clone());
-        crate::process::spawn_detached("midulive-encoder", move || {
+        crate::process::spawn_detached("signalframe-encoder", move || {
             crate::process::set_thread_qos(crate::process::ThreadQos::UserInteractive);
             if !crate::com::media_foundation() {
                 let _ = ready_tx.send(Err(-12902));

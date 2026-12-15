@@ -1,7 +1,7 @@
 /// Ajustes que se incrustan al compilar (los leen `option_env!`). No van en el
 /// código: cada build usa los suyos, del entorno o de `.env.local` (ignorado por git).
 const BUILD_SETTINGS: [&str; 3] =
-    ["MIDULIVE_TWITCH_CLIENT_ID", "MIDULIVE_YOUTUBE_CLIENT_ID", "MIDULIVE_YOUTUBE_CLIENT_SECRET"];
+    ["SIGNALFRAME_TWITCH_CLIENT_ID", "SIGNALFRAME_YOUTUBE_CLIENT_ID", "SIGNALFRAME_YOUTUBE_CLIENT_SECRET"];
 
 fn main() {
     let root = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
@@ -13,18 +13,18 @@ fn main() {
         parts.resize(4, "0");
         let commas = parts.iter().map(|p| p.parse::<u16>().unwrap_or(0).to_string()).collect::<Vec<_>>().join(",");
         let dir = root.join("resources/windows");
-        for file in ["midulive.rc", "midulive.ico"] {
+        for file in ["signalframe.rc", "signalframe.ico"] {
             println!("cargo:rerun-if-changed={}", dir.join(file).display());
         }
         // El .rc con la versión y las rutas ya resueltas (sin macros con comillas).
         let path = |file: &str| dir.join(file).display().to_string().replace('\\', "/");
-        let template = std::fs::read_to_string(dir.join("midulive.rc")).expect("midulive.rc");
+        let template = std::fs::read_to_string(dir.join("signalframe.rc")).expect("signalframe.rc");
         let rc = template
-            .replace("\"midulive.ico\"", &format!("\"{}\"", path("midulive.ico")))
-            .replace("MIDULIVE_VERSION_COMMAS", &commas)
-            .replace("MIDULIVE_VERSION", &format!("\"{version}\""));
-        let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("midulive.rc");
-        std::fs::write(&out, rc).expect("escribir midulive.rc");
+            .replace("\"signalframe.ico\"", &format!("\"{}\"", path("signalframe.ico")))
+            .replace("SIGNALFRAME_VERSION_COMMAS", &commas)
+            .replace("SIGNALFRAME_VERSION", &format!("\"{version}\""));
+        let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("signalframe.rc");
+        std::fs::write(&out, rc).expect("escribir signalframe.rc");
         embed_resource::compile(out, embed_resource::NONE).manifest_optional().expect("recursos de Windows");
     }
 

@@ -4,23 +4,23 @@ Requires Windows 10 (2004) or 11, stable Rust with the MSVC toolchain and the Wi
 
 ```sh
 cargo run --release          # run
-cargo fast                   # incremental development build, then run ./target/debug/midulive
+cargo fast                   # incremental development build, then run ./target/debug/signalframe
 cargo test                   # tests, including UI tests in a headless window (run them in debug)
-python scripts/make-icon.py  # regenerate the pixel-art icon (resources/windows/midulive.ico)
+python scripts/make-icon.py  # regenerate the pixel-art icon (resources/windows/signalframe.ico)
 ./scripts/licenses.sh        # regenerate THIRD_PARTY_LICENSES.md after changing dependencies
 ./scripts/release.ps1 0.2.0  # publish a release (see below)
 ```
 
-`build.rs` embeds the icon and version in the executable. `MIDULIVE_WARP=1` composites with Direct3D's software rasterizer (WARP), for machines without a GPU.
+`build.rs` embeds the icon and version in the executable. `SIGNALFRAME_WARP=1` composites with Direct3D's software rasterizer (WARP), for machines without a GPU.
 
 ## Platform credentials
 
 Twitch and YouTube sign-in need OAuth apps of your own. They are not in the code, so a fork can't present itself as this app. Put them in `.env.local` (ignored by git); `build.rs` embeds them at compile time:
 
 ```sh
-MIDULIVE_TWITCH_CLIENT_ID=...
-MIDULIVE_YOUTUBE_CLIENT_ID=...
-MIDULIVE_YOUTUBE_CLIENT_SECRET=...
+SIGNALFRAME_TWITCH_CLIENT_ID=...
+SIGNALFRAME_YOUTUBE_CLIENT_ID=...
+SIGNALFRAME_YOUTUBE_CLIENT_SECRET=...
 ```
 
 Environment variables with the same names work too, at build time or at run time. If you create `.env.local` after a build, `touch build.rs`.
@@ -35,9 +35,9 @@ Environment variables with the same names work too, at build time or at run time
 ./scripts/release.ps1 -DryRun    # only build and zip the current version in dist/
 ```
 
-The release commit triggers [`.github/workflows/release.yml`](../.github/workflows/release.yml), which builds the app on a Windows runner, tags `vX.Y.Z` and publishes the GitHub release with `Midulive-X.Y.Z-windows-x64.zip`, its SHA-256 and notes grouped from the conventional commits since the previous tag. The Action needs the `MIDULIVE_TWITCH_CLIENT_ID` repository secret (and, optionally, `MIDULIVE_YOUTUBE_CLIENT_ID` / `MIDULIVE_YOUTUBE_CLIENT_SECRET`).
+The release commit triggers [`.github/workflows/release.yml`](../.github/workflows/release.yml), which builds the app on a Windows runner, tags `vX.Y.Z` and publishes the GitHub release with `SignalFrame-X.Y.Z-windows-x64.zip`, its SHA-256 and notes grouped from the conventional commits since the previous tag. The Action needs the `SIGNALFRAME_TWITCH_CLIENT_ID` repository secret (and, optionally, `SIGNALFRAME_YOUTUBE_CLIENT_ID` / `SIGNALFRAME_YOUTUBE_CLIENT_SECRET`).
 
-Builds from the Action are not signed; the release notes explain how to get past SmartScreen. Locally, `scripts/package.ps1` (behind `-DryRun`) signs `Midulive.exe` with `signtool` when `MIDULIVE_SIGN_CERT` holds the thumbprint of a code-signing certificate in your certificate store.
+Builds from the Action are not signed; the release notes explain how to get past SmartScreen. Locally, `scripts/package.ps1` (behind `-DryRun`) signs `SignalFrame.exe` with `signtool` when `SIGNALFRAME_SIGN_CERT` holds the thumbprint of a code-signing certificate in your certificate store.
 
 ## Website
 
@@ -49,14 +49,14 @@ cd web && npx cf deploy .   # set CLOUDFLARE_ACCOUNT_ID if your login has severa
 
 ## Diagnostics
 
-The app logs to `%LOCALAPPDATA%\Midulive\Logs\midulive.log` (`MIDULIVE_LOG_DIR` to change it): streams starting and stopping, every destination's connections and reconnections, adaptive bitrate changes, devices and captures that reopen, and the exact thread and location of a crash. `MIDULIVE_CONFIG_DIR` uses an alternative settings folder.
+The app logs to `%LOCALAPPDATA%\SignalFrame\Logs\signalframe.log` (`SIGNALFRAME_LOG_DIR` to change it): streams starting and stopping, every destination's connections and reconnections, adaptive bitrate changes, devices and captures that reopen, and the exact thread and location of a crash. `SIGNALFRAME_CONFIG_DIR` uses an alternative settings folder.
 
-`MIDULIVE_UPDATE_FROM=0.1.0` makes the app look for updates as if it were that version, to rehearse an update against the latest release.
+`SIGNALFRAME_UPDATE_FROM=0.1.0` makes the app look for updates as if it were that version, to rehearse an update against the latest release.
 
-`MIDULIVE_FAULTS` simulates failures to rehearse recovery (seconds after each capture starts; each happens once): `screen-stop`, `camera-stall`, `mic-stall`.
+`SIGNALFRAME_FAULTS` simulates failures to rehearse recovery (seconds after each capture starts; each happens once): `screen-stop`, `camera-stall`, `mic-stall`.
 
 ```sh
-$env:MIDULIVE_FAULTS = 'screen-stop=15,camera-stall=20,mic-stall=25'; .\target\release\midulive.exe
+$env:SIGNALFRAME_FAULTS = 'screen-stop=15,camera-stall=20,mic-stall=25'; .\target\release\signalframe.exe
 ```
 
 End-to-end test without the UI (composites, encodes, records and streams):
@@ -64,7 +64,7 @@ End-to-end test without the UI (composites, encodes, records and streams):
 ```sh
 cargo run -- --selftest --secs 5 rtmp://127.0.0.1:1935/live
 cargo run -- --selftest --list    # detected displays, windows, cameras and microphones
-MIDULIVE_FRAME_TIMINGS=1 cargo run --release -- --selftest --1080p60 --secs 10   # per-frame timings
+SIGNALFRAME_FRAME_TIMINGS=1 cargo run --release -- --selftest --1080p60 --secs 10   # per-frame timings
 cargo run --release -- --selftest --1080p60 --secs 20 --measure-metal --video clip.mp4 --image logo.png
 cargo run --release -- --selftest --1080p60 --secs 12 --video clip.mp4 --reveal --transition
 ```
@@ -121,7 +121,7 @@ vendor/gpui-pre/       GPUI 0.3.12 with performance patches (see its MIDULIVE.md
 crates/platform/       safe wrappers over Windows APIs (Direct3D 11, Media Foundation, WASAPI, WebView2): all `unsafe` FFI lives here
 ```
 
-The app crate has no `unsafe` code: `src/main.rs` declares `#![forbid(unsafe_code)]`. Everything that needs it (C calls, Objective-C methods `objc2` doesn't cover yet, delegates, `CVPixelBuffer` memory) lives in `crates/platform`, with a `SAFETY` comment on every block (`cargo clippy -p midulive-platform -- -W clippy::undocumented_unsafe_blocks`).
+The app crate has no `unsafe` code: `src/main.rs` declares `#![forbid(unsafe_code)]`. Everything that needs it (C calls, Objective-C methods `objc2` doesn't cover yet, delegates, `CVPixelBuffer` memory) lives in `crates/platform`, with a `SAFETY` comment on every block (`cargo clippy -p signalframe-platform -- -W clippy::undocumented_unsafe_blocks`).
 
 ## Translations
 

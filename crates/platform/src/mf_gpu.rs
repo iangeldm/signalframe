@@ -45,9 +45,9 @@ impl GpuFrames {
     }
 
     /// Atributos para crear el lector con decodificación y conversión en la GPU
-    /// (`false`, sin tocarlos, con `MIDULIVE_MF_CPU=1`: todo en la CPU).
+    /// (`false`, sin tocarlos, con `SIGNALFRAME_MF_CPU=1`: todo en la CPU).
     pub(crate) fn configure(&self, attrs: &IMFAttributes) -> bool {
-        if std::env::var_os("MIDULIVE_MF_CPU").is_some_and(|v| v == "1") {
+        if std::env::var_os("SIGNALFRAME_MF_CPU").is_some_and(|v| v == "1") {
             return false;
         }
         // SAFETY: atributos válidos; el administrador vive lo que el lector (lo retiene).

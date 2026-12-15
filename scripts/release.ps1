@@ -1,4 +1,4 @@
-# Publica una versión nueva de Midulive.
+# Publica una versión nueva de SignalFrame.
 #
 #   ./scripts/release.ps1 0.2.0     pone la versión, hace el commit «chore(release): v0.2.0» y lo sube
 #   ./scripts/release.ps1 -DryRun   sólo compila y empaqueta la versión actual en dist/

@@ -1,13 +1,13 @@
 # Compila y empaqueta la versión de Cargo.toml para publicarla:
 #
-#   dist/Midulive-X.Y.Z-windows-x64.zip         la app (midulive.exe y licencias)
-#   dist/Midulive-X.Y.Z-windows-x64.zip.sha256  su suma
+#   dist/SignalFrame-X.Y.Z-windows-x64.zip         la app (signalframe.exe y licencias)
+#   dist/SignalFrame-X.Y.Z-windows-x64.zip.sha256  su suma
 #   dist/release-notes.md                       novedades desde la versión anterior
 #
 # Lo usan la GitHub Action de releases (.github/workflows/release.yml) y
 # `./scripts/release.ps1 -DryRun`.
 #
-# Firma: con MIDULIVE_SIGN_CERT (huella de un certificado de firma de código del
+# Firma: con SIGNALFRAME_SIGN_CERT (huella de un certificado de firma de código del
 # almacén del usuario) el ejecutable se firma con signtool y no lo frena
 # SmartScreen. Si no, las notas explican cómo abrirlo la primera vez.
 #
@@ -18,16 +18,16 @@ $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 
 $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"' | Select-Object -First 1).Matches[0].Groups[1].Value
-$name = "Midulive-$version-windows-x64"
+$name = "SignalFrame-$version-windows-x64"
 $stage = Join-Path dist $name
 $zip = "dist/$name.zip"
 $notes = 'dist/release-notes.md'
 
 # Sin Client ID de Twitch la app publicada no podría iniciar sesión en Twitch.
-$hasEnvFile = (Test-Path .env.local) -and (Select-String -Path .env.local -Pattern '^MIDULIVE_TWITCH_CLIENT_ID=.+' -Quiet)
-if (-not $env:MIDULIVE_TWITCH_CLIENT_ID -and -not $hasEnvFile) {
-    if (-not $Local) { throw 'Falta MIDULIVE_TWITCH_CLIENT_ID (en el entorno o en .env.local)' }
-    Write-Warning 'Sin MIDULIVE_TWITCH_CLIENT_ID: este paquete de prueba no podrá iniciar sesión en Twitch.'
+$hasEnvFile = (Test-Path .env.local) -and (Select-String -Path .env.local -Pattern '^SIGNALFRAME_TWITCH_CLIENT_ID=.+' -Quiet)
+if (-not $env:SIGNALFRAME_TWITCH_CLIENT_ID -and -not $hasEnvFile) {
+    if (-not $Local) { throw 'Falta SIGNALFRAME_TWITCH_CLIENT_ID (en el entorno o en .env.local)' }
+    Write-Warning 'Sin SIGNALFRAME_TWITCH_CLIENT_ID: este paquete de prueba no podrá iniciar sesión en Twitch.'
 }
 
 cargo build --release
@@ -35,7 +35,7 @@ if ($LASTEXITCODE -ne 0) { throw 'cargo build --release falló' }
 
 Remove-Item -Recurse -Force $stage, $zip, "$zip.sha256" -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $stage | Out-Null
-Copy-Item target/release/midulive.exe (Join-Path $stage 'Midulive.exe')
+Copy-Item target/release/signalframe.exe (Join-Path $stage 'SignalFrame.exe')
 # DirectML para quitar el fondo (ONNX Runtime va enlazado en el exe).
 Copy-Item target/release/DirectML.dll $stage
 foreach ($file in 'LICENSE', 'NOTICE.md', 'THIRD_PARTY_LICENSES.md', 'TRADEMARKS.md') {
@@ -43,12 +43,12 @@ foreach ($file in 'LICENSE', 'NOTICE.md', 'THIRD_PARTY_LICENSES.md', 'TRADEMARKS
 }
 
 $signed = $false
-if ($env:MIDULIVE_SIGN_CERT) {
-    signtool sign /sha1 $env:MIDULIVE_SIGN_CERT /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 (Join-Path $stage 'Midulive.exe')
+if ($env:SIGNALFRAME_SIGN_CERT) {
+    signtool sign /sha1 $env:SIGNALFRAME_SIGN_CERT /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 (Join-Path $stage 'SignalFrame.exe')
     if ($LASTEXITCODE -ne 0) { throw 'signtool falló' }
     $signed = $true
 } else {
-    Write-Warning 'Sin MIDULIVE_SIGN_CERT el ejecutable no va firmado.'
+    Write-Warning 'Sin SIGNALFRAME_SIGN_CERT el ejecutable no va firmado.'
 }
 
 Compress-Archive -Path $stage -DestinationPath $zip
@@ -68,7 +68,7 @@ function Add-Section($type, $title) {
 Add-Section 'feat' 'New'
 Add-Section 'fix' 'Fixes'
 Add-Section 'perf' 'Performance'
-[void]$out.Append("## Install`n`nUnzip anywhere and open **Midulive.exe**.")
+[void]$out.Append("## Install`n`nUnzip anywhere and open **SignalFrame.exe**.")
 if (-not $signed) {
     [void]$out.Append(" This build is not signed yet, so Windows SmartScreen may warn the first time: click **More info → Run anyway**.")
 }

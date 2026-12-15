@@ -159,7 +159,7 @@ impl Feed {
         let pool = self.column.as_mut().and_then(|column| column.pool.take());
         let (tx, rx) = sync_channel(1);
         self.job = Some(rx);
-        platform::process::spawn_detached("midulive-chat-feed", move || {
+        platform::process::spawn_detached("signalframe-chat-feed", move || {
             let _ = tx.send(build(style, size, &messages, live, shown, rows, pool));
         });
     }
@@ -682,12 +682,12 @@ mod tests {
         assert!(!feed.moving && layers[0].fx.fade.is_none());
     }
 
-    /// `MIDULIVE_CHAT_PNG=/carpeta cargo test -- --ignored chat_feed_png`: guarda cada estilo para verlo
+    /// `SIGNALFRAME_CHAT_PNG=/carpeta cargo test -- --ignored chat_feed_png`: guarda cada estilo para verlo
     /// y mide lo que cuesta preparar la columna.
     #[test]
     #[ignore]
     fn chat_feed_png() {
-        let dir = std::env::var("MIDULIVE_CHAT_PNG").expect("MIDULIVE_CHAT_PNG");
+        let dir = std::env::var("SIGNALFRAME_CHAT_PNG").expect("SIGNALFRAME_CHAT_PNG");
         for (name, preset) in ChatFeed::PRESETS {
             let style = ChatFeed::default().with_preset(preset);
             let column = platform::autoreleasepool(|_| build(style.clone(), (538, 648), &[], false, None, Vec::new(), None));

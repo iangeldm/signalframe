@@ -170,7 +170,7 @@ fn create(warp: bool) -> Option<Device> {
 
 impl Device {
     /// El dispositivo del proceso (se crea la primera vez; si se pierde, se
-    /// vuelve a crear). `MIDULIVE_WARP=1` usa el rasterizador por software.
+    /// vuelve a crear). `SIGNALFRAME_WARP=1` usa el rasterizador por software.
     pub fn shared() -> Option<Device> {
         let slot = SHARED.get_or_init(Default::default);
         let mut guard = slot.lock();
@@ -179,7 +179,7 @@ impl Device {
         {
             return Some(device.clone());
         }
-        let warp = std::env::var_os("MIDULIVE_WARP").is_some_and(|v| v == "1");
+        let warp = std::env::var_os("SIGNALFRAME_WARP").is_some_and(|v| v == "1");
         let device = create(warp).or_else(|| (!warp).then(|| create(true)).flatten());
         *guard = device.clone();
         device
@@ -491,7 +491,7 @@ fn compile(source: &str, entry: &str, target: &str) -> Result<Vec<u8>, String> {
         D3DCompile(
             source.as_ptr().cast(),
             source.len(),
-            PCSTR(c"midulive.hlsl".as_ptr().cast()),
+            PCSTR(c"signalframe.hlsl".as_ptr().cast()),
             None,
             None,
             PCSTR(entry.as_ptr().cast()),

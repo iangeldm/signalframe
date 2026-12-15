@@ -7,7 +7,7 @@ Plan original y estado resumido: [`PLAN-WINDOWS.md`](PLAN-WINDOWS.md).
 
 ## 1. Contexto en 2 minutos
 
-Midulive es una alternativa a OBS en Rust 2024 + GPUI (Zed). Era solo macOS: el motor usaba ScreenCaptureKit, AVFoundation, VideoToolbox, AudioToolbox, Metal, CoreImage/CoreGraphics/CoreText, Vision y WKWebView.
+SignalFrame es una alternativa a OBS en Rust 2024 + GPUI (Zed). Era solo macOS: el motor usaba ScreenCaptureKit, AVFoundation, VideoToolbox, AudioToolbox, Metal, CoreImage/CoreGraphics/CoreText, Vision y WKWebView.
 
 **Decisiones del usuario (no reabrir):**
 - Solo Windows. El código de macOS se reemplaza, sin `#[cfg]` dobles.
@@ -37,7 +37,7 @@ Midulive es una alternativa a OBS en Rust 2024 + GPUI (Zed). Era solo macOS: el 
 |---|---|---|
 | `lib.rs` | Utilidades comunes: `from_system_or` (catch_unwind), `wide`/`from_wide` y `autoreleasepool`, que en Windows no hace nada y se conserva por compatibilidad. | — |
 | `com.rs` | `ensure()` (COM MTA por hilo) y `media_foundation()` (`MFStartup` una vez). | COM, MF |
-| `gfx.rs` | `Device::shared()`: D3D11 en el adaptador 0, multihilo, `MIDULIVE_WARP=1` para usar WARP. `Texture` (vistas SRV/RTV; en NV12, R8 = luma y RG8 = croma), `Renderer` (pipeline de capas y reducción por bloques), `Pass::draw`, `Pending::wait`, `Scaler` (escalado NV12 con `ID3D11VideoProcessor`), `adapters()`. | D3D11, DXGI, D3DCompile |
+| `gfx.rs` | `Device::shared()`: D3D11 en el adaptador 0, multihilo, `SIGNALFRAME_WARP=1` para usar WARP. `Texture` (vistas SRV/RTV; en NV12, R8 = luma y RG8 = croma), `Renderer` (pipeline de capas y reducción por bloques), `Pass::draw`, `Pending::wait`, `Scaler` (escalado NV12 con `ID3D11VideoProcessor`), `adapters()`. | D3D11, DXGI, D3DCompile |
 | `cv.rs` | `PixelBuffer(Arc<Surface>)`: textura en la GPU y copia en CPU solo mientras se escribe. `BufferPool` reutiliza una superficie cuando `strong_count == 1`. `lock_read` lee la textura a memoria (solo para diagnóstico). `PixelBufferMut` sube a la GPU en `into_shared`. Constantes `kCVPixelFormatType_*` con los mismos FourCC. | D3D11 |
 | `cm.rs` | `CMTime`, `CMTimeFlags`, `CMClock { origin: Instant }`, `CMSampleBuffer` (imagen, audio f32 o codificado), trait `SampleBufferExt`. | Rust puro |
 | `cf.rs` | Bolsa de propiedades con forma de CoreFoundation (`CFNumber`, `CFBoolean`, `CFArray`, `CFDictionary`). | Rust puro |
@@ -50,7 +50,7 @@ Midulive es una alternativa a OBS en Rust 2024 + GPUI (Zed). Era solo macOS: el 
 | `nal.rs` | Annex B → AVCC y átomos `avcC`/`hvcC` (con tests). | Rust puro |
 | `aac.rs` | `AacEncoder` con el MFT AAC (`CLSID 93AF0C51…`) y remuestreo lineal. Admite 96/128/160/192 kbps. | MF |
 | `av.rs` | `Asset`/`Reader`: `IMFSourceReader` síncrono → NV12 en CPU → `PixelBuffer::from_bytes`; audio en f32. | MF |
-| `web.rs` | `WebPage`: hilo STA `midulive-web` con `DispatcherQueue` y `Compositor`. WebView2 `CompositionController` → `ContainerVisual` → WGC `CreateFromVisual` → BGRA con alfa. `snapshot()` entrega el último frame (el mismo buffer si no cambió). | WebView2, UI.Composition, WGC |
+| `web.rs` | `WebPage`: hilo STA `signalframe-web` con `DispatcherQueue` y `Compositor`. WebView2 `CompositionController` → `ContainerVisual` → WGC `CreateFromVisual` → BGRA con alfa. `snapshot()` entrega el último frame (el mismo buffer si no cambió). | WebView2, UI.Composition, WGC |
 | `vision.rs` | **Stub**: `segment()` devuelve `Err`. | — |
 | `input.rs` | `MouseButtonHook` con `WH_MOUSE_LL`. Numeración de botones de macOS: 2 = central, 3 = X1, 4 = X2. | Win32 |
 | `process.rs` | `spawn_detached`, `set_thread_qos` (prioridad + EcoQoS desactivado), `Activity` (`PowerSetRequest`), `sysctl_*` emulados, `is_running`, `attach_console`, `run_message_loop`. | Win32 |
@@ -61,7 +61,7 @@ Midulive es una alternativa a OBS en Rust 2024 + GPUI (Zed). Era solo macOS: el 
 
 **Detalle de `capture_win.rs`:**
 - Pantalla y ventana: WGC con `CreateFreeThreaded`. Cada frame se copia a un pool BGRA y se limita a `interval_hns`.
-- Audio del sistema: WASAPI process loopback que excluye el árbol de procesos de Midulive (`process_loopback_client`). Si no se puede, cae a la salida predeterminada en bucle.
+- Audio del sistema: WASAPI process loopback que excluye el árbol de procesos de SignalFrame (`process_loopback_client`). Si no se puede, cae a la salida predeterminada en bucle.
 - Micrófono: WASAPI compartido con sondeo cada 5 ms.
 - Cámara: `IMFSourceReader` síncrono → NV12 en CPU → `PixelBuffer::from_bytes`.
 - Permisos: registro `CapabilityAccessManager`.
@@ -78,9 +78,9 @@ Midulive es una alternativa a OBS en Rust 2024 + GPUI (Zed). Era solo macOS: el 
 | `config.rs` | Rutas locales de Windows en el navegador, `temp_dir`, sin permisos 0o600, AAC hasta 192. |
 | `main.rs` | `windows_subsystem` en release, `attach_console` para `--selftest`/`--import-obs`. |
 | `ui/mod.rs` | Atajos `ctrl-` y `alt-f4`, sin `traffic_light_position`. |
-| `ui/main_view.rs` | Menú «Midulive» con un dropdown en la barra de título, Helium en Windows, glifos ⌘ → `Ctrl+`. |
+| `ui/main_view.rs` | Menú «SignalFrame» con un dropdown en la barra de título, Helium en Windows, glifos ⌘ → `Ctrl+`. |
 | `ui/preview_image.rs` | Preview temporal: NV12 → BGRA en CPU → `paint_image`, y `drop_image` del frame anterior. |
-| `build.rs` | Incrusta `resources/windows/midulive.rc` (icono y versión) con `embed-resource`, generando el `.rc` en `OUT_DIR`. |
+| `build.rs` | Incrusta `resources/windows/signalframe.rc` (icono y versión) con `embed-resource`, generando el `.rc` en `OUT_DIR`. |
 
 ---
 
@@ -102,9 +102,9 @@ Midulive es una alternativa a OBS en Rust 2024 + GPUI (Zed). Era solo macOS: el 
 ```sh
 cargo check --tests --message-format short
 CARGO_INCREMENTAL=0 timeout 1200 cargo test --workspace
-cargo test -p midulive-platform -- --ignored --nocapture        # capturas reales (pantalla y audio del sistema)
-./target/debug/midulive.exe --selftest --secs 5 --snapshot out.png [--browser RUTA|URL] [--vertical] [--effects] [--chat 500] [--hevc]
-MIDULIVE_DEBUG_ENCODER=1 ...                                    # traza del MFT en stderr
+cargo test -p signalframe-platform -- --ignored --nocapture        # capturas reales (pantalla y audio del sistema)
+./target/debug/signalframe.exe --selftest --secs 5 --snapshot out.png [--browser RUTA|URL] [--vertical] [--effects] [--chat 500] [--hevc]
+SIGNALFRAME_DEBUG_ENCODER=1 ...                                    # traza del MFT en stderr
 ffprobe -v error -show_entries stream=codec_name,width,height -of compact ARCHIVO.mp4
 ```
 
@@ -150,7 +150,7 @@ Cada punto indica el objetivo, los archivos, los pasos y cuándo se da por termi
 
 ### R2. Preview sin copias en la interfaz — ✅ hecho
 
-**Implementado** (detalle en `vendor/gpui-pre-windows/MIDULIVE.md`): `gpui-pre-windows` copiado a `vendor/` y parcheado (`shared_surfaces.rs`); `SharedSurface` + `Window::paint_surface` en `vendor/gpui-pre`; `BufferPool::new_shared` (`D3D11_RESOURCE_MISC_SHARED`, handle legacy con `GetSharedHandle`, sin cerrar) para el preview; `preview_image.rs` usa `paint_surface` y vuelve a la imagen por CPU si `SHARED_SURFACE_FAILED` o `MIDULIVE_PREVIEW_CPU=1`. Se mantiene NV12 (shader YCbCr→RGB en GPUI) y no hace falta keyed mutex: `complete_render` ya espera a la GPU y el renderer retiene el `keep_alive` un frame más. **Medido:** perfil de demostración con cámara, CPU de la app 25,3 % → 11,6 %; colores idénticos al camino por CPU (±1).
+**Implementado** (detalle en `vendor/gpui-pre-windows/MIDULIVE.md`): `gpui-pre-windows` copiado a `vendor/` y parcheado (`shared_surfaces.rs`); `SharedSurface` + `Window::paint_surface` en `vendor/gpui-pre`; `BufferPool::new_shared` (`D3D11_RESOURCE_MISC_SHARED`, handle legacy con `GetSharedHandle`, sin cerrar) para el preview; `preview_image.rs` usa `paint_surface` y vuelve a la imagen por CPU si `SHARED_SURFACE_FAILED` o `SIGNALFRAME_PREVIEW_CPU=1`. Se mantiene NV12 (shader YCbCr→RGB en GPUI) y no hace falta keyed mutex: `complete_render` ya espera a la GPU y el renderer retiene el `keep_alive` un frame más. **Medido:** perfil de demostración con cámara, CPU de la app 25,3 % → 11,6 %; colores idénticos al camino por CPU (±1).
 
 **Plan original (referencia):**
 
@@ -181,12 +181,12 @@ Cada punto indica el objetivo, los archivos, los pasos y cuándo se da por termi
 
 ### R3. Audio de las fuentes de navegador al mezclador — ✅ hecho
 
-**Implementado:** `web::PageAudio` (hilo `midulive-web-audio`) captura con `process_tree_audio` (loopback INCLUDE) el PID de `ICoreWebView2::BrowserProcessId`, y sigue al navegador si se relanza. Todas las páginas comparten ese proceso, así que es **una sola entrada** del mezclador (`Inner::browser_audio` en `core.rs`), que se crea mientras haya alguna captura de navegador y suena si alguna fuente de navegador visible no tiene `BrowserSource::muted`. `muted` no forma parte de la `CaptureKey` (no reabre la página). La salida local de la página no se silencia. Verificado: una página con un tono de 1 kHz por WebAudio aparece en el MP4 de `--selftest --browser` a −13,6 dB RMS.
+**Implementado:** `web::PageAudio` (hilo `signalframe-web-audio`) captura con `process_tree_audio` (loopback INCLUDE) el PID de `ICoreWebView2::BrowserProcessId`, y sigue al navegador si se relanza. Todas las páginas comparten ese proceso, así que es **una sola entrada** del mezclador (`Inner::browser_audio` en `core.rs`), que se crea mientras haya alguna captura de navegador y suena si alguna fuente de navegador visible no tiene `BrowserSource::muted`. `muted` no forma parte de la `CaptureKey` (no reabre la página). La salida local de la página no se silencia. Verificado: una página con un tono de 1 kHz por WebAudio aparece en el MP4 de `--selftest --browser` a −13,6 dB RMS.
 
 **Plan original (referencia):**
 
 
-**Problema:** el loopback del sistema excluye el árbol de procesos de Midulive, y WebView2 es hijo suyo. El audio de una página suena por los altavoces pero no entra en la emisión. En macOS sí entraba, porque WebKit corría en otro proceso.
+**Problema:** el loopback del sistema excluye el árbol de procesos de SignalFrame, y WebView2 es hijo suyo. El audio de una página suena por los altavoces pero no entra en la emisión. En macOS sí entraba, porque WebKit corría en otro proceso.
 
 **Pasos:**
 1. En `web.rs`, sacar `webview.BrowserProcessId()` (`ICoreWebView2::BrowserProcessId`).
@@ -201,7 +201,7 @@ Cada punto indica el objetivo, los archivos, los pasos y cuándo se da por termi
 
 ### R4. Cámaras y vídeos de archivo sin pasar por CPU — ✅ hecho (salvo el paso 3)
 
-**Implementado:** `mf_gpu.rs` (`GpuFrames`): `IMFDXGIDeviceManager` sobre `Device::shared()`, `MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS` y `MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING`; cada muestra se copia en la GPU (`CopySubresourceRegion` desde `IMFDXGIBuffer`) a un pool NV12 propio. Si la muestra no trae textura, se usa la copia por memoria de siempre; `MIDULIVE_MF_CPU=1` la fuerza. Los vídeos con `MF_MT_VIDEO_ROTATION` se giran con `gfx::Scaler::rotated` (`VideoProcessorSetStreamRotation`), también por el camino de CPU. `Asset::missing_video_codec` y aviso en la UI al añadir un vídeo sin decodificador (HEVC/AV1/VP9 de Microsoft Store); el lector devuelve el mismo motivo. Prueba ignorada `av::tests::phone_videos_come_out_upright` con `tests/data/phone-rotated.mp4`.
+**Implementado:** `mf_gpu.rs` (`GpuFrames`): `IMFDXGIDeviceManager` sobre `Device::shared()`, `MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS` y `MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING`; cada muestra se copia en la GPU (`CopySubresourceRegion` desde `IMFDXGIBuffer`) a un pool NV12 propio. Si la muestra no trae textura, se usa la copia por memoria de siempre; `SIGNALFRAME_MF_CPU=1` la fuerza. Los vídeos con `MF_MT_VIDEO_ROTATION` se giran con `gfx::Scaler::rotated` (`VideoProcessorSetStreamRotation`), también por el camino de CPU. `Asset::missing_video_codec` y aviso en la UI al añadir un vídeo sin decodificador (HEVC/AV1/VP9 de Microsoft Store); el lector devuelve el mismo motivo. Prueba ignorada `av::tests::phone_videos_come_out_upright` con `tests/data/phone-rotated.mp4`.
 
 **Medido** (`--selftest`, media de 15 s): vídeo H.264 1080p30, CPU 68,6 % → 14,1 %; cámara 720p, 10,5 % → 8,0 %. Probados giros de +90 y −90 y HEVC.
 
@@ -230,19 +230,19 @@ Cada punto indica el objetivo, los archivos, los pasos y cuándo se da por termi
 3. **Bordes de WGC en Windows 10** (pendiente: necesita la feature `Security_Authorization_AppCapabilityAccess` de `windows`, que recompila el crate entero, ~400 MB en `target/`; y no hay un Windows 10 para comprobarlo): `SetIsBorderRequired(false)` necesita antes `GraphicsCaptureAccess::RequestAccessAsync(Borderless)`. Llamarlo una vez al arrancar la captura.
 4. ✅ **Frecuencia de captura** (hecho: `limit_updates` pone `SetMinUpdateInterval` 3 ms por debajo del intervalo, también al cambiar los fps; el filtro por tiempo sigue mandando). Plan original: en Windows 11 24H2+, usar `GraphicsCaptureSession::SetMinUpdateInterval` además del filtro por tiempo.
 5. **Estado térmico:** hoy siempre es `Nominal`. Opción: `PowerRegisterForEffectivePowerModeNotifications` para el modo «Mejor batería».
-6. ✅ **Ajustes → botones del ratón** (hecho de otra forma: `has_permission()` es `false` sólo si `SetWindowsHookExW` falló, así el aviso «reinicia Midulive» tiene sentido). Plan original: el aviso de «permiso» ya no aplica (`has_permission()` siempre es `true`). Se puede quitar el bloque `missing_permission` de `ui/settings.rs`.
+6. ✅ **Ajustes → botones del ratón** (hecho de otra forma: `has_permission()` es `false` sólo si `SetWindowsHookExW` falló, así el aviso «reinicia SignalFrame» tiene sentido). Plan original: el aviso de «permiso» ya no aplica (`has_permission()` siempre es `true`). Se puede quitar el bloque `missing_permission` de `ui/settings.rs`.
 7. ✅ **`name_from_unique_id`** (hecho: los ids `{…}` de WASAPI se nombran con `IMMDeviceEnumerator::GetDevice`, que conoce también los desconectados). Plan original: solo entiende IDs `AppleUSBAudioEngine:`. Los IDs de WASAPI (`{0.0.1.00000000}.{guid}`) no llevan nombre; guardar el nombre en la configuración al elegir el dispositivo o consultarlo con `IMMDeviceEnumerator::GetDevice`. Las pruebas de `ui/mouse_tests.rs` usan IDs de Apple como datos de prueba (inofensivo).
 8. **Avisos `dead_code`:** `cv::PixelBuffer::from_texture` (se usará en R4), `gfx::Texture::resource`, `mf_encoder::Command` y `gpu::Thermal::Fair`. Limpiar al cerrar R4/R5.
-9. ✅ **Importación de OBS** (hecho: `wasapi_*`, `monitor_capture` por `monitor_id`, `window_capture`/`game_capture` con `título:clase:exe`, `game_capture` a pantalla completa → pantalla principal, `dshow_input` emparejada con el id de Media Foundation por la parte antes de `#{`, `text_gdiplus*`; prueba `imports_obs_sources_from_windows`; `app_running` usa `count_running("midulive.exe")`). Plan original: añadir los IDs de fuente de OBS para Windows (`monitor_capture`, `window_capture`, `game_capture`→ventana, `dshow_input`, `wasapi_input_capture`, `wasapi_output_capture`, `wasapi_process_output_capture`, `text_gdiplus*`). Conservar los de macOS y añadir una prueba con un `basic/scenes/*.json` de Windows. Revisar el bloque ≈ líneas 676–703 (mapeo de IDs) y `pgrep` ≈ 1155, que debe pasar a `platform::process::is_running("obs64.exe")`. **No se ha revisado aún.**
+9. ✅ **Importación de OBS** (hecho: `wasapi_*`, `monitor_capture` por `monitor_id`, `window_capture`/`game_capture` con `título:clase:exe`, `game_capture` a pantalla completa → pantalla principal, `dshow_input` emparejada con el id de Media Foundation por la parte antes de `#{`, `text_gdiplus*`; prueba `imports_obs_sources_from_windows`; `app_running` usa `count_running("signalframe.exe")`). Plan original: añadir los IDs de fuente de OBS para Windows (`monitor_capture`, `window_capture`, `game_capture`→ventana, `dshow_input`, `wasapi_input_capture`, `wasapi_output_capture`, `wasapi_process_output_capture`, `text_gdiplus*`). Conservar los de macOS y añadir una prueba con un `basic/scenes/*.json` de Windows. Revisar el bloque ≈ líneas 676–703 (mapeo de IDs) y `pgrep` ≈ 1155, que debe pasar a `platform::process::is_running("obs64.exe")`. **No se ha revisado aún.**
 
 ### R6. Release y CI
 
-1. ✅ **Compilación `--release`** (hecho el 2026-12-09: 17,5 min desde cero, exe de 68 MB, zip de 42 MB con `DirectML.dll`; subsistema GUI sin consola, icono y versión correctos; `--selftest` en release con cámara, recorte, vídeo girado, navegador con audio y HEVC, todo bien. Sin Client ID: `./scripts/package.ps1 -Local` hace un paquete de prueba que no inicia sesión en Twitch). Plan original: probarla con ≥ 6 GB libres (`cargo build --release`, LTO fat). Luego `./scripts/package.ps1` (necesita `MIDULIVE_TWITCH_CLIENT_ID` en `.env.local`) y comprobar el zip, el icono del exe y que arranca sin consola.
-2. **Firma:** con un certificado, `MIDULIVE_SIGN_CERT` y `signtool` (ya contemplado en `package.ps1`).
-3. **Workflow de pruebas en `windows-latest` con `MIDULIVE_WARP=1`:** antes hay que hacer que las pruebas de codificador por hardware **se salten** si `platform::vt::hardware_encoders(false)` está vacío (añadir un `fn hardware_or_skip()` en los tests de `video_encoder.rs`, `enhanced_session.rs` y `recorder.rs`).
+1. ✅ **Compilación `--release`** (hecho el 2026-12-09: 17,5 min desde cero, exe de 68 MB, zip de 42 MB con `DirectML.dll`; subsistema GUI sin consola, icono y versión correctos; `--selftest` en release con cámara, recorte, vídeo girado, navegador con audio y HEVC, todo bien. Sin Client ID: `./scripts/package.ps1 -Local` hace un paquete de prueba que no inicia sesión en Twitch). Plan original: probarla con ≥ 6 GB libres (`cargo build --release`, LTO fat). Luego `./scripts/package.ps1` (necesita `SIGNALFRAME_TWITCH_CLIENT_ID` en `.env.local`) y comprobar el zip, el icono del exe y que arranca sin consola.
+2. **Firma:** con un certificado, `SIGNALFRAME_SIGN_CERT` y `signtool` (ya contemplado en `package.ps1`).
+3. **Workflow de pruebas en `windows-latest` con `SIGNALFRAME_WARP=1`:** antes hay que hacer que las pruebas de codificador por hardware **se salten** si `platform::vt::hardware_encoders(false)` está vacío (añadir un `fn hardware_or_skip()` en los tests de `video_encoder.rs`, `enhanced_session.rs` y `recorder.rs`).
 4. ✅ **Licencias** (regeneradas con cargo-about 0.9.3; la sección del modelo y de ONNX Runtime vive en `scripts/licenses.hbs`). Plan original: regenerar `THIRD_PARTY_LICENSES.md` con `scripts/licenses.sh` (cargo-about; `about.toml` ya apunta a Windows). Entran nuevas dependencias: `windows`, `webview2-com`, `image`, `embed-resource`.
 5. **Instalador (opcional):** Inno Setup o MSIX que compruebe el WebView2 Runtime (en Windows 10 puede faltar) y cree el acceso directo del menú Inicio.
-6. ✅ **Tiempos de la web** (hecho: README y web con Windows frente a OBS 33. Midulive gasta **más CPU** que OBS (46 % frente a 32 %), la mitad de memoria y ~45 % menos GPU. La mitad de su CPU es el overlay de WebView2; `--in-process-gpu` la bajó de 52 a 46 %. Pendiente bajarla más: ver R8). Plan original: en `web/` y README, la tabla «Light by design» es de macOS (ya lo indica). Medir en Windows con `MIDULIVE_FRAME_TIMINGS=1` y actualizarla.
+6. ✅ **Tiempos de la web** (hecho: README y web con Windows frente a OBS 33. SignalFrame gasta **más CPU** que OBS (46 % frente a 32 %), la mitad de memoria y ~45 % menos GPU. La mitad de su CPU es el overlay de WebView2; `--in-process-gpu` la bajó de 52 a 46 %. Pendiente bajarla más: ver R8). Plan original: en `web/` y README, la tabla «Light by design» es de macOS (ya lo indica). Medir en Windows con `SIGNALFRAME_FRAME_TIMINGS=1` y actualizarla.
 
 ### R7. Robustez (después de R1–R4) — parcial
 
@@ -271,7 +271,7 @@ Cada punto indica el objetivo, los archivos, los pasos y cuándo se da por termi
 
 ### R8. CPU frente a OBS (medido el 2026-12-09)
 
-Misma escena (pantalla 1080p, BRIO a 1080p30, micro y overlay web animado; NVENC H.264 10 Mbps a archivo): Midulive 46 % de un núcleo, OBS 33 32 %. Desglose de Midulive: WebView2 ~25 (proceso de GPU ~19 y render ~5), proceso principal ~17. Ideas:
+Misma escena (pantalla 1080p, BRIO a 1080p30, micro y overlay web animado; NVENC H.264 10 Mbps a archivo): SignalFrame 46 % de un núcleo, OBS 33 32 %. Desglose de SignalFrame: WebView2 ~25 (proceso de GPU ~19 y render ~5), proceso principal ~17. Ideas:
 - **Overlay:** WebView2 dibuja al refresco del monitor por composición. OBS usa CEF sin ventana con textura compartida y fps limitados. Opciones: CEF (pesa), o `ICoreWebView2` con un `requestAnimationFrame` limitado por script (riesgo: cambia el comportamiento de la página).
 - **Proceso principal:** perfilar con ETW/WPR (`wpr -start CPU`) las ~17 % (captura WGC a 1080p30, compositor, codificador, audio).
 - Script de medición reproducible: ver la sesión del 2026-12-09 (bench.ps1 mide el árbol de procesos; OBS con perfil y colección temporales, restaurando `user.ini`/`global.ini` y `.sentinel`). Convendría llevarlo a `scripts/bench.ps1`.

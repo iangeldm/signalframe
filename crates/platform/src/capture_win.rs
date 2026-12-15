@@ -346,11 +346,11 @@ fn audio_loop(device: IMMDevice, loopback: bool, rate: u32, handler: Arc<dyn Sam
     // SAFETY: cliente de audio del dispositivo; el formato vive durante la
     // inicialización y los búferes de captura se devuelven tras copiarlos.
     unsafe {
-        // El sonido del sistema, sin el de Midulive (como en macOS); si Windows
+        // El sonido del sistema, sin el de SignalFrame (como en macOS); si Windows
         // no lo admite, el de la salida predeterminada entero.
         let own = if loopback { process_loopback_client(std::process::id(), false) } else { None };
         if loopback && own.is_none() {
-            log::info!("Audio del sistema: Windows no permite excluir el de Midulive; se captura la salida entera");
+            log::info!("Audio del sistema: Windows no permite excluir el de SignalFrame; se captura la salida entera");
         }
         let client: IAudioClient = match own {
             Some(client) => client,
@@ -365,8 +365,8 @@ fn audio_loop(device: IMMDevice, loopback: bool, rate: u32, handler: Arc<dyn Sam
             if !loopback {
                 return Err(e.to_string());
             }
-            // El cliente sin Midulive no aceptó el formato: la salida entera.
-            log::info!("Audio del sistema: sin exclusión de Midulive ({e})");
+            // El cliente sin SignalFrame no aceptó el formato: la salida entera.
+            log::info!("Audio del sistema: sin exclusión de SignalFrame ({e})");
             client = device.Activate(CLSCTX_ALL, None).map_err(|e| e.to_string())?;
             client
                 .Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 1_000_000, 0, (&raw const format).cast(), None)
@@ -472,7 +472,7 @@ fn spawn_audio(device: IMMDevice, loopback: bool, rate: u32, handler: Arc<dyn Sa
     // SAFETY: los dispositivos de MMDevice son objetos COM libres de hilos.
     unsafe impl Send for SendDevice {}
     let device = SendDevice(device);
-    crate::process::spawn_detached(if loopback { "midulive-loopback" } else { "midulive-mic" }, move || {
+    crate::process::spawn_detached(if loopback { "signalframe-loopback" } else { "signalframe-mic" }, move || {
         let device = device;
         crate::process::set_thread_qos(crate::process::ThreadQos::UserInteractive);
         if let Err(e) = audio_loop(device.0, loopback, rate, handler, stop) {
@@ -779,7 +779,7 @@ impl Session {
         if self.video {
             let (id, canvas, format, handler) =
                 (self.device.id.clone(), self.canvas, self.pixel_format, self.handler.clone());
-            crate::process::spawn_detached("midulive-camera", move || {
+            crate::process::spawn_detached("signalframe-camera", move || {
                 crate::process::set_thread_qos(crate::process::ThreadQos::UserInteractive);
                 if let Err(e) = camera_loop(&id, canvas, format, handler, &stop) {
                     log::warn!("Cámara: {e}");
@@ -926,7 +926,7 @@ mod tests {
     }
 
     /// Con algo sonando, el audio del sistema llega (sin el de este proceso).
-    /// `cargo test -p midulive-platform -- --ignored system_audio`
+    /// `cargo test -p signalframe-platform -- --ignored system_audio`
     #[test]
     #[ignore = "necesita un dispositivo de audio"]
     fn system_audio_delivers_samples() {

@@ -145,8 +145,8 @@ pub fn diagnose(
             )
             .into(),
             fix: tr(
-                "Reinicia Midulive y, si sigue igual, actualiza el controlador de la tarjeta gráfica y reinicia el equipo. En una máquina virtual, activa la aceleración 3D.",
-                "Restart Midulive and, if it persists, update the graphics driver and restart the computer. In a virtual machine, turn on 3D acceleration.",
+                "Reinicia SignalFrame y, si sigue igual, actualiza el controlador de la tarjeta gráfica y reinicia el equipo. En una máquina virtual, activa la aceleración 3D.",
+                "Restart SignalFrame and, if it persists, update the graphics driver and restart the computer. In a virtual machine, turn on 3D acceleration.",
             )
             .into(),
             action: None,

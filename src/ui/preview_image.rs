@@ -7,7 +7,7 @@
 //! compositor no lo reutiliza antes de tiempo.
 //!
 //! Si no se puede (la interfaz va en otro adaptador, la textura no se pudo
-//! compartir, o `MIDULIVE_PREVIEW_CPU=1`), el frame se copia a una imagen BGRA
+//! compartir, o `SIGNALFRAME_PREVIEW_CPU=1`), el frame se copia a una imagen BGRA
 //! que GPUI sube a su atlas: una conversión por frame nuevo, y la imagen
 //! anterior se suelta del atlas.
 
@@ -68,6 +68,6 @@ pub fn paint(window: &mut Window, bounds: Bounds<Pixels>, canvas: Canvas, frame:
 /// Pintar copiando a la CPU: forzado o porque GPUI no pudo abrir la textura.
 fn cpu_only() -> bool {
     static FORCED: std::sync::LazyLock<bool> =
-        std::sync::LazyLock::new(|| std::env::var_os("MIDULIVE_PREVIEW_CPU").is_some_and(|v| v == "1"));
+        std::sync::LazyLock::new(|| std::env::var_os("SIGNALFRAME_PREVIEW_CPU").is_some_and(|v| v == "1"));
     *FORCED || gpui_kit::SHARED_SURFACE_FAILED.load(std::sync::atomic::Ordering::Relaxed)
 }

@@ -102,7 +102,7 @@ impl BrowserCapture {
         let interval = Duration::from_nanos(1_000_000_000 / fps);
         let stop_ticker = stop.clone();
         let page_source = source.clone();
-        let spawned = std::thread::Builder::new().name("midulive-browser".into()).spawn(move || {
+        let spawned = std::thread::Builder::new().name("signalframe-browser".into()).spawn(move || {
             let mut next = Instant::now();
             let mut awake = true;
             let (mut generation, mut changed_at) = (slot.generation(), next);
@@ -314,7 +314,7 @@ fn on_page_thread(work: impl FnOnce() + Send + 'static) {
     static QUEUE: std::sync::LazyLock<Option<crossbeam_channel::Sender<Job>>> = std::sync::LazyLock::new(|| {
         let (tx, rx) = crossbeam_channel::unbounded::<Job>();
         std::thread::Builder::new()
-            .name("midulive-pages".into())
+            .name("signalframe-pages".into())
             .spawn(move || {
                 for job in rx {
                     job();

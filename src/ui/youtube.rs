@@ -608,7 +608,7 @@ pub fn settings_block(yt: &Entity<YouTube>, main: &Entity<MainView>, cx: &App) -
                     }
                 }
             };
-            let message = tr("Autoriza Midulive con tu cuenta de Google en el navegador.", "Authorize Midulive with your Google account in the browser.");
+            let message = tr("Autoriza SignalFrame con tu cuenta de Google en el navegador.", "Authorize SignalFrame with your Google account in the browser.");
             accounts::waiting_box(message, cx)
                 .child(
                     h_flex()

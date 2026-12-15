@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Genera resources/windows/midulive.ico: una antena de emisión en pixel-art sobre el
+"""Genera resources/windows/signalframe.ico: una antena de emisión en pixel-art sobre el
 mismo cuadrado oscuro redondeado que los iconos de midterm y Mini.
 
 Requiere Pillow.  Uso: python scripts/make-icon.py [preview.png]
@@ -64,7 +64,7 @@ def main() -> None:
         master.save(sys.argv[1])
         return
     # Windows elige el tamaño según el lugar (barra de tareas, Explorador, Alt+Tab…).
-    out = root / "resources" / "windows" / "midulive.ico"
+    out = root / "resources" / "windows" / "signalframe.ico"
     out.parent.mkdir(parents=True, exist_ok=True)
     master.save(out, format="ICO", sizes=[(s, s) for s in (16, 20, 24, 32, 40, 48, 64, 96, 128, 256)])
     print(f"Listo: {out}")

@@ -3,7 +3,7 @@
 //!
 //! Se leen el perfil y la colección de escenas activos (`user.ini`), el servicio
 //! principal (`service.json`) y las salidas extra de Aitum Multistream. Lo que
-//! Midulive no sabe representar (lienzos secundarios, filtros, escenas anidadas…)
+//! SignalFrame no sabe representar (lienzos secundarios, filtros, escenas anidadas…)
 //! no se importa y queda explicado en las notas del informe.
 
 use crate::config::{
@@ -248,7 +248,7 @@ fn parse_size(text: &str) -> Option<(f32, f32)> {
     Some((w.parse().ok()?, h.parse().ok()?))
 }
 
-/// Escala con la que Midulive captura una pantalla: los recortes, en píxeles
+/// Escala con la que SignalFrame captura una pantalla: los recortes, en píxeles
 /// de la pantalla en OBS, pasan a píxeles de la captura.
 fn capture_fit(pixels: (f32, f32), canvas: (f32, f32)) -> f32 {
     let pixels = (f64::from(pixels.0), f64::from(pixels.1));
@@ -377,7 +377,7 @@ impl Item {
             6 if visible.0 <= bw && visible.1 <= bh => visible,                // sólo reducir
             _ => (visible.0 * inner, visible.1 * inner),                       // encajar
         };
-        // Midulive siempre centra el contenido en su caja: con «encajar» centrado
+        // SignalFrame siempre centra el contenido en su caja: con «encajar» centrado
         // basta con la caja de OBS, que además no depende del tamaño original.
         if self.bounds_type == 2 && self.bounds_align == 0 {
             return (bx, by, bw, bh);
@@ -391,7 +391,7 @@ impl Item {
 
 enum Mapped {
     /// Fuente de vídeo: tipo, tamaño original en OBS y factor de su recorte
-    /// para pasarlo a los píxeles que captura Midulive.
+    /// para pasarlo a los píxeles que captura SignalFrame.
     Visual { kind: SourceKind, native: Option<(f32, f32)>, crop_factor: (f32, f32), opacity: f32 },
     /// Cuenta atrás de cd.twitch-countdown.com; `page` es el tamaño de la página.
     Countdown { countdown: Countdown, page: (f32, f32) },
@@ -427,7 +427,7 @@ impl Importer<'_> {
         self.canvas = (output.0 as f32, output.1 as f32);
         if base != output {
             self.note(format!(
-                "OBS componía a {}×{} y reescalaba a {}×{}: Midulive compone directamente a {}×{} (posiciones reescaladas)",
+                "OBS componía a {}×{} y reescalaba a {}×{}: SignalFrame compone directamente a {}×{} (posiciones reescaladas)",
                 base.0, base.1, output.0, output.1, output.0, output.1
             ));
         }
@@ -503,7 +503,7 @@ impl Importer<'_> {
         if let Some(format) = format
             && format != "mp4"
         {
-            self.notes.push(format!("Grabación en «{format}» de OBS: Midulive graba en MP4"));
+            self.notes.push(format!("Grabación en «{format}» de OBS: SignalFrame graba en MP4"));
         }
         if let Some(reconnect) = ini.flag("Output", "Reconnect") {
             out.auto_reconnect = reconnect;
@@ -529,7 +529,7 @@ impl Importer<'_> {
                     self.note(format!("Servicio principal «{name}»: no se conoce su servidor RTMP; no se importa"));
                 } else {
                     if settings["use_auth"].as_bool() == Some(true) {
-                        self.note("El servidor personalizado de OBS usa usuario y contraseña: Midulive no los admite");
+                        self.note("El servidor personalizado de OBS usa usuario y contraseña: SignalFrame no los admite");
                     }
                     let label = if name.is_empty() { platform.label() } else { name };
                     targets.push((platform, label.to_string(), server.to_string(), key));
@@ -555,7 +555,7 @@ impl Importer<'_> {
             targets.push((platform_for(name, server), name.to_string(), server.to_string(), key.to_string()));
         }
 
-        // Emisiones del lienzo vertical: Midulive tiene un único lienzo.
+        // Emisiones del lienzo vertical: SignalFrame tiene un único lienzo.
         let vertical = read_json(&obs.join("plugin_config").join("vertical-canvas").join("config.json"));
         let vertical_outputs = vertical["canvas"]
             .as_array()
@@ -564,7 +564,7 @@ impl Importer<'_> {
             .flat_map(|c| c["stream_outputs"].as_array().into_iter().flatten())
             .count();
         if vertical_outputs > 0 {
-            self.note(format!("{vertical_outputs} emisión(es) del lienzo vertical no importadas (Midulive tiene un solo lienzo)"));
+            self.note(format!("{vertical_outputs} emisión(es) del lienzo vertical no importadas (SignalFrame tiene un solo lienzo)"));
         }
         targets
     }
@@ -607,7 +607,7 @@ impl Importer<'_> {
 
     /// Multiplica `value` por el factor de cada filtro activo de `source` que
     /// `factor` reconoce (por su id y sus ajustes) y anota los demás, que
-    /// Midulive no sabe aplicar.
+    /// SignalFrame no sabe aplicar.
     fn fold_filters(
         &mut self,
         source: &Value,
@@ -678,7 +678,7 @@ impl Importer<'_> {
             "coreaudio_input_capture" | "wasapi_input_capture" => Mapped::Mic,
             "coreaudio_output_capture" | "sck_audio_capture" | "wasapi_output_capture" => Mapped::SystemAudio,
             "wasapi_process_output_capture" => {
-                self.note(format!("«{name}»: Midulive no captura el audio de una sola aplicación; se usa el audio del sistema"));
+                self.note(format!("«{name}»: SignalFrame no captura el audio de una sola aplicación; se usa el audio del sistema"));
                 Mapped::SystemAudio
             }
             "screen_capture" | "display_capture" | "window_capture" => {
@@ -690,7 +690,7 @@ impl Importer<'_> {
                     _ => unsupported("captura de aplicación"),
                 }
             }
-            // Windows: pantalla por la ruta del monitor (la misma que guarda Midulive).
+            // Windows: pantalla por la ruta del monitor (la misma que guarda SignalFrame).
             "monitor_capture" => {
                 let show_cursor = s["capture_cursor"].as_bool().unwrap_or(true);
                 self.display_source(source, s["monitor_id"].as_str(), show_cursor)
@@ -966,7 +966,7 @@ impl Importer<'_> {
                     self.note(format!("«{name}»: el volteo no se importa"));
                 }
                 if item.bounds_type == 1 || item.bounds_type == 3 {
-                    self.note(format!("«{name}»: Midulive encaja sin deformar ni recortar (en OBS se estiraba o cubría la caja)"));
+                    self.note(format!("«{name}»: SignalFrame encaja sin deformar ni recortar (en OBS se estiraba o cubría la caja)"));
                 }
                 let (x, y, w, h) = rect;
                 let mut out = Source::new(name, kind, (self.canvas.0 as u32, self.canvas.1 as u32));
@@ -1004,7 +1004,7 @@ impl Importer<'_> {
             self.mic(source, config);
             if count < scenes.len() {
                 self.note(format!(
-                    "El micrófono estaba en {count} de {} escenas de OBS; en Midulive suena en todas",
+                    "El micrófono estaba en {count} de {} escenas de OBS; en SignalFrame suena en todas",
                     scenes.len()
                 ));
             }
@@ -1021,7 +1021,7 @@ impl Importer<'_> {
         }
         for (canvas, names) in skipped {
             self.notes.push(format!(
-                "Lienzo «{canvas}» no importado (Midulive tiene un único lienzo): {}",
+                "Lienzo «{canvas}» no importado (SignalFrame tiene un único lienzo): {}",
                 names.join(", ")
             ));
         }
@@ -1039,7 +1039,7 @@ impl Importer<'_> {
             (id == "gain_filter").then(|| db_to_gain(settings["db"].as_f64().unwrap_or(0.0)))
         });
         if volume > 1.5 {
-            self.note(format!("«{name}»: la ganancia de OBS supera el máximo de Midulive (150 %)"));
+            self.note(format!("«{name}»: la ganancia de OBS supera el máximo de SignalFrame (150 %)"));
         }
         if let Some(device) = device
             && !self.machine.microphones().iter().any(|m| m == device)
@@ -1120,13 +1120,13 @@ pub fn import(obs: &Path, base: &Config, machine: &dyn Machine) -> Result<Import
 
 // ---------- Línea de órdenes ----------
 
-/// `midulive --import-obs [--obs-dir <carpeta>] [--dry-run]`
+/// `signalframe --import-obs [--obs-dir <carpeta>] [--dry-run]`
 pub fn cli(args: &[String]) -> i32 {
     let dir = crate::arg_value(args, "--obs-dir").map(PathBuf::from).unwrap_or_else(default_dir);
     let dry_run = crate::flag(args, "--dry-run");
     if !dry_run && !crate::flag(args, "--force") && app_running() {
         eprintln!(
-            "Midulive está abierto: ciérralo antes de importar (al salir guarda su configuración y \
+            "SignalFrame está abierto: ciérralo antes de importar (al salir guarda su configuración y \
              sobrescribiría la importada). Usa --force para importar igualmente."
         );
         return 1;
@@ -1165,9 +1165,9 @@ pub fn cli(args: &[String]) -> i32 {
     }
 }
 
-/// ¿Hay otra instancia de Midulive (la app, no esta orden) en marcha?
+/// ¿Hay otra instancia de SignalFrame (la app, no esta orden) en marcha?
 fn app_running() -> bool {
-    platform::process::count_running("midulive.exe") > 1
+    platform::process::count_running("signalframe.exe") > 1
 }
 
 fn print_report(result: &Import) {
@@ -1288,7 +1288,7 @@ mod tests {
 
     /// Instalación de OBS de prueba parecida a una real (claves inventadas).
     fn fixture() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("midulive-obs-{}", new_id()));
+        let dir = std::env::temp_dir().join(format!("signalframe-obs-{}", new_id()));
         write(&dir, "user.ini", "[Basic]\nProfileDir=Stream Config\nSceneCollectionFile=Directo.json\n");
         write(
             &dir,
@@ -1360,7 +1360,7 @@ mod tests {
     /// `game_capture`, `dshow_input` y `text_gdiplus`.
     #[test]
     fn imports_obs_sources_from_windows() {
-        let dir = std::env::temp_dir().join(format!("midulive-obs-win-{}", new_id()));
+        let dir = std::env::temp_dir().join(format!("signalframe-obs-win-{}", new_id()));
         write(&dir, "user.ini", "[Basic]\nProfileDir=Win\nSceneCollectionFile=Win.json\n");
         write(&dir, "basic/profiles/Win/basic.ini", "[Video]\nBaseCX=1920\nBaseCY=1080\nOutputCX=1920\nOutputCY=1080\n");
         // DirectShow nombra la misma cámara con otra interfaz.

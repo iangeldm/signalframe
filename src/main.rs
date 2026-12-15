@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright © 2026 Miguel Ángel Durán (midudev). Additional terms under
 // section 7 of the license (attribution, trademarks): see NOTICE.md.
-//! Midulive: alternativa nativa a OBS para Windows. Todo el código `unsafe` (FFI con
+//! SignalFrame: alternativa nativa a OBS para Windows. Todo el código `unsafe` (FFI con
 //! las APIs del sistema) vive en `crates/platform`, tras APIs seguras.
 #![forbid(unsafe_code)]
 // Sin ventana de consola al abrir la app (en depuración se conserva para ver el registro).
@@ -24,7 +24,7 @@ fn main() {
     logging::init();
     let os = platform::sys::os();
     log::info!(
-        "Midulive {} · {} {} ({}) · {}",
+        "SignalFrame {} · {} {} ({}) · {}",
         env!("CARGO_PKG_VERSION"),
         os.name,
         os.display_version,

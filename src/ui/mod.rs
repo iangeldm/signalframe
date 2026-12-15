@@ -34,7 +34,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 actions!(
-    midulive,
+    signalframe,
     [
         Quit, ShowAbout, OpenSettings, ToggleStream, ToggleRecord, DeleteSelected, NudgeLeft, NudgeRight, NudgeUp, NudgeDown,
         Scene1, Scene2, Scene3, Scene4, Scene5, Scene6, Scene7, Scene8, Scene9, Undo, Redo, CopyItem, PasteItem,
@@ -84,40 +84,40 @@ pub enum AppIcon {
 impl AppIcon {
     fn path(self) -> &'static str {
         match self {
-            AppIcon::Monitor => "midulive/monitor.svg",
-            AppIcon::Window => "midulive/window.svg",
-            AppIcon::Camera => "midulive/camera.svg",
-            AppIcon::Image => "midulive/image.svg",
-            AppIcon::Type => "midulive/type.svg",
-            AppIcon::Lock => "midulive/lock.svg",
-            AppIcon::Unlock => "midulive/unlock.svg",
-            AppIcon::Volume => "midulive/volume.svg",
-            AppIcon::VolumeOff => "midulive/volume-off.svg",
-            AppIcon::MicOff => "midulive/mic-off.svg",
-            AppIcon::Radio => "midulive/radio.svg",
-            AppIcon::Record => "midulive/record.svg",
-            AppIcon::Pencil => "midulive/pencil.svg",
-            AppIcon::Layers => "midulive/layers.svg",
-            AppIcon::Timer => "midulive/timer.svg",
-            AppIcon::Play => "midulive/play.svg",
-            AppIcon::Pause => "midulive/pause.svg",
-            AppIcon::RotateCcw => "midulive/rotate-ccw.svg",
-            AppIcon::Film => "midulive/film.svg",
-            AppIcon::MessageSquare => "midulive/message-square.svg",
-            AppIcon::MessagesSquare => "midulive/messages-square.svg",
-            AppIcon::Send => "midulive/send.svg",
-            AppIcon::LogIn => "midulive/log-in.svg",
-            AppIcon::Wrench => "midulive/wrench.svg",
-            AppIcon::BadgeCheck => "midulive/badge-check.svg",
-            AppIcon::MonitorUp => "midulive/monitor-up.svg",
-            AppIcon::Blend => "midulive/blend.svg",
-            AppIcon::Smartphone => "midulive/smartphone.svg",
-            AppIcon::Megaphone => "midulive/megaphone.svg",
-            AppIcon::Gift => "midulive/gift.svg",
-            AppIcon::Users => "midulive/users.svg",
-            AppIcon::Flame => "midulive/flame.svg",
-            AppIcon::Sparkles => "midulive/sparkles.svg",
-            AppIcon::Star => "midulive/star.svg",
+            AppIcon::Monitor => "signalframe/monitor.svg",
+            AppIcon::Window => "signalframe/window.svg",
+            AppIcon::Camera => "signalframe/camera.svg",
+            AppIcon::Image => "signalframe/image.svg",
+            AppIcon::Type => "signalframe/type.svg",
+            AppIcon::Lock => "signalframe/lock.svg",
+            AppIcon::Unlock => "signalframe/unlock.svg",
+            AppIcon::Volume => "signalframe/volume.svg",
+            AppIcon::VolumeOff => "signalframe/volume-off.svg",
+            AppIcon::MicOff => "signalframe/mic-off.svg",
+            AppIcon::Radio => "signalframe/radio.svg",
+            AppIcon::Record => "signalframe/record.svg",
+            AppIcon::Pencil => "signalframe/pencil.svg",
+            AppIcon::Layers => "signalframe/layers.svg",
+            AppIcon::Timer => "signalframe/timer.svg",
+            AppIcon::Play => "signalframe/play.svg",
+            AppIcon::Pause => "signalframe/pause.svg",
+            AppIcon::RotateCcw => "signalframe/rotate-ccw.svg",
+            AppIcon::Film => "signalframe/film.svg",
+            AppIcon::MessageSquare => "signalframe/message-square.svg",
+            AppIcon::MessagesSquare => "signalframe/messages-square.svg",
+            AppIcon::Send => "signalframe/send.svg",
+            AppIcon::LogIn => "signalframe/log-in.svg",
+            AppIcon::Wrench => "signalframe/wrench.svg",
+            AppIcon::BadgeCheck => "signalframe/badge-check.svg",
+            AppIcon::MonitorUp => "signalframe/monitor-up.svg",
+            AppIcon::Blend => "signalframe/blend.svg",
+            AppIcon::Smartphone => "signalframe/smartphone.svg",
+            AppIcon::Megaphone => "signalframe/megaphone.svg",
+            AppIcon::Gift => "signalframe/gift.svg",
+            AppIcon::Users => "signalframe/users.svg",
+            AppIcon::Flame => "signalframe/flame.svg",
+            AppIcon::Sparkles => "signalframe/sparkles.svg",
+            AppIcon::Star => "signalframe/star.svg",
         }
     }
 
@@ -128,7 +128,7 @@ impl AppIcon {
 
 macro_rules! embedded_icons {
     ($($name:literal),* $(,)?) => {
-        &[$((concat!("midulive/", $name, ".svg"),
+        &[$((concat!("signalframe/", $name, ".svg"),
             include_bytes!(concat!("../../resources/icons/", $name, ".svg")) as &[u8])),*]
     };
 }
@@ -143,13 +143,13 @@ const ICONS: &[(&str, &[u8])] = embedded_icons![
 /// Logos oficiales a color (Simple Icons, CC0). Se pintan con `img()`, que
 /// respeta los colores del SVG; `svg()` sólo admite un color.
 const PLATFORM_LOGOS: &[(&str, &[u8])] = &[
-    ("midulive/platforms/youtube.svg", include_bytes!("../../resources/platforms/youtube.svg")),
-    ("midulive/platforms/twitch.svg", include_bytes!("../../resources/platforms/twitch.svg")),
-    ("midulive/platforms/kick.svg", include_bytes!("../../resources/platforms/kick.svg")),
-    ("midulive/platforms/instagram.svg", include_bytes!("../../resources/platforms/instagram.svg")),
-    ("midulive/platforms/tiktok.svg", include_bytes!("../../resources/platforms/tiktok.svg")),
-    ("midulive/platforms/x.svg", include_bytes!("../../resources/platforms/x.svg")),
-    ("midulive/platforms/facebook.svg", include_bytes!("../../resources/platforms/facebook.svg")),
+    ("signalframe/platforms/youtube.svg", include_bytes!("../../resources/platforms/youtube.svg")),
+    ("signalframe/platforms/twitch.svg", include_bytes!("../../resources/platforms/twitch.svg")),
+    ("signalframe/platforms/kick.svg", include_bytes!("../../resources/platforms/kick.svg")),
+    ("signalframe/platforms/instagram.svg", include_bytes!("../../resources/platforms/instagram.svg")),
+    ("signalframe/platforms/tiktok.svg", include_bytes!("../../resources/platforms/tiktok.svg")),
+    ("signalframe/platforms/x.svg", include_bytes!("../../resources/platforms/x.svg")),
+    ("signalframe/platforms/facebook.svg", include_bytes!("../../resources/platforms/facebook.svg")),
 ];
 
 /// Morado de Twitch.
@@ -163,7 +163,7 @@ pub fn lucide(name: &'static str) -> Icon {
 /// Logo de Twitch de un solo color (el del texto), como los demás iconos: el
 /// contorno con los ojos (el logo a color, como máscara, sale macizo).
 pub fn twitch_glyph() -> Icon {
-    Icon::default().path("midulive/twitch.svg")
+    Icon::default().path("signalframe/twitch.svg")
 }
 
 /// Logo de la plataforma a 18 px. RTMP personalizado usa un icono genérico.
@@ -173,13 +173,13 @@ pub fn platform_logo(platform: Platform, muted: Hsla) -> AnyElement {
 
 pub fn platform_logo_sized(platform: Platform, size: f32, muted: Hsla) -> AnyElement {
     let path = match platform {
-        Platform::YouTube => "midulive/platforms/youtube.svg",
-        Platform::Twitch => "midulive/platforms/twitch.svg",
-        Platform::Kick => "midulive/platforms/kick.svg",
-        Platform::Instagram => "midulive/platforms/instagram.svg",
-        Platform::TikTok => "midulive/platforms/tiktok.svg",
-        Platform::X => "midulive/platforms/x.svg",
-        Platform::Facebook => "midulive/platforms/facebook.svg",
+        Platform::YouTube => "signalframe/platforms/youtube.svg",
+        Platform::Twitch => "signalframe/platforms/twitch.svg",
+        Platform::Kick => "signalframe/platforms/kick.svg",
+        Platform::Instagram => "signalframe/platforms/instagram.svg",
+        Platform::TikTok => "signalframe/platforms/tiktok.svg",
+        Platform::X => "signalframe/platforms/x.svg",
+        Platform::Facebook => "signalframe/platforms/facebook.svg",
         Platform::Custom => {
             return div()
                 .flex()
@@ -302,32 +302,32 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-+", ChatZoomIn, None),
         KeyBinding::new("ctrl-=", ChatZoomIn, None),
         KeyBinding::new("ctrl--", ChatZoomOut, None),
-        KeyBinding::new("backspace", DeleteSelected, Some("Midulive")),
-        KeyBinding::new("delete", DeleteSelected, Some("Midulive")),
-        KeyBinding::new("left", NudgeLeft, Some("Midulive")),
-        KeyBinding::new("right", NudgeRight, Some("Midulive")),
-        KeyBinding::new("up", NudgeUp, Some("Midulive")),
-        KeyBinding::new("down", NudgeDown, Some("Midulive")),
+        KeyBinding::new("backspace", DeleteSelected, Some("SignalFrame")),
+        KeyBinding::new("delete", DeleteSelected, Some("SignalFrame")),
+        KeyBinding::new("left", NudgeLeft, Some("SignalFrame")),
+        KeyBinding::new("right", NudgeRight, Some("SignalFrame")),
+        KeyBinding::new("up", NudgeUp, Some("SignalFrame")),
+        KeyBinding::new("down", NudgeDown, Some("SignalFrame")),
         // En el contexto de la ventana principal: dentro de un campo de texto
         // ganan los atajos propios del campo (deshacer texto, copiar texto).
-        KeyBinding::new("ctrl-z", Undo, Some("Midulive")),
-        KeyBinding::new("ctrl-shift-z", Redo, Some("Midulive")),
-        KeyBinding::new("ctrl-y", Redo, Some("Midulive")),
-        KeyBinding::new("ctrl-c", CopyItem, Some("Midulive")),
-        KeyBinding::new("ctrl-v", PasteItem, Some("Midulive")),
+        KeyBinding::new("ctrl-z", Undo, Some("SignalFrame")),
+        KeyBinding::new("ctrl-shift-z", Redo, Some("SignalFrame")),
+        KeyBinding::new("ctrl-y", Redo, Some("SignalFrame")),
+        KeyBinding::new("ctrl-c", CopyItem, Some("SignalFrame")),
+        KeyBinding::new("ctrl-v", PasteItem, Some("SignalFrame")),
     ]);
 }
 
 /// Menús de la app, en el idioma actual (se rehacen al cambiarlo).
 pub fn set_menus(cx: &mut App) {
     cx.set_menus([
-        Menu::new("Midulive").items([
-            MenuItem::action(tr("Acerca de Midulive", "About Midulive"), ShowAbout),
+        Menu::new("SignalFrame").items([
+            MenuItem::action(tr("Acerca de SignalFrame", "About SignalFrame"), ShowAbout),
             MenuItem::action(tr("Buscar actualizaciones…", "Check for Updates…"), CheckForUpdates),
             MenuItem::separator(),
             MenuItem::action(tr("Ajustes…", "Settings…"), OpenSettings),
             MenuItem::separator(),
-            MenuItem::action(tr("Salir de Midulive", "Quit Midulive"), Quit),
+            MenuItem::action(tr("Salir de SignalFrame", "Quit SignalFrame"), Quit),
         ]),
         Menu::new(tr("Edición", "Edit")).items([
             MenuItem::action(tr("Deshacer", "Undo"), Undo),

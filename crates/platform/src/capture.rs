@@ -60,7 +60,7 @@ impl Shareable {
 /// Pide el contenido capturable; `then` se llama una vez (en otro hilo) con el
 /// resultado, o `None` si falla.
 pub fn fetch_shareable(then: impl Fn(Option<&Shareable>) + Send + 'static) {
-    crate::process::spawn_detached("midulive-shareable", move || {
+    crate::process::spawn_detached("signalframe-shareable", move || {
         let content = Shareable::now();
         then(Some(&content));
     });

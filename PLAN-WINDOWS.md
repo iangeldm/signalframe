@@ -1,7 +1,7 @@
-# Midulive → Windows port (D3D11 + Media Foundation)
+# SignalFrame → Windows port (D3D11 + Media Foundation)
 
 ## Context
-Midulive (Rust 2024 + GPUI, OBS alternative: multi-RTMP, horizontal+vertical canvases, Twitch/YouTube chat+OAuth, MP4/FLV recording) is macOS-only: the whole media engine runs on Apple frameworks via `objc2-*` (ScreenCaptureKit, VideoToolbox, AudioToolbox, Metal, CoreImage/CoreGraphics/CoreText, Vision, WKWebView, AVFoundation). Goal: run on Windows with identical UI, features, behavior and performance.
+SignalFrame (Rust 2024 + GPUI, OBS alternative: multi-RTMP, horizontal+vertical canvases, Twitch/YouTube chat+OAuth, MP4/FLV recording) is macOS-only: the whole media engine runs on Apple frameworks via `objc2-*` (ScreenCaptureKit, VideoToolbox, AudioToolbox, Metal, CoreImage/CoreGraphics/CoreText, Vision, WKWebView, AVFoundation). Goal: run on Windows with identical UI, features, behavior and performance.
 
 User decisions:
 - Direct3D 11 native GPU path; Media Foundation for H.264/HEVC (hardware MFTs NVENC/QSV/AMF) + AAC.
@@ -14,7 +14,7 @@ User decisions:
 - **`crates/platform`** stays the only `unsafe` layer (`src/` keeps `#![forbid(unsafe_code)]`). Drop all `objc2-*`, `block2`, `dispatch2`, `libc`; add `windows` 0.62 (same as `gpui-pre-windows` in Cargo.lock) with Win32 D3D11/DXGI/D2D/DWrite/WIC/MF/Audio/Power/Performance/WinRT Graphics.Capture features, `webview2-com`, `ort` (DirectML), `parking_lot`. Root: drop `objc2*`, `dispatch2`, `rustix`; add `polling`, `image`. `.cargo/config.toml`: `+crt-static`.
 - **Platform crate exposes own types** with today's method names so engine diff stays small: `MediaTime` (replaces CMTime), `PixelFormat {Bgra, Nv12, R8}`, `VideoFrame`, `AudioChunk`, `PixelBuffer`/`BufferPool` (module still `cv`, so `engine/sys.rs` keeps compiling).
 - **Shared frame** = `PixelBuffer(Arc<Surface>)`: D3D11 DEFAULT texture, SRV/RTV lazily created; pool reuses when `strong_count == 1` (CVPixelBufferPool semantics); encoder keeps buffers alive via `IMFTrackedSample`.
-- **One D3D11 device** (`platform::gpu::Device::shared()`, adapter 0 like GPUI, `BGRA_SUPPORT|VIDEO_SUPPORT`, multithread-protected, `SetGPUThreadPriority(7)`, WARP fallback via `MIDULIVE_WARP=1`) shared by capture, compositor, encoders, segmentation, browser.
+- **One D3D11 device** (`platform::gpu::Device::shared()`, adapter 0 like GPUI, `BGRA_SUPPORT|VIDEO_SUPPORT`, multithread-protected, `SetGPUThreadPriority(7)`, WARP fallback via `SIGNALFRAME_WARP=1`) shared by capture, compositor, encoders, segmentation, browser.
 - **`platform::gfx`** safe GPU API (`Renderer`, `Frame`, `Pass::draw(&Uniforms, tex0, tex1, person)`, `reduce`, `submit→Pending::wait`) replaces `metal.rs` + Metal calls in `compositor.rs`. `Uniforms` layout identical (144 B). MSL `SHADERS` → `src/engine/compositor/shaders.hlsl` (`include_str!`, runtime `D3DCompile`). NV12 output via per-plane RTVs (R8 / R8G8), fallback `ID3D11VideoProcessorBlt`.
 - **Preview zero-copy**: vendor patch. Copy `gpui-pre-windows` 0.3.12 → `vendor/gpui-pre-windows`, add to `[patch.crates-io]`, document in `vendor/gpui-pre/MIDULIVE.md`. Add `#[cfg(windows)] SharedSurface {id, nt_handle, size, format, keep_alive}` to `PaintSurface` (`vendor/gpui-pre/src/scene.rs`), `Window::paint_surface` for Windows (`window.rs`), implement `draw_surfaces` in `directx_renderer.rs` (`OpenSharedResource1` cached by id, keyed mutex `AcquireSync(0, 4ms)`, new surface HLSL pipeline). Preview pool: BGRA, `SHARED_NTHANDLE|SHARED_KEYEDMUTEX`, ring of 3. Auto fallback (logged): staging readback → `img(RenderImage)`.
 
@@ -36,7 +36,7 @@ User decisions:
 | CGEventTap | `WH_MOUSE_LL` hook thread, same button numbering, swallows assigned buttons |
 | process/QoS/Activity | `GetProcessTimes`, `PrivateWorkingSetSize`, MMCSS, EcoQoS off, `PowerCreateRequest/PowerSetRequest` |
 | IOKit GPU %, thermal | PDH `GPU Engine` counters by LUID; `GetSystemPowerStatus` + effective power mode; `ms-settings:batterysaver` |
-| statvfs / NSLocale / logs | `GetDiskFreeSpaceExW` / `GetUserPreferredUILanguages` / `%LOCALAPPDATA%\Midulive\Logs` |
+| statvfs / NSLocale / logs | `GetDiskFreeSpaceExW` / `GetUserPreferredUILanguages` / `%LOCALAPPDATA%\SignalFrame\Logs` |
 | Twitch chat wakeup (UnixStream+rustix poll) | `polling::Poller` + `notify()` |
 | Enhanced Broadcasting | DXGI adapter vendor/device/VRAM/driver, Windows OS info, map NVENC/AMF/QSV encoder types |
 
@@ -56,7 +56,7 @@ User decisions:
 **P4 — browser, segmentation, media, mouse, OBS, Enhanced.** `platform::web` + `browser.rs` (no dispatch/MainThreadMarker, audio to mixer); `platform::segment` + `segment.rs`; `mf::av` + `media.rs`; `input` hook; OBS Windows fixtures; `enhanced.rs` DXGI report + tests.
 *Check*: animated transparent browser source with audio, background removal 30/60 fps, MP4/MOV with audio, extra mouse buttons while other app focused, real OBS import, Enhanced Broadcasting on NVIDIA.
 
-**P5 — packaging & docs.** `make-icon.py` → `.ico`; `resources/windows/midulive.rc` + manifest (PerMonitorV2, longPath, UTF-8) via `embed-resource` (verify no clash with gpui manifest); portable zip (exe + onnxruntime/DirectML DLLs, models, fonts) + Inno Setup installer checking WebView2 runtime; `scripts/*.sh` → `.ps1`; `release.yml` → `windows-latest`, `Midulive-$VERSION-windows-x64.zip` + `.sha256`, tests with `MIDULIVE_WARP=1`; `about.toml` target `x86_64-pc-windows-msvc`; README, `docs/DEVELOPMENT.md`, `docs/GUIDE.md`, `SECURITY.md`, `web/index.html`, `web/main.js` (download match `-windows-x64.zip`). Remove Info.plist, entitlements, `*.lproj`, `.icns`.
+**P5 — packaging & docs.** `make-icon.py` → `.ico`; `resources/windows/signalframe.rc` + manifest (PerMonitorV2, longPath, UTF-8) via `embed-resource` (verify no clash with gpui manifest); portable zip (exe + onnxruntime/DirectML DLLs, models, fonts) + Inno Setup installer checking WebView2 runtime; `scripts/*.sh` → `.ps1`; `release.yml` → `windows-latest`, `SignalFrame-$VERSION-windows-x64.zip` + `.sha256`, tests with `SIGNALFRAME_WARP=1`; `about.toml` target `x86_64-pc-windows-msvc`; README, `docs/DEVELOPMENT.md`, `docs/GUIDE.md`, `SECURITY.md`, `web/index.html`, `web/main.js` (download match `-windows-x64.zip`). Remove Info.plist, entitlements, `*.lproj`, `.icns`.
 
 ## Performance parity
 Zero-copy GPU pipeline: capture → 1 GPU copy into pool → compositor SRVs → NV12 program → MFT via `IMFDXGIBuffer` → preview via shared keyed-mutex texture. Readbacks only in tests / `is_black` (GPU-downscaled 48×27) / segmentation input. MMCSS + EcoQoS off on compositor/audio threads. Device-lost → rebuild renderer/pools (existing retry loop), encoders → existing recovery.
@@ -73,7 +73,7 @@ Process-loopback & borderless capture need Win11 (build 20348+); minimized windo
 
 Hecho y verificado en Windows 11 (RTX 4050, Ryzen 7 7435HS):
 
-- **Compila y arranca** con la UI completa: barra de título nativa con menú «Midulive», atajos `Ctrl`, textos y fuentes de Windows.
+- **Compila y arranca** con la UI completa: barra de título nativa con menú «SignalFrame», atajos `Ctrl`, textos y fuentes de Windows.
 - **266 tests** pasan (`cargo test --workspace`); 9 ignorados como en macOS.
 - **Composición Direct3D 11**: shaders Metal → HLSL línea a línea, NV12 por planos, reducción por bloques, transiciones.
 - **Texto e imágenes**: Direct2D + DirectWrite + WIC (tarjetas, cuenta atrás, chat con logos y emojis, alertas).

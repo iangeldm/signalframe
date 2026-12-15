@@ -61,7 +61,7 @@ fn web_thread() -> Option<&'static WebThread> {
             let (tx, rx) = channel::<Job>();
             let (ready_tx, ready_rx) = channel::<Option<u32>>();
             std::thread::Builder::new()
-                .name("midulive-web".into())
+                .name("signalframe-web".into())
                 .spawn(move || run(rx, ready_tx))
                 .ok()?;
             let thread = ready_rx.recv().ok()??;
@@ -122,9 +122,9 @@ fn environment() -> Result<ICoreWebView2Environment, String> {
     rx.recv().ok().flatten().ok_or_else(|| "WebView2 no está instalado".into())
 }
 
-/// Carpeta de datos de WebView2 (`%LOCALAPPDATA%\Midulive\WebView2`).
+/// Carpeta de datos de WebView2 (`%LOCALAPPDATA%\SignalFrame\WebView2`).
 fn dirs_data() -> Option<std::path::PathBuf> {
-    Some(std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Midulive").join("WebView2"))
+    Some(std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("SignalFrame").join("WebView2"))
 }
 
 fn run(jobs: Receiver<Job>, ready: Sender<Option<u32>>) {
@@ -334,7 +334,7 @@ static BROWSER_PID: AtomicU32 = AtomicU32::new(0);
 
 /// Sonido de las páginas web (de todas a la vez: comparten el proceso del
 /// navegador), capturado en bucle del árbol de procesos del navegador. Como es
-/// hijo de Midulive, el audio del sistema no lo incluye. Se para al soltarlo.
+/// hijo de SignalFrame, el audio del sistema no lo incluye. Se para al soltarlo.
 pub struct PageAudio {
     stop: Arc<AtomicBool>,
 }
@@ -346,7 +346,7 @@ impl PageAudio {
     pub fn start(rate: u32, handler: Arc<dyn crate::capture::SampleHandler>) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let thread_stop = stop.clone();
-        crate::process::spawn_detached("midulive-web-audio", move || {
+        crate::process::spawn_detached("signalframe-web-audio", move || {
             crate::com::ensure();
             crate::process::set_thread_qos(crate::process::ThreadQos::UserInteractive);
             let mut warned = 0;
