@@ -4,6 +4,7 @@ Requires Windows 10 (2004) or 11, stable Rust with the MSVC toolchain and the Wi
 
 ```sh
 cargo run --release          # run
+cargo fast                   # incremental development build, then run ./target/debug/midulive
 cargo test                   # tests, including UI tests in a headless window (run them in debug)
 python scripts/make-icon.py  # regenerate the pixel-art icon (resources/windows/midulive.ico)
 ./scripts/licenses.sh        # regenerate THIRD_PARTY_LICENSES.md after changing dependencies
@@ -40,15 +41,17 @@ Builds from the Action are not signed; the release notes explain how to get past
 
 ## Website
 
-[`web/`](../web) is the site at [midu.live](https://midu.live): plain HTML, CSS and JS, served by a static-assets Cloudflare Worker ([`web/wrangler.jsonc`](../web/wrangler.jsonc)). Cloudflare's Git integration (Workers Builds) publishes it on every push to `main` that touches `web/`. Preview it with any static server and publish it by hand with:
+[`web/`](../web) is the site at [midu.live](https://midu.live): plain HTML, CSS and JS, served by a static-assets Cloudflare Worker ([`web/cloudflare.config.ts`](../web/cloudflare.config.ts)). Cloudflare's Git integration (Workers Builds) publishes it on every push to `main` that touches `web/`. Preview it with any static server and publish it by hand with:
 
 ```sh
-cd web && npx wrangler deploy   # set CLOUDFLARE_ACCOUNT_ID if your login has several accounts
+cd web && npx cf deploy .   # set CLOUDFLARE_ACCOUNT_ID if your login has several accounts
 ```
 
 ## Diagnostics
 
 The app logs to `%LOCALAPPDATA%\Midulive\Logs\midulive.log` (`MIDULIVE_LOG_DIR` to change it): streams starting and stopping, every destination's connections and reconnections, adaptive bitrate changes, devices and captures that reopen, and the exact thread and location of a crash. `MIDULIVE_CONFIG_DIR` uses an alternative settings folder.
+
+`MIDULIVE_UPDATE_FROM=0.1.0` makes the app look for updates as if it were that version, to rehearse an update against the latest release.
 
 `MIDULIVE_FAULTS` simulates failures to rehearse recovery (seconds after each capture starts; each happens once): `screen-stop`, `camera-stall`, `mic-stall`.
 
@@ -62,9 +65,15 @@ End-to-end test without the UI (composites, encodes, records and streams):
 cargo run -- --selftest --secs 5 rtmp://127.0.0.1:1935/live
 cargo run -- --selftest --list    # detected displays, windows, cameras and microphones
 MIDULIVE_FRAME_TIMINGS=1 cargo run --release -- --selftest --1080p60 --secs 10   # per-frame timings
+cargo run --release -- --selftest --1080p60 --secs 20 --measure-metal --video clip.mp4 --image logo.png
+cargo run --release -- --selftest --1080p60 --secs 12 --video clip.mp4 --reveal --transition
 ```
 
-Selftest options: `--hevc`, `--software`, `--flv`, `--camera`, `--mic`, `--display`, `--window <id>`, `--video <path>`, `--browser <url>`, `--effects`, `--remove-bg`, `--vertical`, `--late-vertical`, `--preview-vertical`, `--transition`, `--snapshot <file.png>`.
+For repeatable comparisons use the same local files, output settings and preview size. With `--measure-metal`, subtract two `metal` samples after warm-up. Divide the difference in `ns` by the elapsed seconds and by 1,000,000 to get compositor GPU ms/s, summed across canvases. `previews` counts scaled previews attached to program submissions. The regular CPU and memory samples cover the app process (one core = 100%, physical footprint in MiB), excluding separate WebKit processes. Use `--cover --remove-bg` with a video to exercise covered sources or `--browser-adaptive` with a browser source to exercise idle capture.
+
+The headless test requests a full-size preview. Direct previews add zero to `previews`. Metal timings exclude GPUI and WindowServer. Run `cargo test --locked gpui_displays_program` to check color bars and one-pixel lines through GPUI itself. Use `--reveal` to remove an opaque cover halfway through a recording and verify that the video resumes in sync with its audio.
+
+Other selftest options include `--hevc`, `--software`, `--flv`, `--camera`, `--mic`, `--display`, `--window <id>`, `--video <path>`, `--browser <url>`, `--effects`, `--remove-bg`, `--vertical`, `--late-vertical`, `--preview-vertical`, `--transition`, `--chat <interval-ms>`, `--snapshot <file.png>`.
 
 Long-running tests:
 
@@ -79,7 +88,10 @@ cargo test --release ui_frame_costs -- --ignored --nocapture               # CPU
 - Capture, compositing, preview and encoding share the same IOSurface buffers: video never goes through the CPU. The Metal compositor writes NV12, the format the encoder takes.
 - An unchanged scene isn't recomposited; a still web page doesn't count as a change.
 - Expensive work only exists while used: the vertical encoder, person segmentation and each web page. With no preview, stream or recording, screen capture drops to 1 fps and the camera eventually stops.
-- The preview renders at its on-screen size and pauses when the window is hidden. Window panels are cached views, so neither preview frames nor meters rebuild them (`vendor/gpui-pre` carries two GPUI performance patches, see its `MIDULIVE.md`).
+- GPUI can display the BT.709 program buffer directly at 80% of its dimensions or larger. Smaller previews keep the compositor's downscale filter. See `vendor/gpui-pre-apple/MIDULIVE.md`. The preview pauses when the window is hidden. Eco mode caps updates at 30 fps. Window panels are cached views (see `vendor/gpui-pre/MIDULIVE.md`).
+- Both canvases share reduced textures on the same Metal queue. Live textures are keyed by frame publication because CoreVideo recycles surfaces. Covered videos with known duration can skip image decoding while their audio and clock keep running.
+- Image loads invalidate the scene on completion. Hidden rasters stay available for up to 180 seconds within 256 MiB. Under memory pressure the limits fall to 15 seconds and 32 MiB. Critical pressure releases all hidden images.
+- The chat keeps up to 512 cached files or 16 MiB of compressed data, whichever comes first. Highlights and pending alerts can temporarily exceed that budget. Chat sources share unchanged message content and reuse column buffers of matching dimensions.
 - Text, countdowns and chat messages are rasterized with CoreGraphics, off the compositing thread.
 - Own RTMP/RTMPS client and MP4/FLV muxers, no ffmpeg. Each destination writes straight from the shared packet buffer.
 - Chat clients and dropped destinations sleep until there is something to do.

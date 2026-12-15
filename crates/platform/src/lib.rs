@@ -25,6 +25,7 @@ pub mod ci;
 pub mod cm;
 pub mod com;
 pub mod consts;
+pub mod fs;
 pub mod cv;
 pub mod gfx;
 pub mod input;

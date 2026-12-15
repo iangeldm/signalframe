@@ -267,3 +267,10 @@ impl Drop for CaptureSession {
         self.inner.stop();
     }
 }
+
+/// Escala con la que se captura una pantalla de `pixels` píxeles para un lienzo
+/// `canvas`. En Windows la pantalla se captura a su tamaño nativo y es el
+/// compositor quien la reduce, así que los recortes no cambian de escala.
+pub fn capture_scale(_pixels: (f64, f64), _canvas: (f64, f64)) -> f64 {
+    1.0
+}

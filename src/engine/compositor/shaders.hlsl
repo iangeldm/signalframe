@@ -11,7 +11,7 @@ cbuffer Uniforms : register(b0) {
     float4 shape;  // forma en px de destino: ancho, alto, radio de las esquinas, grosor del borde
     float4 quad;   // quad en px de destino: ancho, alto; sombra: desenfoque (px), opacidad
     float4 border; // color del borde (rgb)
-    int4 fx;       // x: recortar a la forma, y: máscara de persona (textura 2), z: capa de sombra; w: hay recorte de UV
+    int4 fx;       // x: forma (1) o fundido vertical (2), y: máscara de persona (textura 2), z: capa de sombra; w: hay recorte de UV
 };
 
 Texture2D<float4> tex0 : register(t0);
@@ -173,6 +173,10 @@ float4 layer_fragment(VertexOut i) : SV_Target {
         rgb = color.rgb * opacity;
         alpha = opacity;
     } else if (modes.x == 1) {
+        // El texto del chat se desvanece al cruzar el borde de su caja.
+        if (fx.x == 2) {
+            opacity *= smoothstep(0.0, 1.0, (i.local.y - shape.x) * shape.y);
+        }
         float4 c = sample_bgra(i.uv); // ya premultiplicado
         if ((modes.y & 2) != 0 && c.a > 0.0001) {
             c.rgb = p3_to_srgb(c.rgb / c.a) * c.a;

@@ -16,6 +16,12 @@ use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::core::BOOL;
 
+/// Rojo, verde y azul (de 0 a 1) de un color 0xRRGGBB.
+#[inline]
+pub fn rgb_components(rgb: u32) -> [f64; 3] {
+    [16, 8, 0].map(|shift| ((rgb >> shift) & 0xFF) as f64 / 255.0)
+}
+
 // ---------- Geometría ----------
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
