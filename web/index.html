@@ -3,18 +3,19 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Midulive — Go live everywhere at once</title>
+  <title>SignalFrame — Go live everywhere at once</title>
   <meta name="description" content="A native Windows app to stream to YouTube, Twitch, Kick, TikTok, Instagram and X at the same time. One hardware encode, light on your PC.">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#000000">
-  <meta property="og:title" content="Midulive">
+  <meta property="og:title" content="SignalFrame">
   <meta property="og:description" content="Go live everywhere at once. Native on Windows, light on your PC.">
   <meta property="og:type" content="website">
-  <meta property="og:url" content="https://midu.live/">
-  <meta property="og:image" content="https://midu.live/img/screenshot-1600.png">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="canonical" href="https://midu.live/">
-  <link rel="icon" href="img/favicon.png">
+  <link rel="icon" href="img/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" href="img/favicon.png">
+  <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+  <link rel="manifest" href="site.webmanifest">
+  <meta name="theme-color" content="#000000">
   <link rel="preload" href="fonts/GeistPixel-Square.woff2" as="font" type="font/woff2" crossorigin fetchpriority="high">
   <link rel="preload" href="fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin fetchpriority="high">
   <link rel="stylesheet" href="styles.css">
@@ -41,9 +42,9 @@
 <body>
   <header class="top" data-top>
     <div class="top-in">
-      <a class="brand" href="#top" aria-label="Midulive">
+      <a class="brand" href="#top" aria-label="SignalFrame">
         <img src="img/icon.png" width="32" height="32" alt="">
-        <span>Midulive</span>
+        <span>SignalFrame</span>
       </a>
       <nav class="top-nav" aria-label="Sections" data-i18n-label="navLabel">
         <a href="#features" data-i18n="navFeatures">Features</a>
@@ -107,7 +108,7 @@
     <figure class="shot" data-reveal>
       <img src="img/screenshot-1600.png" srcset="img/screenshot-1600.png 1600w, img/screenshot-2400.png 2400w"
            sizes="(min-width: 1200px) 1120px, 100vw" width="2400" height="1629" loading="lazy" decoding="async"
-           alt="Midulive with a horizontal and a vertical canvas, streaming to YouTube, Twitch, Kick and TikTok"
+           alt="SignalFrame with a horizontal and a vertical canvas, streaming to YouTube, Twitch, Kick and TikTok"
            data-i18n-alt="shotAlt">
     </figure>
 
@@ -152,7 +153,7 @@
         <h2 id="perf-title" data-i18n="perfTitle">Light by design</h2>
         <p data-i18n="perfLead">The same scene recording 1080p30 on Windows: a screen, a 4K camera, a mic and a web overlay. Video never leaves the GPU, and nothing is redrawn while the picture stays still.</p>
         <p class="legend">
-          <span class="key key-ml">Midulive</span>
+          <span class="key key-ml">SignalFrame</span>
           <span class="key key-obs">OBS Studio 33</span>
         </p>
       </div>
@@ -191,16 +192,15 @@
   </main>
 
   <footer class="foot">
-    <a class="by" href="https://midu.dev">
-      <svg viewBox="0 0 228 198" width="72" height="63" aria-hidden="true"><path fill="#199afc" d="M73.2 126.4c-15 15-15 39.3 0 54.3L19 126.4C4 111.5 4 87.2 19 72.2L73.2 18c15-15 39.2-15 54.2 0s15 39.2 0 54.2z"/><path fill="#1d5682" d="m73.2 126.4 27.1-27.1 27.1 27.1c15 15 15 39.3 0 54.3-15 14.9-39.2 14.9-54.2 0-15-15-15-39.3 0-54.3"/><path fill="#199afc" d="M185.5 84.3c8.3-8.2 8.3-21.7 0-29.9l30 29.9c8.2 8.3 8.2 21.7 0 30l-30 30c-8.3 8.3-21.7 8.3-30 0s-8.3-21.7 0-30z"/><path fill="#1d5682" d="m185.5 84.3-15 15-15-15c-8.3-8.2-8.3-21.7 0-29.9 8.3-8.3 21.7-8.3 30 0 8.3 8.2 8.3 21.7 0 29.9"/></svg>
+    <a class="by" href="https://github.com/midudev/midulive">
       <span class="by-text">
-        <span class="by-label" data-i18n="projectBy">a project by</span>
+        <span class="by-label" data-i18n="projectBy">based on Midulive by</span>
         <span class="by-name">midudev</span>
       </span>
     </a>
 
     <nav class="foot-col" aria-labelledby="foot-app">
-      <p class="foot-title" id="foot-app">Midulive</p>
+      <p class="foot-title" id="foot-app">SignalFrame</p>
       <ul>
         <li><a data-download href="https://github.com/midudev/midulive/releases/latest" data-i18n="downloadShort">Download</a></li>
         <li><a href="https://github.com/midudev/midulive/releases" data-i18n="releases">Releases</a></li>

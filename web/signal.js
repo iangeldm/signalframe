@@ -1,4 +1,4 @@
-// Portada: el icono de Midulive dibujado en un panel de LEDs. Cada pocos
+// Portada: el icono de SignalFrame dibujado en un panel de LEDs. Cada pocos
 // segundos emite una onda hacia los lados, como sus arcos, y cada destino se
 // pone en directo cuando le llega la primera.
 //
@@ -23,23 +23,27 @@
   }));
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  // El icono de la app (scripts/make-icon.py): dos arcos a cada lado y el punto azul.
+  // El icono de la app (assets/brand/signalframe.png): arcos rojos y blancos y el punto central.
   const ART = [
-    "..M...........M..",
-    ".M.............M.",
-    "M...L.......L...M",
-    "M..L...BBB...L..M",
-    "M..L...BBB...L..M",
-    "M..L...BBB...L..M",
-    "M...L.......L...M",
-    ".M.............M.",
-    "..M...........M..",
+    "...RR.............RR...",
+    "..RR...............RR..",
+    ".RR...LL.......LL...RR.",
+    "R....LL.........LL....R",
+    "R...LL....RRR....LL...R",
+    "R...LL...RRRRR...LL...R",
+    "R...LL...RRRRR...LL...R",
+    "R...LL...RRRRR...LL...R",
+    "R...LL....RRR....LL...R",
+    "R....LL.........LL....R",
+    ".RR...LL.......LL...RR.",
+    "..RR...............RR..",
+    "...RR.............RR...",
   ];
-  const INK = { L: "#ededed", M: "#a3a3a8", B: "#57a8ff" };
+  const INK = { L: "#f0efee", R: "#ff0a14" };
   const UNLIT = "#0b0b0d";
   const WAVE = "#ededed";
 
-  const R0 = 11.5; // las ondas nacen a dos celdas de los arcos grandes
+  const R0 = 13.5; // las ondas nacen a dos celdas de los arcos grandes
   const EVERY = 2.6; // segundos entre ondas
   const CROSS = 3.1; // segundos que tarda una onda en llegar al borde
   const TAIL = 2.6; // estela de cada onda, en celdas
@@ -80,8 +84,8 @@
     const bandTop = HEADER + 8;
     const bandBottom = copyTop - 28;
     const band = Math.max(bandBottom - bandTop, 120);
-    // Unas 44 columnas a lo ancho, y que el icono (9 filas) quepa holgado en el hueco.
-    pitch = clamp(Math.floor(Math.min(W / 44, band / 12)), 6, 20);
+    // Unas 52 columnas a lo ancho, y que el icono (13 filas) quepa holgado en el hueco.
+    pitch = clamp(Math.floor(Math.min(W / 52, band / 17)), 6, 20);
     dot = Math.max(2, Math.round(pitch * 0.82 * dpr));
     cx = W / 2;
     cy = Math.round(bandTop + band / 2);
@@ -97,7 +101,7 @@
     for (const rx of receivers) {
       const w = rx.el.offsetWidth;
       const h = rx.el.offsetHeight;
-      const minI = Math.ceil(8.5 + (w / 2 + 14) / pitch);
+      const minI = Math.ceil(11.5 + (w / 2 + 14) / pitch);
       const maxI = Math.max(minI, Math.floor((W / 2 - w / 2 - 10) / pitch));
       const minJ = Math.ceil((bandTop + tile / 2 - cy) / pitch);
       const maxJ = Math.max(minJ, Math.floor((bandBottom - h + tile / 2 - cy) / pitch));
@@ -125,7 +129,7 @@
     }
     list.classList.add("placed");
 
-    const isIcon = (i, j) => ART[j + 4]?.[i + 8] && ART[j + 4][i + 8] !== ".";
+    const isIcon = (i, j) => ART[j + 6]?.[i + 11] && ART[j + 6][i + 11] !== ".";
     const inHole = (x, y) => {
       const r = pitch * 0.41;
       return holes.some(([x0, y0, x1, y1]) => x + r > x0 && x - r < x1 && y + r > y0 && y - r < y1);
@@ -169,8 +173,8 @@
     ART.forEach((row, r) =>
       [...row].forEach((ch, c) => {
         if (ch === ".") return;
-        const i = c - 8;
-        const j = r - 4;
+        const i = c - 11;
+        const j = r - 6;
         icon.push({ x: toDevice(cx + i * pitch), y: toDevice(cy + j * pitch), ink: INK[ch], at: 0.12 + Math.hypot(i, j) * 0.05 });
       }),
     );

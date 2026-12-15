@@ -19,7 +19,7 @@ const ES = {
   version: "Versión",
   requires: "Windows 10 (2004) o Windows 11, 64 bits",
   free: "Gratis y de código abierto",
-  shotAlt: "Midulive con un lienzo horizontal y otro vertical, emitiendo a YouTube, Twitch, Kick y TikTok",
+  shotAlt: "SignalFrame con un lienzo horizontal y otro vertical, emitiendo a YouTube, Twitch, Kick y TikTok",
   featuresTitle: "Qué hace",
   f1t: "Multistream",
   f1: "Todos los destinos reciben la misma codificación. Si uno se cae, se reconecta solo y el resto sigue.",
@@ -40,7 +40,7 @@ const ES = {
   threads: "Hilos",
   method: "Medido en un Ryzen 7 7435HS con una RTX 4050 Laptop, H.264 a 10 Mbps con NVENC, media de 60 segundos.",
   license: "Software libre bajo la GPL-3.0.",
-  projectBy: "un proyecto de",
+  projectBy: "basado en Midulive de",
   sourceCode: "Código fuente",
   termsLink: "Términos adicionales",
   trademarksLink: "Marcas",
@@ -65,7 +65,7 @@ function setLanguage(lang) {
   const es = lang === "es";
   root.lang = lang;
   root.dataset.lang = lang;
-  document.title = es ? "Midulive — Emite en todas partes a la vez" : EN_TITLE;
+  document.title = es ? "SignalFrame — Emite en todas partes a la vez" : EN_TITLE;
   for (const el of document.querySelectorAll("[data-i18n]")) {
     el.textContent = (es && ES[el.dataset.i18n]) || EN[el.dataset.i18n];
   }
