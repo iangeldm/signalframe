@@ -1,0 +1,3 @@
+# Configuración de /spec y /spec-impl
+AutoCreateBranch: true
+AutoCommitSteps: false
