@@ -6,6 +6,7 @@
 //! (un pase de render entero) se hacen además con `Device::lock` tomado, para
 //! que nadie cambie los destinos o los shaders a mitad.
 
+use std::collections::BTreeMap;
 use parking_lot::{ReentrantMutex, ReentrantMutexGuard};
 use std::sync::{Arc, OnceLock};
 use windows::Win32::Foundation::{HMODULE, LUID};
@@ -252,7 +253,8 @@ impl Format {
 }
 
 struct TextureInner {
-    resource: ID3D11Texture2D,
+    /// Mantiene viva la textura de las vistas.
+    _resource: ID3D11Texture2D,
     srv: Option<ID3D11ShaderResourceView>,
     rtv: Option<ID3D11RenderTargetView>,
     width: usize,
@@ -289,10 +291,6 @@ impl Texture {
         Arc::as_ptr(&self.0) as usize
     }
 
-    pub(crate) fn resource(&self) -> &ID3D11Texture2D {
-        &self.0.resource
-    }
-
     /// Vista de `resource` con formato `format` (en una NV12, R8 = luma y
     /// RG8 = croma a media resolución).
     pub(crate) fn view(
@@ -326,7 +324,7 @@ impl Texture {
         } else {
             None
         };
-        Some(Self(Arc::new(TextureInner { resource: resource.clone(), srv, rtv, width, height, format })))
+        Some(Self(Arc::new(TextureInner { _resource: resource.clone(), srv, rtv, width, height, format })))
     }
 }
 
@@ -480,8 +478,22 @@ impl Scaler {
 
 // ---------- Pipeline de capas ----------
 
-/// Compila `entry` de `source` para `target` (`vs_5_0`, `ps_5_0`).
+/// Compila `entry` de `source` para `target` (`vs_5_0`, `ps_5_0`). Cada shader
+/// se compila una sola vez por proceso y de uno en uno: `d3dcompiler_47` corrompe
+/// memoria cuando varios hilos compilan a la vez.
 fn compile(source: &str, entry: &str, target: &str) -> Result<Vec<u8>, String> {
+    static CACHE: parking_lot::Mutex<BTreeMap<(String, String, String), Vec<u8>>> = parking_lot::Mutex::new(BTreeMap::new());
+    let key = (source.to_string(), entry.to_string(), target.to_string());
+    let mut cache = CACHE.lock();
+    if let Some(code) = cache.get(&key) {
+        return Ok(code.clone());
+    }
+    let code = compile_now(source, entry, target)?;
+    cache.insert(key, code.clone());
+    Ok(code)
+}
+
+fn compile_now(source: &str, entry: &str, target: &str) -> Result<Vec<u8>, String> {
     let entry = std::ffi::CString::new(entry).map_err(|e| e.to_string())?;
     let target = std::ffi::CString::new(target).map_err(|e| e.to_string())?;
     let mut code: Option<ID3DBlob> = None;
@@ -703,7 +715,7 @@ impl Renderer {
             ctx.VSSetShader(&self.0.box_vs, None);
             ctx.PSSetShader(&self.0.box_ps, None);
             ctx.PSSetConstantBuffers(1, Some(&[Some(self.0.params.clone())]));
-            ctx.PSSetShaderResources(0, Some(&[src.0.srv.clone()]));
+            ctx.PSSetShaderResources(0, Some(std::slice::from_ref(&src.0.srv)));
             ctx.Draw(3, 0);
             ctx.PSSetShaderResources(0, Some(&[None]));
         }

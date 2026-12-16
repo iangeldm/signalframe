@@ -1,15 +1,15 @@
-//! Codificador H.264/HEVC de Media Foundation detrás de `vt::CompressionSession`.
+//! Codificador H.264/HEVC de Media Foundation detrás de `encoder::CompressionSession`.
 //!
 //! Un hilo propio es dueño del MFT: recibe órdenes por un canal y, con los
 //! codificadores por hardware (asíncronos), atiende sus eventos `NeedInput` y
 //! `HaveOutput`. Los frames entran como texturas D3D11 (sin copias) si el MFT
 //! acepta el gestor DXGI; si no, se copian a memoria.
 
-use crate::cf::{CFBoolean, CFRetained, CFType, Value};
-use crate::cm::{CMSampleBuffer, CMTime, SampleData};
-use crate::consts::*;
-use crate::cv::PixelBuffer;
-use crate::vt::{ENCODER_MALFUNCTION, INVALID_SESSION, kCMVideoCodecType_HEVC};
+use crate::props::{PropBool, Retained, Prop, Value};
+use crate::media::{SampleBuffer, MediaTime, SampleData};
+use crate::keys::*;
+use crate::buffer::PixelBuffer;
+use crate::encoder::{ENCODER_MALFUNCTION, INVALID_SESSION, CODEC_HEVC};
 use parking_lot::Mutex;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,12 +20,18 @@ use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Variant::VARIANT;
 use windows::core::{GUID, Interface};
 
-type Output = Box<dyn Fn(Result<&CMSampleBuffer, i32>) + Send + Sync>;
+/// El MFT de NVIDIA no soporta que un codificador se cree o configure mientras
+/// otro se cierra: se cae dentro de `nvEncMFTH264x`. Activar, configurar y cerrar
+/// van de uno en uno (codificar, no).
+static LIFECYCLE: Mutex<()> = Mutex::new(());
+
+type Output = Box<dyn Fn(Result<&SampleBuffer, i32>) + Send + Sync>;
 
 enum Command {
     Prepare(Sender<i32>),
-    Set(&'static str, Value),
-    Frame { frame: PixelBuffer, pts: CMTime, duration: CMTime, key: bool, warm: bool },
+    /// Cambió una propiedad: se vuelven a leer todas de `props`.
+    Set,
+    Frame { frame: PixelBuffer, pts: MediaTime, duration: MediaTime, key: bool, warm: bool },
     Flush(Sender<i32>),
 }
 
@@ -141,7 +147,7 @@ fn pack(high: u32, low: u32) -> u64 {
     ((high as u64) << 32) | low as u64
 }
 
-fn int(props: &HashMap<&'static str, Value>, key: &CFString) -> Option<i64> {
+fn int(props: &HashMap<&'static str, Value>, key: &PropKey) -> Option<i64> {
     match props.get(key.as_str())? {
         Value::Int(v) => Some(*v),
         Value::Float(v) => Some(*v as i64),
@@ -149,7 +155,7 @@ fn int(props: &HashMap<&'static str, Value>, key: &CFString) -> Option<i64> {
     }
 }
 
-fn float(props: &HashMap<&'static str, Value>, key: &CFString) -> Option<f64> {
+fn float(props: &HashMap<&'static str, Value>, key: &PropKey) -> Option<f64> {
     match props.get(key.as_str())? {
         Value::Int(v) => Some(*v as f64),
         Value::Float(v) => Some(*v),
@@ -157,21 +163,21 @@ fn float(props: &HashMap<&'static str, Value>, key: &CFString) -> Option<f64> {
     }
 }
 
-fn flag(props: &HashMap<&'static str, Value>, key: &CFString) -> Option<bool> {
+fn flag(props: &HashMap<&'static str, Value>, key: &PropKey) -> Option<bool> {
     match props.get(key.as_str())? {
         Value::Bool(v) => Some(*v),
         _ => None,
     }
 }
 
-fn text(props: &HashMap<&'static str, Value>, key: &CFString) -> Option<&'static str> {
+fn text(props: &HashMap<&'static str, Value>, key: &PropKey) -> Option<&'static str> {
     match props.get(key.as_str())? {
         Value::Text(v) => Some(v),
         _ => None,
     }
 }
 
-use crate::cf::CFString;
+use crate::props::PropKey;
 
 fn codec_set(api: &ICodecAPI, key: &GUID, value: u32) -> bool {
     // SAFETY: interfaz válida y VARIANT local de tipo UI4.
@@ -180,18 +186,18 @@ fn codec_set(api: &ICodecAPI, key: &GUID, value: u32) -> bool {
 
 /// Bitrates y modo de control según las propiedades (como VideoToolbox).
 fn apply_rate(api: &ICodecAPI, props: &HashMap<&'static str, Value>) -> i32 {
-    if let Some(q) = float(props, kVTCompressionPropertyKey_Quality()) {
+    if let Some(q) = float(props, key_quality()) {
         let ok = codec_set(api, &CODECAPI_AVEncCommonRateControlMode, eAVEncCommonRateControlMode_Quality.0 as u32)
             && codec_set(api, &CODECAPI_AVEncCommonQuality, (q.clamp(0.0, 1.0) * 100.0).round() as u32);
         return if ok { 0 } else { ENCODER_MALFUNCTION };
     }
-    if let Some(bps) = int(props, kVTCompressionPropertyKey_ConstantBitRate()) {
+    if let Some(bps) = int(props, key_constant_bit_rate()) {
         let ok = codec_set(api, &CODECAPI_AVEncCommonRateControlMode, eAVEncCommonRateControlMode_CBR.0 as u32)
             && codec_set(api, &CODECAPI_AVEncCommonMeanBitRate, bps.clamp(1, u32::MAX as i64) as u32);
         return if ok { 0 } else { ENCODER_MALFUNCTION };
     }
-    if let Some(bps) = int(props, kVTCompressionPropertyKey_AverageBitRate()) {
-        let peak = match props.get(kVTCompressionPropertyKey_DataRateLimits().as_str()) {
+    if let Some(bps) = int(props, key_average_bit_rate()) {
+        let peak = match props.get(key_data_rate_limits().as_str()) {
             Some(Value::Array(limits)) => match limits.as_slice() {
                 [Value::Int(bytes), Value::Float(secs)] if *secs > 0.0 => Some((*bytes as f64 * 8.0 / secs) as i64),
                 [Value::Int(bytes), Value::Int(secs)] if *secs > 0 => Some(*bytes * 8 / secs),
@@ -215,7 +221,7 @@ impl Encoder {
         width: i32,
         height: i32,
         codec: u32,
-        spec: Option<&crate::cf::CFDictionary>,
+        spec: Option<&crate::props::PropDict>,
         source: Option<(u32, u32, u32)>,
         output: Output,
     ) -> Result<Self, i32> {
@@ -223,15 +229,15 @@ impl Encoder {
             return Err(-12902);
         }
         let hardware = spec.and_then(|s| {
-            if s.bool(kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder()) == Some(true) {
+            if s.bool(spec_require_hardware_accelerated_video_encoder()) == Some(true) {
                 Some(true)
-            } else if s.bool(kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder()) == Some(false) {
+            } else if s.bool(spec_enable_hardware_accelerated_video_encoder()) == Some(false) {
                 Some(false)
             } else {
                 None
             }
         });
-        let config = Config { width: width as u32 & !1, height: height as u32 & !1, hevc: codec == kCMVideoCodecType_HEVC };
+        let config = Config { width: width as u32 & !1, height: height as u32 & !1, hevc: codec == CODEC_HEVC };
         let _ = source;
         let (tx, rx) = channel();
         let (ready_tx, ready_rx) = channel();
@@ -244,7 +250,11 @@ impl Encoder {
                 let _ = ready_tx.send(Err(-12902));
                 return;
             }
-            let Some(mft) = activate(config.hevc, hardware) else {
+            let activated = {
+                let _lifecycle = LIFECYCLE.lock();
+                activate(config.hevc, hardware)
+            };
+            let Some(mft) = activated else {
                 let _ = ready_tx.send(Err(-12908));
                 return;
             };
@@ -272,6 +282,9 @@ impl Encoder {
                 drained: false,
             };
             worker.run();
+            let _lifecycle = LIFECYCLE.lock();
+            worker.shutdown();
+            drop(worker);
         });
         let hardware = ready_rx.recv().map_err(|_| -12902)??;
         Ok(Self { commands: Mutex::new(Some(tx)), props, prepared: AtomicBool::new(false), invalid, hardware })
@@ -285,16 +298,16 @@ impl Encoder {
         if self.invalid.load(Ordering::Acquire) {
             return INVALID_SESSION;
         }
-        self.props.lock().insert(key, value.clone());
+        self.props.lock().insert(key, value);
         if self.prepared.load(Ordering::Acquire) {
-            self.send(Command::Set(key, value));
+            self.send(Command::Set);
         }
         0
     }
 
-    pub(crate) fn get(&self, key: &'static str) -> Option<CFRetained<CFType>> {
-        if key == kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder().as_str() {
-            return Some(CFType::retained(CFBoolean::new(self.hardware).value().clone()));
+    pub(crate) fn get(&self, key: &'static str) -> Option<Retained<Prop>> {
+        if key == key_using_hardware_accelerated_video_encoder().as_str() {
+            return Some(Prop::retained(PropBool::new(self.hardware).value().clone()));
         }
         None
     }
@@ -311,7 +324,7 @@ impl Encoder {
         status
     }
 
-    pub(crate) fn encode(&self, frame: &PixelBuffer, pts: CMTime, duration: CMTime, key: bool, warm: bool) -> i32 {
+    pub(crate) fn encode(&self, frame: &PixelBuffer, pts: MediaTime, duration: MediaTime, key: bool, warm: bool) -> i32 {
         if self.invalid.load(Ordering::Acquire) {
             return INVALID_SESSION;
         }
@@ -368,10 +381,10 @@ struct Worker {
     param_sets: Vec<Vec<u8>>,
     rx: Receiver<Command>,
     /// Frames que esperan a que el MFT asíncrono los pida.
-    queued: VecDeque<(PixelBuffer, CMTime, CMTime, bool, bool)>,
+    queued: VecDeque<(PixelBuffer, MediaTime, MediaTime, bool, bool)>,
     /// Frames de otro tamaño: se escalan en la GPU al de la sesión.
     scaler: Option<crate::gfx::Scaler>,
-    scaled: Option<crate::cv::BufferPool>,
+    scaled: Option<crate::buffer::BufferPool>,
     /// Peticiones de entrada (`NeedInput`) sin atender.
     need_input: u32,
     drained: bool,
@@ -396,9 +409,14 @@ impl Worker {
                 break;
             }
         }
+    }
+
+    /// Cierra el MFT antes de soltarlo.
+    fn shutdown(&mut self) {
         if self.started {
-            // SAFETY: MFT propio; avisa del final del streaming antes de soltarlo.
+            // SAFETY: MFT propio; descarta lo pendiente y avisa del final del streaming.
             unsafe {
+                let _ = self.mft.transform.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
                 let _ = self.mft.transform.ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
                 let _ = self.mft.transform.ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
             }
@@ -419,7 +437,7 @@ impl Worker {
                 let status = self.configure();
                 let _ = reply.send(status);
             }
-            Command::Set(..) => {
+            Command::Set => {
                 let props = self.props.lock().clone();
                 if let Some(api) = &self.api {
                     apply_rate(api, &props);
@@ -524,14 +542,15 @@ impl Worker {
         if self.started {
             return 0;
         }
+        let _lifecycle = LIFECYCLE.lock();
         let props = self.props.lock().clone();
         let t = &self.mft.transform;
-        let fps = int(&props, kVTCompressionPropertyKey_ExpectedFrameRate()).unwrap_or(30).clamp(1, 1000) as u32;
-        let bitrate = int(&props, kVTCompressionPropertyKey_AverageBitRate())
-            .or_else(|| int(&props, kVTCompressionPropertyKey_ConstantBitRate()))
+        let fps = int(&props, key_expected_frame_rate()).unwrap_or(30).clamp(1, 1000) as u32;
+        let bitrate = int(&props, key_average_bit_rate())
+            .or_else(|| int(&props, key_constant_bit_rate()))
             .unwrap_or(6_000_000)
             .clamp(1, u32::MAX as i64) as u32;
-        let profile = match text(&props, kVTCompressionPropertyKey_ProfileLevel()) {
+        let profile = match text(&props, key_profile_level()) {
             _ if self.config.hevc => 1,
             Some(p) if p.contains("Baseline") => H264_PROFILE_BASE,
             Some(p) if p.contains("Main") => H264_PROFILE_MAIN,
@@ -587,16 +606,16 @@ impl Worker {
         }
         let api = t.cast::<ICodecAPI>().ok();
         if let Some(api) = &api {
-            if flag(&props, kVTCompressionPropertyKey_RealTime()) == Some(true) {
+            if flag(&props, key_real_time()) == Some(true) {
                 codec_set(api, &CODECAPI_AVLowLatencyMode, 1);
             }
-            if flag(&props, kVTCompressionPropertyKey_AllowFrameReordering()) == Some(false) {
+            if flag(&props, key_allow_frame_reordering()) == Some(false) {
                 codec_set(api, &CODECAPI_AVEncMPVDefaultBPictureCount, 0);
             }
-            if let Some(gop) = int(&props, kVTCompressionPropertyKey_MaxKeyFrameInterval()) {
+            if let Some(gop) = int(&props, key_max_key_frame_interval()) {
                 codec_set(api, &CODECAPI_AVEncMPVGOPSize, gop.clamp(1, u32::MAX as i64) as u32);
             }
-            if !self.config.hevc && text(&props, kVTCompressionPropertyKey_H264EntropyMode()).is_some() {
+            if !self.config.hevc && text(&props, key_h264_entropy_mode()).is_some() {
                 codec_set(api, &CODECAPI_AVEncH264CABACEnable, 1);
             }
             apply_rate(api, &props);
@@ -663,11 +682,11 @@ impl Worker {
             self.scaler = crate::gfx::Scaler::new(&device, input, (w, h));
         }
         if self.scaled.as_ref().is_none_or(|p| (p.width, p.height) != (w, h)) {
-            self.scaled = crate::cv::BufferPool::new(
+            self.scaled = crate::buffer::BufferPool::new(
                 w,
                 h,
-                crate::cv::kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-                crate::cv::ColorMatrix::Bt709,
+                crate::buffer::PIXEL_NV12_VIDEO,
+                crate::buffer::ColorMatrix::Bt709,
             );
         }
         let (Some(scaler), Some(pool)) = (&self.scaler, &self.scaled) else { return frame };
@@ -678,7 +697,7 @@ impl Worker {
         }
     }
 
-    fn submit(&mut self, frame: PixelBuffer, pts: CMTime, duration: CMTime, key: bool, warm: bool) -> Result<(), i32> {
+    fn submit(&mut self, frame: PixelBuffer, pts: MediaTime, duration: MediaTime, key: bool, warm: bool) -> Result<(), i32> {
         let frame = self.fit(frame);
         let time = pts.to_hns().unwrap_or(0);
         let sample = self.input_sample(&frame).map_err(|_| ENCODER_MALFUNCTION)?;
@@ -844,10 +863,10 @@ impl Worker {
             Some(atom) => vec![(if self.config.hevc { "hvcC" } else { "avcC" }.to_string(), atom)],
             None => Vec::new(),
         };
-        let sample = CMSampleBuffer {
-            pts: CMTime::from_hns(pts),
-            dts: CMTime::from_hns(dts),
-            duration: CMTime::INVALID,
+        let sample = SampleBuffer {
+            pts: MediaTime::from_hns(pts),
+            dts: MediaTime::from_hns(dts),
+            duration: MediaTime::INVALID,
             data: SampleData::Encoded { data: avcc.into(), keyframe: key || idr, atoms: Arc::new(atoms) },
         };
         crate::from_system(|| (self.output)(Ok(&sample)));

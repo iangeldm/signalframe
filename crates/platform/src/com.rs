@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::sync::OnceLock;
 use windows::Win32::Media::MediaFoundation::{MF_VERSION, MFSTARTUP_FULL, MFStartup};
-use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoIncrementMTAUsage, CoInitializeEx};
 
 thread_local! {
     static COM_READY: Cell<bool> = const { Cell::new(false) };
@@ -13,6 +13,13 @@ thread_local! {
 /// tiene COM en otro modo (STA de la interfaz), se deja como está: las
 /// interfaces que se usan aquí funcionan en ambos.
 pub fn ensure() {
+    // Las factorías (WIC, DirectWrite…) se guardan para todo el proceso: sin esto,
+    // al terminar el último hilo MTA COM desaparece y usarlas de nuevo falla.
+    static MTA: OnceLock<()> = OnceLock::new();
+    MTA.get_or_init(|| {
+        // SAFETY: sin argumentos; la referencia se mantiene hasta que acabe el proceso.
+        let _ = unsafe { CoIncrementMTAUsage() };
+    });
     COM_READY.with(|ready| {
         if ready.get() {
             return;

@@ -1,2 +1,6 @@
 [alias]
 fast = ["rustc", "--locked", "--bin", "signalframe", "--", "-Clto=off"]
+
+[env]
+# Las pruebas abren codificadores por hardware y la GPU limita las sesiones a la vez.
+RUST_TEST_THREADS = "4"

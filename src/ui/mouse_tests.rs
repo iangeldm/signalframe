@@ -159,7 +159,7 @@ fn a_reused_dock_column_keeps_its_clicks(cx: &mut TestAppContext) {
     // Sin `refresh`: los frames normales reutilizan lo que no está sucio.
     let draw = |cx: &mut VisualTestContext| {
         cx.update(|window, cx| {
-            let _ = window.draw(cx);
+            window.draw(cx).clear(cx);
         })
     };
     draw(&mut cx);

@@ -10,7 +10,7 @@ use gpui_kit::{
 /// Fuerza layout, prepaint y paint de un frame completo (detecta pánicos de render).
 pub fn frame(window: &mut Window, cx: &mut App) {
     window.refresh();
-    let _ = window.draw(cx);
+    window.draw(cx).clear(cx);
 }
 
 /// Pinta frames de `handle` sin `refresh`: como en la app, se reutiliza lo que
@@ -18,7 +18,7 @@ pub fn frame(window: &mut Window, cx: &mut App) {
 pub fn drawer(handle: AnyWindowHandle) -> impl Fn(&mut TestAppContext) {
     move |cx| {
         cx.update_window(handle, |_, window, cx| {
-            let _ = window.draw(cx);
+            window.draw(cx).clear(cx);
         })
         .unwrap()
     }
