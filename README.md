@@ -30,7 +30,7 @@
 - **Camera background removal** without a green screen, on the GPU (Robust Video Matting with DirectML).
 - **Recording** to MP4 straight from the stream, no second encode. The file stays playable even if your PC loses power.
 - **Built for long streams**: adaptive bitrate when your upload struggles, and cameras, mics and captures that recover by themselves.
-- **Updates itself**: when a new version is out, an **Update** button shows up in the title bar. One click downloads it, checks it's signed and notarized, and restarts SignalFrame on it, showing what's new since the version you had. Never in the middle of a stream.
+- **Tells you when there's a new version**: an **Update** button shows up in the title bar and opens the download page, and the next time you open the app it shows what changed.
 - In **English and Spanish**.
 
 ## Light by design

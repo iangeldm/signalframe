@@ -20,11 +20,11 @@ Examples of what is in scope:
 
 - Stream keys or sign-in tokens leaking, whether into logs, recordings or the network, or to a destination they don't belong to.
 - Remote input that makes the app run code, read your files or crash. That covers chat messages, server and platform API responses, and pages in a browser source.
-- Getting the built-in updater to install anything other than a SignalFrame release signed and notarized by its developer.
+- Getting the update button or the "what's new" dialog to open or show something that does not come from this repository's releases.
 
 Out of scope:
 
-- Anything that needs access to your PC or your user account already. Settings, stream keys and tokens included, live in `%APPDATA%\SignalFrame\config.json`, inside your user profile.
+- Anything that needs access to your PC or your user account already. Settings live in `%APPDATA%\SignalFrame\config.json`, inside your user profile; stream keys and tokens are encrypted there with Windows DPAPI, which any program running as you can also decrypt.
 - The OAuth client IDs, and the YouTube desktop client secret, built into the app. Apps installed on your own machine can't keep those secret, and Twitch and Google don't treat them as secrets.
 - Builds that don't come from this repository's releases, and forks.
 - Twitch, YouTube, Kick, TikTok, Instagram, X, Facebook and any other platform. Report their problems to them.

@@ -43,7 +43,7 @@ Which number to bump, how tags are created and the full flow are in [VERSIONING.
 
 ### How the app updates
 
-The app asks GitHub for the latest release when it opens and every 6 hours (**Settings → General → Check for updates**). If it's newer, an **Update** button shows up in the title bar that opens the release page so you can download the zip. The Windows build never replaces itself: the in-app installer of the upstream project relies on macOS code signing.
+The app asks GitHub for the latest release when it opens and every 6 hours (**Settings → General → Check for updates**; release builds only). If it's newer, an **Update** button shows up in the title bar that opens the release page so you can download the zip. The app never downloads or replaces itself.
 
 The profile remembers the last version that opened it (`last_version`). When a newer one opens it, the app reads the notes of every release in between from GitHub and shows them as a timeline.
 
@@ -77,9 +77,9 @@ cargo run --release -- --selftest --1080p60 --secs 20 --measure-metal --video cl
 cargo run --release -- --selftest --1080p60 --secs 12 --video clip.mp4 --reveal --transition
 ```
 
-For repeatable comparisons use the same local files, output settings and preview size. With `--measure-metal`, subtract two `metal` samples after warm-up. Divide the difference in `ns` by the elapsed seconds and by 1,000,000 to get compositor GPU ms/s, summed across canvases. `previews` counts scaled previews attached to program submissions. The regular CPU and memory samples cover the app process (one core = 100%, physical footprint in MiB), excluding separate WebKit processes. Use `--cover --remove-bg` with a video to exercise covered sources or `--browser-adaptive` with a browser source to exercise idle capture.
+For repeatable comparisons use the same local files, output settings and preview size. `--measure-metal` (the name comes from the macOS version) reports accumulated compositor GPU time in `ns` and the number of scaled previews: subtract two samples after warm-up, divide the difference in `ns` by the elapsed seconds and by 1,000,000 to get GPU ms/s. The CPU and memory samples cover the app process only (one core = 100%), not the WebView2 processes. Use `--cover --remove-bg` with a video to exercise covered sources or `--browser-adaptive` with a browser source to exercise idle capture.
 
-The headless test requests a full-size preview. Direct previews add zero to `previews`. Metal timings exclude GPUI and WindowServer. Run `cargo test --locked gpui_displays_program` to check color bars and one-pixel lines through GPUI itself. Use `--reveal` to remove an opaque cover halfway through a recording and verify that the video resumes in sync with its audio.
+The headless test requests a full-size preview. Use `cargo test --locked gpui_displays_program` to check color bars and one-pixel lines through GPUI itself. Use `--reveal` to remove an opaque cover halfway through a recording and verify that the video resumes in sync with its audio.
 
 Other selftest options include `--hevc`, `--software`, `--flv`, `--camera`, `--mic`, `--display`, `--window <id>`, `--video <path>`, `--browser <url>`, `--effects`, `--remove-bg`, `--vertical`, `--late-vertical`, `--preview-vertical`, `--transition`, `--chat <interval-ms>`, `--snapshot <file.png>`.
 
@@ -93,14 +93,10 @@ cargo test --release ui_frame_costs -- --ignored --nocapture               # CPU
 
 ## How it stays light
 
-- Capture, compositing, preview and encoding share the same IOSurface buffers: video never goes through the CPU. The Metal compositor writes NV12, the format the encoder takes.
+- Capture, compositing, preview and encoding share Direct3D 11 textures: video stays on the GPU. The compositor writes NV12, the format the encoder takes.
 - An unchanged scene isn't recomposited; a still web page doesn't count as a change.
-- Expensive work only exists while used: the vertical encoder, person segmentation and each web page. With no preview, stream or recording, screen capture drops to 1 fps and the camera eventually stops.
-- GPUI can display the BT.709 program buffer directly at 80% of its dimensions or larger. Smaller previews keep the compositor's downscale filter. See `vendor/gpui-pre-apple/MIDULIVE.md`. The preview pauses when the window is hidden. Eco mode caps updates at 30 fps. Window panels are cached views (see `vendor/gpui-pre/MIDULIVE.md`).
-- Both canvases share reduced textures on the same Metal queue. Live textures are keyed by frame publication because CoreVideo recycles surfaces. Covered videos with known duration can skip image decoding while their audio and clock keep running.
-- Image loads invalidate the scene on completion. Hidden rasters stay available for up to 180 seconds within 256 MiB. Under memory pressure the limits fall to 15 seconds and 32 MiB. Critical pressure releases all hidden images.
-- The chat keeps up to 512 cached files or 16 MiB of compressed data, whichever comes first. Highlights and pending alerts can temporarily exceed that budget. Chat sources share unchanged message content and reuse column buffers of matching dimensions.
-- Text, countdowns and chat messages are rasterized with CoreGraphics, off the compositing thread.
+- Expensive work only exists while used: the vertical encoder, background removal and each web page. With no preview, stream or recording, capture slows down and the camera eventually stops.
+- The preview pauses when the window is hidden. Eco mode caps updates at 30 fps. Window panels are cached views (see `vendor/gpui-pre/MIDULIVE.md`), and the preview is drawn without copies (see `vendor/gpui-pre-windows/MIDULIVE.md`).
 - Own RTMP/RTMPS client and MP4/FLV muxers, no ffmpeg. Each destination writes straight from the shared packet buffer.
 - Chat clients and dropped destinations sleep until there is something to do.
 
@@ -112,13 +108,13 @@ src/
   i18n.rs              English / Spanish UI text
   engine/
     core.rs            compositing thread (two canvases, transitions), encoding, adaptive bitrate, stats
-    compositor.rs      Metal → NV12 compositing (masks, borders, shadows, person cutout)
-    segment.rs         background removal with Vision
-    browser.rs         browser source (offscreen WKWebView)
-    devices.rs         ScreenCaptureKit (screen, window, audio) and AVFoundation (camera, mic)
-    video_encoder.rs   VideoToolbox (H.264 / HEVC)
+    compositor.rs      Direct3D 11 → NV12 compositing (masks, borders, shadows, person cutout)
+    segment.rs         background removal (ONNX Runtime + DirectML)
+    browser.rs         browser source (offscreen WebView2)
+    devices.rs         screen and window capture, audio (WASAPI) and camera (Media Foundation)
+    video_encoder.rs   Media Foundation encoders (H.264 / HEVC)
     enhanced.rs        Twitch Enhanced Broadcasting (multitrack Enhanced RTMP)
-    audio.rs           mixer and AAC (AudioToolbox)
+    audio.rs           mixer and AAC (Media Foundation)
     rtmp.rs, flv.rs    RTMP(S) client, FLV / AMF0
     output.rs          multistream fan-out with reconnection
     recorder.rs        MP4 / FLV recording
@@ -129,7 +125,7 @@ vendor/gpui-pre/       GPUI 0.3.12 with performance patches (see its MIDULIVE.md
 crates/platform/       safe wrappers over Windows APIs (Direct3D 11, Media Foundation, WASAPI, WebView2): all `unsafe` FFI lives here
 ```
 
-The app crate has no `unsafe` code: `src/main.rs` declares `#![forbid(unsafe_code)]`. Everything that needs it (C calls, Objective-C methods `objc2` doesn't cover yet, delegates, `CVPixelBuffer` memory) lives in `crates/platform`, with a `SAFETY` comment on every block (`cargo clippy -p signalframe-platform -- -W clippy::undocumented_unsafe_blocks`).
+The app crate has no `unsafe` code: `src/main.rs` declares `#![forbid(unsafe_code)]`. Everything that needs it (Win32 and COM calls, mapped texture memory) lives in `crates/platform`, with a `SAFETY` comment on every block (`cargo clippy -p signalframe-platform -- -W clippy::undocumented_unsafe_blocks`).
 
 ## Translations
 
@@ -137,4 +133,6 @@ Every visible string carries both languages next to the code that uses it: `tr("
 
 ## Third-party licenses
 
-[`THIRD_PARTY_LICENSES.md`](../THIRD_PARTY_LICENSES.md) lists the licenses of every Rust crate in the app, the Lucide icons (ISC) and the trademark notice for platform logos; `package.ps1` copies it into the zip. Regenerate it with `./scripts/licenses.sh` (needs `cargo install --locked cargo-about --features cli`). `vendor/gpui-pre` is a copy of GPUI (Apache-2.0) with the changes described in its `MIDULIVE.md`.
+[`THIRD_PARTY_LICENSES.md`](../THIRD_PARTY_LICENSES.md) lists the licenses of every Rust crate in the app, the Lucide icons (ISC) and the trademark notice for platform logos; `package.ps1` copies it into the zip. Regenerate it with `./scripts/licenses.sh` (needs `cargo install --locked cargo-about --features cli`). `vendor/gpui-pre` and `vendor/gpui-pre-windows` are copies of GPUI (Apache-2.0) with the changes described in their `MIDULIVE.md`.
+
+The port from macOS is described in [PLAN-WINDOWS.md](PLAN-WINDOWS.md); module and type names there are the Apple ones it started from (`cm`, `cg`, `vt`, `cv`, `cf` are now `media`, `draw`, `encoder`, `buffer`, `props`).
