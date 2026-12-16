@@ -135,4 +135,4 @@ Every visible string carries both languages next to the code that uses it: `tr("
 
 [`THIRD_PARTY_LICENSES.md`](../THIRD_PARTY_LICENSES.md) lists the licenses of every Rust crate in the app, the Lucide icons (ISC) and the trademark notice for platform logos; `package.ps1` copies it into the zip. Regenerate it with `./scripts/licenses.sh` (needs `cargo install --locked cargo-about --features cli`). `vendor/gpui-pre` and `vendor/gpui-pre-windows` are copies of GPUI (Apache-2.0) with the changes described in their `MIDULIVE.md`.
 
-The port from macOS is described in [PLAN-WINDOWS.md](PLAN-WINDOWS.md); module and type names there are the Apple ones it started from (`cm`, `cg`, `vt`, `cv`, `cf` are now `media`, `draw`, `encoder`, `buffer`, `props`).
+Pending work is listed in [ROADMAP.md](ROADMAP.md).
