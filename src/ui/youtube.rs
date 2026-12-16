@@ -10,6 +10,7 @@ use crate::config::{Destination, Platform, YouTubeAccount};
 use crate::i18n::tr;
 use crate::youtube::chat::{self as yt_chat, Event, Status};
 use crate::youtube::{self, api};
+use super::White as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _, h_flex};
@@ -541,7 +542,7 @@ pub fn settings_block(yt: &Entity<YouTube>, main: &Entity<MainView>, cx: &App) -
             .gap_3()
             .child(
                 Button::new("yt-google-cloud")
-                    .outline()
+                    .white()
                     .small()
                     .icon(lucide("external-link"))
                     .label(tr("Abrir Google Cloud", "Open Google Cloud"))
@@ -615,7 +616,7 @@ pub fn settings_block(yt: &Entity<YouTube>, main: &Entity<MainView>, cx: &App) -
                         .gap_2()
                         .child(
                             Button::new("yt-open")
-                                .outline()
+                                .white()
                                 .small()
                                 .icon(lucide("external-link"))
                                 .label(tr("Abrir de nuevo", "Open again"))

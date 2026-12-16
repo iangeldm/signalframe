@@ -25,9 +25,9 @@ mod ui_tests;
 
 use crate::config::{Config, Platform};
 use crate::i18n::tr;
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{Disableable as _, Icon, Sizable as _, Theme, ThemeMode, TitleBar};
+use gpui_kit::component::{Disableable as _, Icon, Sizable as _, StyledExt as _, Theme, ThemeMode, TitleBar};
 use gpui_kit::*;
 use std::borrow::Cow;
 use std::path::PathBuf;
@@ -210,72 +210,140 @@ impl AssetSource for AppAssets {
     }
 }
 
-/// Colores propios que no forman parte del tema de componentes.
+/// Colores propios que no forman parte del tema de componentes. Negros para el
+/// fondo y las secciones, blanco para controles y selección, rojo de la marca
+/// para lo importante y grises para hover y texto secundario.
 pub mod palette {
     use gpui_kit::{Hsla, rgb};
 
+    // Sólo tres grises sobre el negro del área de trabajo, cada uno escrito aquí
+    // una vez; el tema y la app los reutilizan.
+
+    /// Toda superficie: ventana, barras, paneles, diálogos y menús.
+    pub fn panel() -> Hsla {
+        rgb(0x0C0C0C).into()
+    }
+    /// Relleno de elementos y hover.
+    pub fn row_hover() -> Hsla {
+        rgb(0x1F1F1F).into()
+    }
+    /// Bordes, divisores y pulsado.
+    pub fn border() -> Hsla {
+        rgb(0x242424).into()
+    }
+    /// Rojo de texto e indicadores sobre negro (en directo, errores, saturación).
     pub fn live() -> Hsla {
-        rgb(0xFF3B4E).into()
+        rgb(0xFF3B47).into()
+    }
+    /// Rojo sólido de los botones importantes, con texto blanco encima (4,7:1).
+    pub fn brand() -> Hsla {
+        rgb(0xE50B16).into()
+    }
+    pub fn brand_pressed() -> Hsla {
+        rgb(0x8E050C).into()
     }
     pub fn ok() -> Hsla {
-        rgb(0x34D399).into()
+        rgb(0xF5F5F5).into()
     }
     pub fn warn() -> Hsla {
-        rgb(0xFBBF24).into()
-    }
-    pub fn panel() -> Hsla {
-        rgb(0x15171C).into()
-    }
-    #[allow(dead_code)]
-    pub fn panel_header() -> Hsla {
-        rgb(0x1A1D23).into()
-    }
-    pub fn row_hover() -> Hsla {
-        rgb(0x1F232B).into()
+        rgb(0xFF9BA1).into()
     }
     pub fn row_selected() -> Hsla {
-        rgb(0x2A2550).into()
+        rgb(0xF5F5F5).into()
+    }
+    /// Texto e iconos sobre blanco.
+    pub fn on_selected() -> Hsla {
+        rgb(0x0A0A0A).into()
+    }
+    /// Texto secundario sobre blanco.
+    pub fn on_selected_muted() -> Hsla {
+        rgb(0x525252).into()
     }
     pub fn stage() -> Hsla {
-        rgb(0x08090B).into()
+        rgb(0x000000).into()
     }
     pub fn accent() -> Hsla {
-        rgb(0x7C6CFF).into()
+        rgb(0xF5F5F5).into()
     }
+}
+
+/// Botón secundario blanco, con el texto negro en seminegrita.
+pub trait White {
+    fn white(self) -> Self;
+}
+
+impl White for Button {
+    fn white(self) -> Self {
+        self.secondary().font_semibold()
+    }
+}
+
+/// Botón secundario: blanco con texto negro. Deshabilitado se apaga a contorno,
+/// para que no parezca pulsable.
+pub fn white_button(button: Button, disabled: bool) -> Button {
+    let button = if disabled { button.outline() } else { button.secondary() };
+    button.font_semibold().disabled(disabled)
 }
 
 fn apply_theme(cx: &mut App) {
     Theme::change(ThemeMode::Dark, None, cx);
     Theme::update(cx, |t| {
-        t.background = rgb(0x0E0F13).into();
-        t.foreground = rgb(0xE6E8EE).into();
-        t.border = rgb(0x24272F).into();
-        t.input = rgb(0x2C303A).into();
-        t.muted = rgb(0x1C1F26).into();
-        t.muted_foreground = rgb(0x8B93A7).into();
-        t.primary = palette::accent();
-        t.primary_hover = rgb(0x8F81FF).into();
-        t.primary_active = rgb(0x6A5AF0).into();
-        t.primary_foreground = rgb(0xFFFFFF).into();
-        t.ring = palette::accent();
-        t.button_primary = palette::accent();
-        t.button_primary_hover = rgb(0x8F81FF).into();
-        t.button_primary_active = rgb(0x6A5AF0).into();
-        t.button_primary_foreground = rgb(0xFFFFFF).into();
-        t.button_danger = palette::live();
-        t.button_danger_hover = rgb(0xFF5A6A).into();
-        t.button_danger_active = rgb(0xE5303F).into();
-        t.button_danger_foreground = rgb(0xFFFFFF).into();
-        t.secondary = rgb(0x1F232B).into();
-        t.secondary_hover = rgb(0x272C36).into();
-        t.secondary_active = rgb(0x2E3440).into();
-        t.popover = rgb(0x181B21).into();
-        t.title_bar = rgb(0x111318).into();
-        t.title_bar_border = rgb(0x24272F).into();
+        let white: Hsla = palette::accent();
+        let black: Hsla = palette::on_selected();
+        let white_hover: Hsla = rgb(0xDCDCDC).into();
+        let white_active: Hsla = rgb(0xC4C4C4).into();
+
+        t.background = palette::panel();
+        t.foreground = rgb(0xF5F5F5).into();
+        t.border = palette::border();
+        t.input = palette::border();
+        t.muted = palette::row_hover();
+        t.muted_foreground = rgb(0xA3A3A3).into();
+        t.popover = palette::panel();
+        t.popover_foreground = t.foreground;
+        t.title_bar = palette::panel();
+        t.title_bar_border = t.border;
+
+        t.primary = white;
+        t.primary_hover = white_hover;
+        t.primary_active = white_active;
+        t.primary_foreground = black;
+        t.button_primary = white;
+        t.button_primary_hover = white_hover;
+        t.button_primary_active = white_active;
+        t.button_primary_foreground = black;
+        t.button_secondary = white;
+        t.button_secondary_hover = white_hover;
+        t.button_secondary_active = white_active;
+        t.button_secondary_foreground = black;
+        t.button_danger = palette::brand();
+        t.button_danger_hover = rgb(0xFF1F2A).into();
+        t.button_danger_active = palette::brand_pressed();
+        t.button_danger_foreground = gpui_kit::white();
         t.danger = palette::live();
-        t.danger_hover = rgb(0xFF5A6A).into();
-        t.danger_active = rgb(0xE5303F).into();
-        t.slider_bar = palette::accent();
+        t.danger_hover = rgb(0xFF5A64).into();
+        t.danger_active = palette::brand();
+
+        // Grises de hover: botones fantasma, menús y listas.
+        t.secondary = palette::row_hover();
+        t.secondary_hover = palette::row_hover();
+        t.secondary_active = palette::border();
+        t.secondary_foreground = t.foreground;
+        t.accent = palette::row_hover();
+        t.accent_foreground = t.foreground;
+
+        // Interruptores, niveles y foco.
+        t.switch = rgb(0x6B6B6B).into();
+        t.switch_thumb = black;
+        t.slider_bar = white;
+        t.slider_thumb = white;
+        t.ring = t.muted_foreground;
+        t.caret = white;
+        t.link = white;
+        t.link_hover = white_hover;
+        t.link_active = white_active;
+        t.selection = palette::brand().opacity(0.45);
+
         t.radius = px(6.);
         t.radius_lg = px(10.);
         t.font_size = px(13.);

@@ -30,7 +30,7 @@ use crate::engine::devices::{self, DeviceInfo, ShareableContent};
 use crate::engine::enhanced::EnhancedState;
 use crate::engine::{DestState, DestStats, Engine, FrameHealth, Stats};
 use crate::i18n::tr;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::resizable::{
@@ -42,7 +42,7 @@ use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _, TitleBar,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _,
     WindowExt as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::*;
@@ -1980,11 +1980,11 @@ impl Render for DraggedSource {
             .rounded(theme.radius)
             .bg(palette::row_selected())
             .border_1()
-            .border_color(palette::accent())
+            .border_color(palette::brand())
             .shadow_md()
             .opacity(0.92)
-            .child(self.icon.clone().small().text_color(theme.muted_foreground))
-            .child(div().min_w_0().truncate().text_sm().text_color(theme.foreground).child(self.name.clone()))
+            .child(self.icon.clone().small().text_color(palette::on_selected_muted()))
+            .child(div().min_w_0().truncate().text_sm().text_color(palette::on_selected()).child(self.name.clone()))
     }
 }
 

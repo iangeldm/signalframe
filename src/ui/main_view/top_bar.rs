@@ -22,15 +22,48 @@ impl TopBar {
     }
 }
 
-/// Que un clic en un control de la barra superior no llegue a la propia barra:
-/// su `on_double_click` maximiza la ventana, y dos clics seguidos en un botón
-/// (p. ej. «Horizontal») no deben hacerlo.
-pub(super) fn own_clicks<E: InteractiveElement>(el: E) -> E {
-    el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+/// Fuente de iconos de Windows con los glifos de los botones de ventana:
+/// «Segoe Fluent Icons» desde Windows 11 y «Segoe MDL2 Assets» en Windows 10.
+fn caption_font() -> &'static str {
+    static FONT: std::sync::LazyLock<&'static str> = std::sync::LazyLock::new(|| {
+        let version = ::platform::sys::os().version;
+        let build: u32 = version.rsplit('.').next().and_then(|b| b.parse().ok()).unwrap_or(0);
+        if build >= 22000 { "Segoe Fluent Icons" } else { "Segoe MDL2 Assets" }
+    });
+    *FONT
+}
+
+/// Minimizar, maximizar/restaurar y cerrar, con las medidas de Windows (46 px de
+/// ancho, toda la altura de la barra). No llevan `on_click`: al marcar su zona,
+/// Windows los trata como los suyos (incluido el menú de acoplar de Windows 11).
+fn caption_buttons(maximized: bool, foreground: Hsla) -> Div {
+    let button = |id: &'static str, glyph: &'static str, area: WindowControlArea| {
+        let close = area == WindowControlArea::Close;
+        h_flex()
+            .id(id)
+            .w(px(46.))
+            .h_full()
+            .flex_none()
+            .justify_center()
+            .font_family(caption_font())
+            .text_size(px(10.))
+            .text_color(foreground)
+            .hover(move |s| {
+                if close { s.bg(rgb(0xC42B1C)).text_color(gpui_kit::white()) } else { s.bg(palette::row_hover()) }
+            })
+            .window_control_area(area)
+            .child(glyph)
+    };
+    h_flex()
+        .flex_none()
+        .h_full()
+        .child(button("window-minimize", "\u{e921}", WindowControlArea::Min))
+        .child(button("window-maximize", if maximized { "\u{e923}" } else { "\u{e922}" }, WindowControlArea::Max))
+        .child(button("window-close", "\u{e8bb}", WindowControlArea::Close))
 }
 
 impl Render for TopBar {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let main = self.main.clone();
         let m = main.read(cx);
         let theme = cx.theme();
@@ -49,16 +82,21 @@ impl Render for TopBar {
                 .child(div().size(px(7.)).rounded_full().bg(color))
                 .child(label)
         };
-        TitleBar::new()
+        h_flex()
+            .id("title-bar")
+            .w_full()
             .h(px(TOP_HEIGHT))
+            .flex_none()
+            .pl_2()
             .bg(theme.title_bar)
             .border_b_1()
             .border_color(theme.border)
             .child(
                 h_flex()
+                    .flex_none()
                     .gap_2()
                     // En Windows no hay barra de menús global: el menú de la app va aquí.
-                    .child(own_clicks(div().id("app-menu-area")).child(
+                    .child(div().id("app-menu-area").child(
                         Button::new("app-menu").ghost().small().label("SignalFrame").font_bold().dropdown_menu(|menu, _, _| {
                             menu.menu(tr("Acerca de SignalFrame", "About SignalFrame"), Box::new(super::super::ShowAbout))
                                 .separator()
@@ -75,14 +113,34 @@ impl Render for TopBar {
                                 .separator()
                                 .menu(tr("Salir de SignalFrame", "Quit SignalFrame"), Box::new(super::super::Quit))
                         }),
-                    ))
+                    )),
+            )
+            // Todo el hueco central arrastra la ventana (doble clic: maximizar). No
+            // hay ningún control encima, así que no se roban clics.
+            .child(
+                h_flex()
+                    .id("title-drag")
+                    .flex_1()
+                    .min_w(px(80.))
+                    .h_full()
+                    .gap_2()
+                    .pl_2()
+                    .window_control_area(WindowControlArea::Drag)
                     .child(div().text_color(theme.muted_foreground).text_xs().child("/"))
-                    .child(div().text_sm().text_color(theme.muted_foreground).child(m.config.active_scene().name.clone())),
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_sm()
+                            .text_color(theme.muted_foreground)
+                            .child(m.config.active_scene().name.clone()),
+                    ),
             )
             .child(
                 h_flex()
+                    .flex_none()
                     .gap_2()
-                    .pr_3()
+                    .pr_2()
                     .children(super::super::update::button(&m.updater, cx))
                     .when(stats.streaming, |el| {
                         el.child(badge(trf!("EN VIVO  {}", "LIVE  {}", format_clock(stats.stream_secs)), palette::live()))
@@ -124,15 +182,7 @@ impl Render for TopBar {
                                 .font_medium()
                                 .map(|el| {
                                     if on_ {
-                                        el.bg(theme.secondary_active)
-                                            .text_color(theme.foreground)
-                                            .shadow(vec![BoxShadow {
-                                                color: hsla(0., 0., 0., 0.35),
-                                                offset: point(px(0.), px(1.)),
-                                                blur_radius: px(2.),
-                                                spread_radius: px(0.),
-                                                inset: false,
-                                            }])
+                                        el.bg(palette::row_selected()).text_color(palette::on_selected()).font_semibold()
                                     } else {
                                         el.text_color(theme.muted_foreground)
                                             .hover(|s| s.bg(theme.secondary_hover).text_color(theme.foreground))
@@ -144,7 +194,7 @@ impl Render for TopBar {
                                 .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                                 .on_click(on(&main, move |m, _: &ClickEvent, _, cx| m.toggle_canvas_shown(canvas, cx)))
                         };
-                        el.child(own_clicks(
+                        el.child(
                             h_flex()
                                 .id("canvas-toggle")
                                 .flex_none()
@@ -155,15 +205,15 @@ impl Render for TopBar {
                                 .border_1()
                                 .border_color(theme.border)
                                 .children(Canvas::ALL.map(segment)),
-                        ))
+                        )
                     })
                     .when(m.has_chat_accounts(), |el| {
-                        el.child(own_clicks(
+                        el.child(
                             super::super::live_panel::toggle_button(m.config.ui.twitch_panel)
                                 .on_click(on(&main, |m, _: &ClickEvent, _, cx| m.toggle_chat_panel(cx))),
-                        ))
+                        )
                     })
-                    .child(own_clicks(
+                    .child(
                         h_flex()
                             .id("undo-redo")
                             .child(
@@ -184,16 +234,17 @@ impl Render for TopBar {
                                     .disabled(!m.can_redo())
                                     .on_click(on(&main, |m, _: &ClickEvent, _, cx| m.redo(cx))),
                             ),
-                    ))
-                    .child(own_clicks(
+                    )
+                    .child(
                         Button::new("open-settings")
                             .ghost()
                             .small()
                             .icon(IconName::Settings)
                             .tooltip(tr("Ajustes (Ctrl+,)", "Settings (Ctrl+,)"))
                             .on_click(on(&main, |m, _: &ClickEvent, window, cx| settings::open(m, window, cx))),
-                    )),
+                    ),
             )
+            .child(caption_buttons(window.is_maximized(), cx.theme().foreground))
     }
 }
 

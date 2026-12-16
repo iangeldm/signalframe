@@ -11,6 +11,7 @@ use crate::twitch::chat::{ChatEvent, ChatMessage, ChatStatus, NoticeKind};
 use crate::twitch::commands::{self, Command};
 use crate::twitch::{self, api, chat};
 use anyhow::{anyhow, bail};
+use super::White as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::notification::Notification;
@@ -997,7 +998,7 @@ pub fn settings_block(twitch: &Entity<Twitch>, main: &Entity<MainView>, cx: &App
                     h_flex()
                         .gap_2()
                         .child(
-                            Button::new("twitch-open").outline().small().icon(lucide("external-link")).label(tr("Abrir de nuevo", "Open again")).on_click(
+                            Button::new("twitch-open").white().small().icon(lucide("external-link")).label(tr("Abrir de nuevo", "Open again")).on_click(
                                 move |_, _, cx| cx.open_url(&uri),
                             ),
                         )

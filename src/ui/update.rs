@@ -429,7 +429,7 @@ pub fn button(updater: &Entity<Updater>, cx: &App) -> Option<AnyElement> {
     let release = updater.read(cx).release.as_ref()?;
     let version = release.version.to_string();
     let page = release.page.clone();
-    let accent = palette::accent();
+    
     let mut tip = vec![trf!("SignalFrame {version}", "SignalFrame {version}")];
     tip.extend(highlights(&release.notes));
     tip.push(String::new());
@@ -442,19 +442,15 @@ pub fn button(updater: &Entity<Updater>, cx: &App) -> Option<AnyElement> {
         .px_2p5()
         .gap_1p5()
         .rounded(px(11.))
-        .border_1()
-        .border_color(accent.opacity(0.45))
-        .bg(accent.opacity(0.16))
-        .text_color(accent)
+        .bg(palette::brand())
+        .text_color(gpui_kit::white())
         .text_xs()
         .font_semibold()
         .cursor_pointer()
-        .hover(|s| s.bg(accent.opacity(0.26)))
+        .hover(|s| s.bg(palette::brand_pressed()))
         .child(lucide("arrow-down").xsmall())
         .child(tr("Actualizar", "Update"))
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-        // Que el clic no llegue a la barra (su doble clic maximiza la ventana).
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, _, cx| cx.open_url(&page));
     // Al aparecer, entra y late unas cuantas veces; luego queda quieto (una
     // animación sin fin repintaría la ventana todo el rato).
@@ -467,7 +463,7 @@ pub fn button(updater: &Entity<Updater>, cx: &App) -> Option<AnyElement> {
                 let appear = (t * 8.).min(1.);
                 let glow = (t * pulses * std::f32::consts::PI).sin().powi(2) * (1. - t);
                 el.opacity(appear).shadow(vec![BoxShadow {
-                    color: accent.opacity(0.55 * glow),
+                    color: palette::brand().opacity(0.55 * glow),
                     offset: point(px(0.), px(0.)),
                     blur_radius: px(10. * glow),
                     spread_radius: px(2. * glow),

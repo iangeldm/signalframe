@@ -70,13 +70,13 @@ pub fn fraction(db: f32) -> f32 {
     ((db - FLOOR_DB) / -FLOOR_DB).clamp(0., 1.)
 }
 
-/// Escala de color (dB, color); entre dos puntos el color se degrada. Verde con
-/// margen, amarillo cuando ya va alto, rojo cuando roza la saturación.
+/// Escala de color (dB, color); entre dos puntos el color se degrada. Blanco
+/// hasta ir alto; desde ahí vira a rojo, que marca que roza la saturación.
 fn color_stops() -> [(f32, Hsla); 5] {
     [
         (FLOOR_DB, palette::ok()),
         (-18., palette::ok()),
-        (-9., palette::warn()),
+        (-9., palette::ok()),
         (-3., palette::live()),
         (0., palette::live()),
     ]
@@ -298,17 +298,17 @@ mod tests {
     #[test]
     fn segments_paint_a_fixed_color_scale_cut_at_the_level() {
         assert!(segments(FLOOR_DB).is_empty());
-        // Nivel bajo: sólo verde.
+        // Nivel bajo: sólo blanco.
         let low = segments(-30.);
         assert_eq!(low.len(), 1);
         assert_eq!((low[0].1, low[0].2), (palette::ok(), palette::ok()));
         assert!((low[0].0 - 0.5).abs() < 1e-6);
         // A media zona el último tramo acaba en el color intermedio, y la barra
         // completa ocupa justo hasta el nivel.
-        let mid = segments(-13.5);
-        assert_eq!(mid.len(), 2);
-        assert_eq!(mid[1].2, mix(palette::ok(), palette::warn(), 0.5));
-        assert!((mid.iter().map(|s| s.0).sum::<f32>() - fraction(-13.5)).abs() < 1e-6);
+        let mid = segments(-6.);
+        assert_eq!(mid.len(), 3);
+        assert_eq!(mid[2].2, mix(palette::ok(), palette::live(), 0.5));
+        assert!((mid.iter().map(|s| s.0).sum::<f32>() - fraction(-6.)).abs() < 1e-6);
         // Al máximo se recorre toda la escala y acaba en rojo.
         let full = segments(0.);
         assert_eq!(full.len(), 4);

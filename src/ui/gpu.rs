@@ -8,6 +8,7 @@ use crate::config::EncoderKind;
 use crate::engine::Stats;
 use crate::engine::gpu::{self, EncoderStatus, Finding, Fix, Level, Renderer, Thermal};
 use crate::i18n::tr;
+use super::White as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
@@ -234,7 +235,7 @@ fn finding_card(ix: usize, f: Finding, main: &Entity<MainView>, cx: &App) -> Div
             Fix::OpenBatterySettings => (tr("Abrir ajustes de batería", "Open battery settings"), IconName::ExternalLink),
             Fix::OpenVideoSettings => (tr("Ajustes de vídeo", "Video settings"), IconName::Settings),
         };
-        Button::new(("gpu-fix", ix)).small().outline().icon(icon).label(label).on_click(move |_, window, cx| {
+        Button::new(("gpu-fix", ix)).small().white().icon(icon).label(label).on_click(move |_, window, cx| {
             apply(fix, &main, window, cx)
         })
     });

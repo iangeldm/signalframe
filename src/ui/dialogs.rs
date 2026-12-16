@@ -9,6 +9,7 @@ use crate::config::{
 };
 use crate::engine::devices::{self, DeviceInfo, DisplayInfo};
 use crate::i18n::tr;
+use super::White as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -956,7 +957,7 @@ impl SourceEditor {
         let event = |id: &'static str, label: &'static str, on: bool, set: fn(&mut TwitchAlertStyle, bool)| {
             flag(id, on, cx, move |this, on, _, cx| this.update_alerts(|style| set(style, on), cx)).label(label)
         };
-        let test = Button::new("alert-test").small().outline().label(tr("Probar alerta", "Test alert")).on_click(cx.listener(
+        let test = Button::new("alert-test").small().white().label(tr("Probar alerta", "Test alert")).on_click(cx.listener(
             |this, _: &ClickEvent, _, cx| {
                 if let Some(main) = this.main.upgrade() {
                     let chat = main.read(cx).chat.clone();
@@ -1158,7 +1159,7 @@ impl SourceEditor {
                 }
                 menu
             });
-        let reload = Button::new("browser-reload").small().outline().label(tr("Recargar", "Reload")).on_click(cx.listener(
+        let reload = Button::new("browser-reload").small().white().label(tr("Recargar", "Reload")).on_click(cx.listener(
             move |this, _: &ClickEvent, _, cx| {
                 this.main.update(cx, |m, _| m.reload_source(id)).ok();
             },
@@ -1544,12 +1545,10 @@ impl SourceEditor {
                         ),
                     )
                     .child(
-                        Button::new("countdown-reset")
+                        super::white_button(Button::new("countdown-reset"), stopped)
                             .small()
-                            .outline()
                             .icon(AppIcon::RotateCcw.icon())
                             .label(tr("Reiniciar", "Reset"))
-                            .disabled(stopped)
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 this.update_countdown(Countdown::reset, window, cx)
                             })),
@@ -1854,13 +1853,13 @@ impl Render for SourceEditor {
                 tr("Ajuste", "Arrange"),
                 h_flex()
                     .gap_2()
-                    .child(Button::new("fit").small().outline().label(tr("Ajustar al lienzo", "Fit to canvas")).on_click(cx.listener(
+                    .child(Button::new("fit").small().white().label(tr("Ajustar al lienzo", "Fit to canvas")).on_click(cx.listener(
                         move |this, _: &ClickEvent, window, cx| {
                             this.main.update(cx, |m, cx| m.fit_to_canvas(id, cx)).ok();
                             this.reload_rect(window, cx);
                         },
                     )))
-                    .child(Button::new("center").small().outline().label(tr("Centrar", "Center")).on_click(cx.listener(
+                    .child(Button::new("center").small().white().label(tr("Centrar", "Center")).on_click(cx.listener(
                         move |this, _: &ClickEvent, window, cx| {
                             this.main.update(cx, |m, cx| m.center_source(id, cx)).ok();
                             this.reload_rect(window, cx);
@@ -1870,7 +1869,7 @@ impl Render for SourceEditor {
                         el.child(
                             Button::new("actual-size")
                                 .small()
-                                .outline()
+                                .white()
                                 .label(tr("Tamaño real", "Actual size"))
                                 .tooltip(tr("Caja al tamaño de la letra (1:1), sin escalar", "Box at the font size (1:1), unscaled"))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -1883,7 +1882,7 @@ impl Render for SourceEditor {
                         el.child(
                             Button::new("reset-crop")
                                 .small()
-                                .outline()
+                                .white()
                                 .label(tr("Quitar recorte", "Remove crop"))
                                 .disabled(!cropped)
                                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.reset_crop(window, cx))),

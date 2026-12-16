@@ -79,7 +79,7 @@ pub(super) fn paint_canvas_label(
     if active {
         let dot = px(6.);
         let bounds = Bounds { origin: point(x, top + (line_height - dot) / 2.), size: size(dot, dot) };
-        window.paint_quad(fill(bounds, palette::accent()).corner_radii(dot / 2.));
+        window.paint_quad(fill(bounds, palette::live()).corner_radii(dot / 2.));
         x += dot + px(6.);
     }
     let line = window.text_system().shape_line(text, px(12.), &[run], None);
@@ -173,13 +173,13 @@ impl PreviewView {
                     .bg(gpui_kit::white())
                     .shadow_md()
                     .cursor_pointer()
-                    .hover(|s| s.bg(rgb(0xD5D8E0)))
+                    .hover(|s| s.bg(rgb(0xDCDCDC)))
                     // Pulsarla no selecciona la fuente que hay debajo.
                     .occlude()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |_, _, cx| chat.update(cx, |c, cx| c.hide_on_stream(cx)))
                     .tooltip(|window, cx| Tooltip::new(tr("Quitar del directo", "Remove from stream")).build(window, cx))
-                    .child(Icon::new(IconName::Close).with_size(px(14.)).text_color(rgb(0x15171C)))
+                    .child(Icon::new(IconName::Close).with_size(px(14.)).text_color(palette::on_selected()))
                     .into_any_element(),
             )
         };
@@ -289,7 +289,7 @@ impl Render for PreviewView {
 
         let engine = self.engine.clone();
         let bounds_cell = self.bounds.clone();
-        let accent = palette::accent();
+        let accent = palette::live();
         div()
             .id("stage")
             .flex_1()

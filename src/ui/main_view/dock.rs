@@ -336,7 +336,7 @@ pub(super) fn divider_handle() -> ResizeHandleRenderer {
         };
         // Vertical: el tirador cambia alturas, así que la línea es horizontal.
         let horizontal = handle.axis() == Axis::Vertical;
-        let line = div().flex_none().flex().bg(cx.theme().border.opacity(0.6));
+        let line = div().flex_none().flex().bg(cx.theme().border);
         let line = if horizontal { line.h(px(1.)).w_full().justify_center() } else { line.w(px(1.)).h_full().items_center() };
         Some(
             line.when(length > 0., |line| {
@@ -614,7 +614,7 @@ impl Dock {
                 .gap_2()
                 .rounded(theme.radius)
                 .cursor_pointer()
-                .when(active, |el| el.bg(palette::row_selected()))
+                .when(active, |el| el.bg(palette::row_selected()).text_color(palette::on_selected()).font_semibold())
                 .when(!active, |el| el.hover(|s| s.bg(palette::row_hover())))
                 .on_click(on(main, move |m, _: &ClickEvent, _, cx| m.focus_scene(id, cx)))
                 .on_mouse_down(MouseButton::Right, on(main, move |m, _: &MouseDownEvent, _, cx| m.focus_scene(id, cx)))
@@ -622,11 +622,12 @@ impl Dock {
                     div()
                         .size(px(6.))
                         .rounded_full()
-                        .bg(if active { palette::accent() } else { theme.border }),
+                        .bg(if active { palette::brand() } else { theme.border }),
                 )
                 .child(div().flex_1().min_w_0().truncate().text_sm().child(scene.name.clone()))
                 .when(self.scene_hints && ix < 9, |el| {
-                    el.child(div().text_xs().text_color(theme.muted_foreground).child(format!("Ctrl+{}", ix + 1)))
+                    let color = if active { palette::on_selected_muted() } else { theme.muted_foreground };
+                    el.child(div().text_xs().text_color(color).child(format!("Ctrl+{}", ix + 1)))
                 })
                 .context_menu({
                     let weak = main.downgrade();
@@ -707,7 +708,24 @@ impl Dock {
             let id = source.id;
             let selected = m.selected == Some(id);
             let visible = source.layout(editing).visible;
-            let dim = if visible { theme.foreground } else { theme.muted_foreground };
+            // Sobre la fila blanca, todo en negro.
+            let (strong, soft) = if selected {
+                (palette::on_selected(), palette::on_selected_muted())
+            } else {
+                (theme.foreground, theme.muted_foreground)
+            };
+            let dim = if visible { strong } else { soft };
+            let row_button = move |button: Button| {
+                if !selected {
+                    return button.ghost();
+                }
+                button.custom(
+                    ButtonCustomVariant::new(cx)
+                        .foreground(palette::on_selected())
+                        .hover(palette::on_selected().opacity(0.1))
+                        .active(palette::on_selected().opacity(0.18)),
+                )
+            };
             let countdown = match &source.kind {
                 SourceKind::Countdown(c) => Some((c.is_running(now), c.state == CountdownState::Stopped)),
                 _ => None,
@@ -741,12 +759,11 @@ impl Dock {
                     }
                 }))
                 .on_mouse_down(MouseButton::Right, on(main, move |m, _: &MouseDownEvent, _, cx| m.focus_source(id, cx)))
-                .child(source_icon(&source.kind).small().text_color(theme.muted_foreground))
+                .child(source_icon(&source.kind).small().text_color(soft))
                 .child(div().flex_1().min_w_0().truncate().text_sm().text_color(dim).child(source.name.clone()))
                 .when_some(countdown, |el, (running, stopped)| {
                     el.child(
-                        Button::new(("source-timer", ix))
-                            .ghost()
+                        row_button(Button::new(("source-timer", ix)))
                             .xsmall()
                             .icon(if running { AppIcon::Pause.icon() } else { AppIcon::Play.icon() })
                             .tooltip(if running { tr("Pausar cuenta atrás", "Pause countdown") } else { tr("Iniciar cuenta atrás", "Start countdown") })
@@ -755,8 +772,7 @@ impl Dock {
                     // Siempre presente (deshabilitado si está parada) para que los
                     // botones de la fila no se desplacen al pulsar play.
                     .child(
-                        Button::new(("source-timer-reset", ix))
-                            .ghost()
+                        row_button(Button::new(("source-timer-reset", ix)))
                             .xsmall()
                             .icon(AppIcon::RotateCcw.icon())
                             .tooltip(tr("Reiniciar cuenta atrás", "Reset countdown"))
@@ -765,8 +781,7 @@ impl Dock {
                     )
                 })
                 .child(
-                    Button::new(("source-lock", ix))
-                        .ghost()
+                    row_button(Button::new(("source-lock", ix)))
                         .xsmall()
                         .icon(if source.locked { AppIcon::Lock.icon() } else { AppIcon::Unlock.icon() })
                         .tooltip(if source.locked { tr("Desbloquear", "Unlock") } else { tr("Bloquear posición", "Lock position") })
@@ -778,8 +793,7 @@ impl Dock {
                         })),
                 )
                 .child(
-                    Button::new(("source-eye", ix))
-                        .ghost()
+                    row_button(Button::new(("source-eye", ix)))
                         .xsmall()
                         .icon(if visible { IconName::Eye } else { IconName::EyeOff })
                         .tooltip(if visible { tr("Ocultar", "Hide") } else { tr("Mostrar", "Show") })
@@ -945,7 +959,7 @@ impl Dock {
                                 }),
                         )
                         .when(!enabled, |el| {
-                            el.child(Button::new((id, 1usize)).xsmall().outline().label(tr("Activar", "Enable")).on_click(on(
+                            el.child(Button::new((id, 1usize)).xsmall().secondary().font_semibold().label(tr("Activar", "Enable")).on_click(on(
                                 main,
                                 move |m, _: &ClickEvent, _, cx| {
                                     enable(m);
@@ -1151,8 +1165,9 @@ impl Dock {
                                                 .flex_none()
                                                 .px_1()
                                                 .rounded(px(4.))
-                                                .bg(palette::accent().opacity(0.18))
-                                                .text_color(palette::accent())
+                                                .bg(palette::accent())
+                                                .text_color(palette::on_selected())
+                                                .font_semibold()
                                                 .text_xs()
                                                 .child("Vertical"),
                                         )
@@ -1197,8 +1212,7 @@ impl Dock {
             "toggle-stream",
             if streaming { Icon::new(IconName::Square) } else { AppIcon::Radio.icon() },
             if streaming { tr("Detener transmisión", "Stop streaming") } else { tr("Iniciar transmisión", "Start streaming") },
-            if streaming { palette::live() } else { palette::accent() },
-            hold,
+                        hold,
             dock,
         );
         // Parar una grabación no necesita confirmación: se detiene al hacer clic.
@@ -1206,7 +1220,8 @@ impl Dock {
             .w_full()
             .icon(if recording { Icon::new(IconName::Square) } else { AppIcon::Record.icon() })
             .label(if recording { tr("Detener grabación", "Stop recording") } else { tr("Iniciar grabación", "Start recording") })
-            .map(|b| if recording { b.danger() } else { b.outline() })
+            .font_semibold()
+            .map(|b| if recording { b.danger() } else { b.secondary() })
             .on_click(on(main, |m, _: &ClickEvent, window, cx| m.toggle_record(window, cx)));
         let summary = format!(
             "{} · {} kbps · AAC {} kbps",
@@ -1275,13 +1290,11 @@ impl Dock {
                 let resync = Button::new("resync-stream")
                     .w_full()
                     .small()
-                    .outline()
                     .label(tr("Resincronizar audio y vídeo", "Resync audio and video"))
                     .tooltip(tr(
                         "Retoma el directo desde un fotograma clave y realinea el audio",
                         "Restarts the stream from a keyframe and realigns the audio",
                     ))
-                    .disabled(!m.stats.dests.iter().any(|d| d.state == Some(DestState::Live)))
                     .on_click(on(main, |m, _: &ClickEvent, window, cx| {
                         let message = if m.engine.resync_stream() {
                             tr("Resincronización solicitada", "Resync requested")
@@ -1290,6 +1303,8 @@ impl Dock {
                         };
                         window.push_notification(Notification::info(message), cx);
                     }));
+                let ready = m.stats.dests.iter().any(|d| d.state == Some(DestState::Live));
+                let resync = super::super::white_button(resync, !ready);
                 body.child(div().w_full().debug_selector(|| "resync-stream".into()).child(resync))
             })
             .child(record)
@@ -1313,14 +1328,13 @@ impl Dock {
 }
 
 /// Botón que hay que mantener pulsado `HOLD_TO_TOGGLE` (iniciar y detener la
-/// emisión, para que no se haga por un clic sin querer). En reposo va tintado
-/// de `color`; al pulsarlo se rellena de izquierda a derecha y, si se suelta o
+/// emisión, para que no se haga por un clic sin querer). En reposo es rojo
+/// sólido; al pulsarlo se oscurece de izquierda a derecha y, si se suelta o
 /// se sale de él antes de llenarse, se vacía sin hacer nada.
 pub(super) fn hold_button(
     id: &'static str,
     icon: Icon,
     label: &'static str,
-    color: Hsla,
     progress: f32,
     dock: WeakEntity<Dock>,
 ) -> Stateful<Div> {
@@ -1342,11 +1356,11 @@ pub(super) fn hold_button(
         .h_9()
         .overflow_hidden()
         .rounded(px(6.))
-        .border_1()
-        .border_color(color.opacity(0.6))
-        .bg(color.opacity(0.18))
-        .hover(|el| el.bg(color.opacity(0.26)))
+        .bg(palette::brand())
+        .cursor_pointer()
+        .hover(|el| el.bg(rgb(0xFF1F2A)))
         .text_base()
+        .font_semibold()
         .text_color(gpui_kit::white())
         // GPUI recorta en rectángulo: el relleno redondea sus propias esquinas (por dentro del borde).
         .child(
@@ -1356,9 +1370,9 @@ pub(super) fn hold_button(
                 .left_0()
                 .h_full()
                 .w(relative(progress))
-                .rounded_l(px(5.))
-                .when(progress >= 1., |el| el.rounded_r(px(5.)))
-                .bg(color),
+                .rounded_l(px(6.))
+                .when(progress >= 1., |el| el.rounded_r(px(6.)))
+                .bg(palette::brand_pressed()),
         )
         .child(
             h_flex()

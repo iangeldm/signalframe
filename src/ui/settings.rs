@@ -10,6 +10,7 @@ use crate::config::{
     RecordCodec, RecordQuality, VERTICAL_RESOLUTIONS, YouTubeClient,
 };
 use crate::engine::devices::{self, DeviceInfo};
+use super::White as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -77,7 +78,7 @@ fn open_with(m: &mut MainView, tab: usize, expanded: Option<u64>, window: &mut W
     window.open_dialog(cx, move |dialog, window, _| {
         // Alto fijo (lo que no cabe se desplaza): al cambiar de sección el diálogo no salta.
         let height = (window.viewport_size().height - px(80.)).min(px(DIALOG_HEIGHT)).max(px(360.));
-        dialog.w(px(DIALOG_WIDTH)).p_0().child(
+        dialog.w(px(DIALOG_WIDTH)).p_0().bg(palette::stage()).child(
             h_flex()
                 .h(height)
                 .child(AnyView::from(nav.clone()).cached(StyleRefinement::default().flex_none().w(px(NAV_WIDTH)).h_full()))
@@ -147,7 +148,7 @@ impl Render for SettingsNav {
             .pt_5()
             .pb_4()
             .gap_0p5()
-            .bg(theme.title_bar)
+            .bg(palette::panel())
             .border_r_1()
             .border_color(theme.border)
             .rounded_tl(radius)
@@ -167,12 +168,12 @@ impl Render for SettingsNav {
                     .cursor_pointer()
                     .map(|el| {
                         if on {
-                            el.bg(palette::row_selected()).text_color(theme.foreground).font_medium()
+                            el.bg(palette::row_selected()).text_color(palette::on_selected()).font_semibold()
                         } else {
                             el.text_color(theme.muted_foreground).hover(|s| s.bg(palette::row_hover()).text_color(theme.foreground))
                         }
                     })
-                    .child(section_icon(ix).size(px(16.)).text_color(if on { palette::accent() } else { theme.muted_foreground }))
+                    .child(section_icon(ix).size(px(16.)).text_color(if on { palette::on_selected() } else { theme.muted_foreground }))
                     .child(div().flex_1().child(tabs()[ix]))
                     // Destinos activos: se ve de un vistazo adónde saldría el directo.
                     .when(ix == 0 && active > 0, |el| {
@@ -180,7 +181,7 @@ impl Render for SettingsNav {
                             div()
                                 .px_1p5()
                                 .rounded_full()
-                                .bg(palette::ok().opacity(0.14))
+                                .bg(if on { palette::on_selected() } else { palette::row_hover() })
                                 .text_xs()
                                 .font_medium()
                                 .text_color(palette::ok())
@@ -472,17 +473,15 @@ fn choice<T: Clone + PartialEq + 'static>(
 
 /// Título de un grupo de ajustes, en mayúsculas sobre su tarjeta.
 fn group_title(title: &'static str, cx: &App) -> Div {
-    div().px_1().text_xs().font_semibold().text_color(cx.theme().muted_foreground).child(title.to_uppercase())
+    div().px_1().text_xs().font_semibold().text_color(cx.theme().foreground).child(title.to_uppercase())
 }
 
-/// Tarjeta con una fila por ajuste, separadas por una línea.
+/// Un bloque de fondo por ajuste, sin bordes: los separa el hueco.
 fn card(rows: impl IntoIterator<Item = AnyElement>, cx: &App) -> Div {
     let theme = cx.theme();
-    v_flex().rounded(theme.radius_lg).border_1().border_color(theme.border).bg(palette::panel()).children(
-        rows.into_iter()
-            .enumerate()
-            .map(|(i, row)| div().when(i > 0, |el| el.border_t_1().border_color(theme.border)).child(row)),
-    )
+    v_flex()
+        .gap(px(2.))
+        .children(rows.into_iter().map(|row| div().rounded(theme.radius).bg(palette::panel()).child(row)))
 }
 
 /// Grupo de ajustes: su título y la tarjeta con sus filas.
@@ -724,13 +723,13 @@ impl SettingsView {
         let rows: Vec<AnyElement> =
             dests.iter().enumerate().filter_map(|(ix, dest)| self.dest_row(ix, ix == 0, ix == last, dest, cx)).collect();
         let add_custom = Button::new("add-custom")
-            .outline()
+            .white()
             .small()
             .icon(IconName::Plus)
             .label(tr("Añadir RTMP personalizado", "Add custom RTMP"))
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.add_custom(window, cx)));
         let add_youtube_vertical = Button::new("add-youtube-vertical")
-            .outline()
+            .white()
             .small()
             .icon(IconName::Plus)
             .label(tr("Añadir YouTube vertical", "Add YouTube vertical"))
@@ -1274,7 +1273,7 @@ impl SettingsView {
         let codec = m.config.output.record_codec;
         let recording = m.stats.recording;
         let dir_state = self.record_dir.clone();
-        let browse = Button::new("browse-dir").outline().small().label(tr("Elegir…", "Choose…")).on_click(cx.listener(
+        let browse = Button::new("browse-dir").white().small().label(tr("Elegir…", "Choose…")).on_click(cx.listener(
             move |_, _: &ClickEvent, window, cx| {
                 let dir = super::pick_path(cx, true, tr("Elegir carpeta", "Choose folder"));
                 let dir_state = dir_state.clone();
@@ -1439,7 +1438,7 @@ impl SettingsView {
                     )
                     .child(
                         Button::new("mouse-learn-cancel")
-                            .outline()
+                            .white()
                             .small()
                             .label(tr("Cancelar", "Cancel"))
                             .on_click(on(main, |m, _: &ClickEvent, _, cx| m.learn_mouse_button(false, cx))),
@@ -1513,7 +1512,7 @@ impl SettingsView {
                         el.child(
                             h_flex().pt_1().child(
                                 Button::new("mouse-learn")
-                                    .outline()
+                                    .white()
                                     .small()
                                     .icon(IconName::Plus)
                                     .label(tr("Asignar botón", "Assign button"))

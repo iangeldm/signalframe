@@ -13,6 +13,7 @@ use crate::twitch::api;
 use crate::twitch::chat::ChatStatus;
 use crate::twitch::commands;
 use crate::youtube::chat::Status as YtStatus;
+use super::White as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, IndentInline, Input, InputEvent, InputState, MoveDown, MoveUp, Position};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -660,22 +661,28 @@ impl LivePanel {
         let first = selected.saturating_sub(VISIBLE - 1);
         let rows = suggestions.iter().enumerate().skip(first).take(VISIBLE).map(|(ix, command)| {
             let command: &'static commands::CommandInfo = command;
+            let soft = if ix == selected { palette::on_selected_muted() } else { theme.muted_foreground };
             v_flex()
                 .id(("twitch-command", ix))
                 .px_2()
                 .py_1()
                 .rounded(theme.radius)
                 .cursor_pointer()
-                .when(ix == selected, |el| el.bg(palette::row_selected()))
-                .hover(|s| s.bg(palette::row_hover()))
+                .map(|el| {
+                    if ix == selected {
+                        el.bg(palette::row_selected()).text_color(palette::on_selected())
+                    } else {
+                        el.hover(|s| s.bg(palette::row_hover()))
+                    }
+                })
                 .child(
                     h_flex()
                         .gap_1()
                         .text_sm()
                         .child(div().font_semibold().child(format!("/{}", command.name)))
-                        .child(div().text_xs().text_color(theme.muted_foreground).child(command.args)),
+                        .child(div().text_xs().text_color(soft).child(command.args)),
                 )
-                .child(div().text_xs().text_color(theme.muted_foreground).child(command.help))
+                .child(div().text_xs().text_color(soft).child(command.help))
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.complete(command, window, cx);
                     this.message.update(cx, |s, cx| s.focus(window, cx));
@@ -798,7 +805,7 @@ impl LivePanel {
                         .child(
                             h_flex().child(
                                 Button::new("twitch-notification")
-                                    .outline()
+                                    .white()
                                     .small()
                                     .icon(lucide("external-link"))
                                     .label(tr("Editar en Twitch", "Edit on Twitch"))
