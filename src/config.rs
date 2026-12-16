@@ -178,6 +178,28 @@ impl Canvas {
     }
 }
 
+/// Claves y tokens: cifrados en el archivo (DPAPI), en claro en memoria. Los
+/// perfiles antiguos, sin cifrar, se leen igual y se cifran al guardar.
+mod secret {
+    use serde::{Deserialize, Deserializer, Serializer, ser::Error as _};
+
+    pub fn serialize<S: Serializer>(value: &str, serializer: S) -> Result<S::Ok, S::Error> {
+        if value.is_empty() {
+            return serializer.serialize_str("");
+        }
+        let stored = ::platform::secret::protect(value).ok_or_else(|| S::Error::custom("DPAPI: no se pudo cifrar"))?;
+        serializer.serialize_str(&stored)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+        let stored = String::deserialize(deserializer)?;
+        Ok(::platform::secret::reveal(&stored).unwrap_or_else(|| {
+            log::warn!("Una clave guardada es de otro usuario o equipo: hay que volver a ponerla");
+            String::new()
+        }))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Destination {
     pub id: u64,
@@ -185,6 +207,7 @@ pub struct Destination {
     pub name: String,
     pub enabled: bool,
     pub server: String,
+    #[serde(with = "secret")]
     pub key: String,
     /// Lienzo que recibe (sólo cuenta con el lienzo vertical activado).
     #[serde(default)]
@@ -254,9 +277,9 @@ impl Destination {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EncoderKind {
-    /// H.264 por hardware (VideoToolbox, Apple Silicon / Intel QSV).
+    /// H.264 por hardware (Media Foundation, Apple Silicon / Intel QSV).
     H264Hardware,
-    /// H.264 por software (VideoToolbox, sin aceleración).
+    /// H.264 por software (Media Foundation, sin aceleración).
     H264Software,
     /// HEVC por hardware (Enhanced RTMP; sólo algunas plataformas).
     HevcHardware,
@@ -338,7 +361,7 @@ impl RecordQuality {
         }
     }
 
-    /// Calidad constante de VideoToolbox (`kVTCompressionPropertyKey_Quality`, 0..1)
+    /// Calidad constante de VideoToolbox (`key_quality`, 0..1)
     /// para grabación local: mantiene QP bajo desde el primer fotograma clave.
     /// `None` cuando reutiliza el codificador de emisión.
     pub fn vt_quality(self) -> Option<f32> {
@@ -1745,6 +1768,7 @@ pub enum MouseAction {
 #[serde(default)]
 pub struct YouTubeClient {
     pub id: String,
+    #[serde(with = "secret")]
     pub secret: String,
 }
 
@@ -1753,7 +1777,9 @@ pub struct YouTubeClient {
 pub struct YouTubeAccount {
     pub channel_id: String,
     pub title: String,
+    #[serde(with = "secret")]
     pub access_token: String,
+    #[serde(with = "secret")]
     pub refresh_token: String,
 }
 
@@ -1788,7 +1814,9 @@ pub struct TwitchAccount {
     pub user_id: String,
     pub login: String,
     pub display_name: String,
+    #[serde(with = "secret")]
     pub access_token: String,
+    #[serde(with = "secret")]
     pub refresh_token: String,
 }
 
@@ -2213,515 +2241,10 @@ impl Config {
 }
 
 #[cfg(test)]
-mod tests {
-
-    #[test]
-    fn youtube_live_page_is_the_connected_channel() {
-        assert_eq!(Platform::YouTube.live_page(), Some("https://studio.youtube.com/"), "sin sesión, ningún canal fijo");
-        let mut account = YouTubeAccount {
-            channel_id: "UCcanal".into(),
-            title: "Canal".into(),
-            access_token: String::new(),
-            refresh_token: String::new(),
-        };
-        assert_eq!(account.live_page().as_deref(), Some("https://studio.youtube.com/channel/UCcanal/livestreaming"));
-        account.channel_id.clear();
-        assert_eq!(account.live_page(), None);
-    }
-
-    #[test]
-    fn store_tokens_only_reports_real_changes() {
-        let mut account = TwitchAccount {
-            user_id: "1".into(),
-            login: "canal".into(),
-            display_name: "Canal".into(),
-            access_token: "a".into(),
-            refresh_token: "r".into(),
-        };
-        assert!(!account.store_tokens("a".into(), "r".into()), "los mismos tokens no obligan a guardar");
-        assert!(account.store_tokens("a2".into(), "r".into()));
-        assert_eq!((account.access_token.as_str(), account.refresh_token.as_str()), ("a2", "r"));
-        assert!(account.store_tokens("a2".into(), "r2".into()), "basta con que cambie uno");
-        assert_eq!(account.refresh_token, "r2");
-    }
-
-    #[test]
-    fn stream_bitrate_respects_every_active_destination() {
-        let mut config = Config::default();
-        config.output.video_bitrate_kbps = 10_000;
-        config.vertical.enabled = true;
-        for d in &mut config.destinations {
-            d.enabled = matches!(d.platform, Platform::YouTube | Platform::X);
-            (d.server, d.key) = ("rtmps://servidor/app".into(), "clave".into());
-        }
-        assert_eq!(config.stream_bitrate(Canvas::Main), 10_000);
-        config.destinations.iter_mut().find(|d| d.platform == Platform::Kick).unwrap().enabled = true;
-        assert_eq!(config.stream_bitrate(Canvas::Main), 8_000);
-        assert_eq!(config.stream_bitrate(Canvas::Vertical), config.vertical.bitrate_kbps, "cada lienzo, los suyos");
-    }
-
-    #[test]
-    fn twitch_test_mode_key() {
-        let mut d = Destination::new(Platform::Twitch);
-        d.key = " live_abc ".into();
-        assert_eq!(d.for_stream().key, " live_abc ", "sin modo prueba no cambia");
-        d.bandwidth_test = true;
-        assert_eq!(d.for_stream().key, "live_abc?bandwidthtest=true");
-        d.key = "live_abc?foo=1".into();
-        assert_eq!(d.for_stream().key, "live_abc?foo=1&bandwidthtest=true");
-        d.key = "live_abc?bandwidthtest=true".into();
-        assert_eq!(d.for_stream().key, "live_abc?bandwidthtest=true", "no se duplica");
-        let mut k = Destination::new(Platform::Kick);
-        k.key = "x".into();
-        k.bandwidth_test = true;
-        assert_eq!(k.for_stream().key, "x", "sólo existe en Twitch");
-    }
-    use super::*;
-
-    #[test]
-    fn hex_colors() {
-        assert_eq!(parse_hex_color("#FF8800"), Some(0xFF8800));
-        assert_eq!(parse_hex_color("abc"), Some(0xAABBCC));
-        assert_eq!(parse_hex_color("fff"), Some(0xFFFFFF));
-        assert_eq!(parse_hex_color(" #0f0 "), Some(0x00FF00));
-        assert_eq!(parse_hex_color("#12345"), None);
-        assert_eq!(parse_hex_color("zzzzzz"), None);
-        assert_eq!(parse_hex_color(""), None);
-        assert_eq!(parse_hex_color("+ab"), None, "un signo no es un color");
-        assert_eq!(parse_hex_color("+abcde"), None);
-    }
-
-    #[test]
-    fn chat_sources_with_the_old_defaults_take_the_new_ones() {
-        let mut cfg = Config::default();
-        cfg.vertical.enabled = true;
-        let (main, vertical) = ((1920.0, 1080.0), (1080.0, 1920.0));
-        let old = |source: &mut Source| {
-            source.kind = SourceKind::Chat(ChatOverlayStyle { size: 34.0 });
-            source.set_geometry(Canvas::Main, old_chat_rect(main.0, main.1), Crop::default());
-            source.set_geometry(Canvas::Vertical, old_chat_rect(vertical.0, vertical.1), Crop::default());
-        };
-        let mut untouched = cfg.new_source("Chat", SourceKind::Chat(Default::default()));
-        old(&mut untouched);
-        let mut moved = untouched.clone();
-        moved.x += 10.0;
-        cfg.scenes[0].sources = vec![untouched, moved];
-        cfg.normalize();
-        let [default, custom] = &cfg.scenes[0].sources[..] else { panic!() };
-        let rect = |l: Layout| (l.x, l.y, l.w, l.h);
-        assert_eq!(rect(default.layout(Canvas::Main)), chat_rect(main.0, main.1));
-        assert_eq!(rect(default.layout(Canvas::Vertical)), chat_rect(vertical.0, vertical.1));
-        assert_eq!(default.layout(Canvas::Main).w, 960.0, "la mitad del ancho");
-        let v = default.layout(Canvas::Vertical);
-        assert_eq!((v.x + v.w / 2.0, v.y + v.h / 2.0), (540.0, 960.0), "centrada en vertical");
-        // Movida a mano en horizontal: se respeta; en vertical seguía por defecto.
-        assert_eq!(custom.x, old_chat_rect(main.0, main.1).0 + 10.0);
-        assert_eq!(rect(custom.layout(Canvas::Vertical)), chat_rect(vertical.0, vertical.1));
-        assert!(cfg.scenes[0].sources.iter().all(|s| s.kind == SourceKind::Chat(ChatOverlayStyle::default())));
-    }
-
-    const FULL_HD: (f32, f32) = (1920.0, 1080.0);
-
-    #[test]
-    fn video_source_defaults_to_looping_with_sound() {
-        let kind: SourceKind = serde_json::from_str(r#"{"Video":{"path":"/clip.mp4"}}"#).unwrap();
-        assert_eq!(kind, SourceKind::Video { path: "/clip.mp4".into(), looping: true, muted: false });
-        assert_eq!(kind.type_label(), "Vídeo");
-        assert!(kind.supports_crop());
-    }
-
-    #[test]
-    fn unreadable_config_is_kept_aside_before_defaults_overwrite_it() {
-        let dir = tempfile::tempdir().unwrap();
-        use_test_dir(dir.path().to_path_buf());
-        let path = Config::path();
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        // P. ej. un campo que cambió de tipo entre versiones.
-        let broken = br#"{"destinations":[{"id":1,"platform":"Desconocida"}]}"#;
-        std::fs::write(&path, broken).unwrap();
-        let config = Config::load();
-        assert_eq!(config.scenes.len(), 1, "arranca con la configuración por defecto");
-        config.save().unwrap();
-        let backups: Vec<_> = std::fs::read_dir(path.parent().unwrap()).unwrap()
-            .filter_map(|e| e.ok())
-            .filter(|e| e.file_name().to_string_lossy().contains("unreadable"))
-            .collect();
-        assert_eq!(backups.len(), 1);
-        assert_eq!(std::fs::read(backups[0].path()).unwrap(), broken);
-    }
-
-    #[test]
-    fn crop_is_clamped_to_the_image() {
-        let crop = Crop { left: -5.0, top: 10.4, right: 5000.0, bottom: 1200.0 }.clamped(FULL_HD);
-        assert_eq!(crop, Crop { left: 0.0, top: 10.0, right: 1912.0, bottom: 1062.0 });
-        assert_eq!(crop.visible(FULL_HD), (MIN_VISIBLE, MIN_VISIBLE));
-    }
-
-    #[test]
-    fn crop_uv_covers_the_visible_region() {
-        let crop = Crop { left: 480.0, top: 270.0, right: 480.0, bottom: 0.0 };
-        assert_eq!(crop.uv(FULL_HD), [0.25, 0.25, 0.75, 1.0]);
-        assert_eq!(Crop::default().uv(FULL_HD), [0.0, 0.0, 1.0, 1.0]);
-    }
-
-    #[test]
-    fn recrop_keeps_scale_and_position() {
-        // Pantalla 1920×1080 dibujada a la mitad en (100, 100).
-        let rect = (100.0, 100.0, 960.0, 540.0);
-        let crop = Crop { left: 200.0, top: 100.0, right: 0.0, bottom: 0.0 };
-        assert_eq!(Crop::default().recrop_rect(crop, rect, FULL_HD), (200.0, 150.0, 860.0, 490.0));
-        // Deshacer el recorte devuelve la caja original.
-        assert_eq!(crop.recrop_rect(Crop::default(), (200.0, 150.0, 860.0, 490.0), FULL_HD), rect);
-    }
-
-    #[test]
-    fn recrop_ignores_letterboxing_of_the_box() {
-        // Caja más ancha que la imagen: el contenido (16:9) va centrado con barras.
-        let rect = (0.0, 0.0, 1920.0, 540.0);
-        let crop = Crop { right: 960.0, ..Crop::default() };
-        assert_eq!(Crop::default().recrop_rect(crop, rect, FULL_HD), (480.0, 0.0, 480.0, 540.0));
-    }
-
-    #[test]
-    fn set_crop_without_native_size_only_stores_it() {
-        let mut source = Source::new("Cámara", SourceKind::Camera { device_id: String::new() }, (1920, 1080));
-        let rect = source.rect();
-        source.set_crop(Crop { left: 10.6, top: -3.0, ..Crop::default() }, None);
-        assert_eq!(source.rect(), rect);
-        assert_eq!(source.crop, Crop { left: 11.0, ..Crop::default() });
-    }
-
-    #[test]
-    fn sources_move_onto_the_place_of_another() {
-        let mut scene = Scene::new("Escena");
-        scene.sources = (1..=4)
-            .map(|id| {
-                let mut s = Source::new("Color", SourceKind::Color { rgb: 0 }, (1920, 1080));
-                s.id = id;
-                s
-            })
-            .collect();
-        let order = |scene: &Scene| scene.sources.iter().map(|s| s.id).collect::<Vec<_>>();
-        // De detrás hacia delante: queda justo delante de la de destino.
-        assert!(scene.move_source(1, 3));
-        assert_eq!(order(&scene), [2, 3, 1, 4]);
-        // De delante hacia detrás: queda justo detrás.
-        assert!(scene.move_source(4, 2));
-        assert_eq!(order(&scene), [4, 2, 3, 1]);
-        assert!(!scene.move_source(3, 3));
-        assert!(!scene.move_source(9, 3));
-        assert_eq!(order(&scene), [4, 2, 3, 1]);
-    }
-
-    #[test]
-    fn screen_sources_follow_their_display_uuid() {
-        let screen = |display_id, uuid: Option<&str>| {
-            let kind = SourceKind::Display { display_id, show_cursor: true, uuid: uuid.map(Into::into) };
-            Source::new("Pantalla", kind, (1920, 1080))
-        };
-        let displays = [(1, "MAIN".to_string()), (9, "AAAA-MSI".to_string()), (3, "BBBB-MSI".to_string())];
-
-        let mut moved = screen(2, Some("aaaa-msi"));
-        assert!(moved.sync_display(&displays));
-        assert_eq!(moved.kind, screen(9, Some("aaaa-msi")).kind, "toma el id nuevo y conserva el UUID");
-        assert!(!moved.sync_display(&displays), "ya al día");
-
-        let mut gone = screen(5, Some("CCCC"));
-        assert!(!gone.sync_display(&displays), "desconectada: se queda como estaba");
-
-        let mut legacy = screen(3, None);
-        assert!(legacy.sync_display(&displays));
-        assert_eq!(legacy.kind, screen(3, Some("BBBB-MSI")).kind, "las antiguas toman el UUID de su pantalla");
-        let mut legacy_gone = screen(2, None);
-        assert!(!legacy_gone.sync_display(&displays), "sin su pantalla no se adivina cuál era");
-
-        // El nombre de GDI que se guardaba antes en Windows pasa a la ruta del monitor.
-        let mut gdi = screen(3, Some(r"\\.\DISPLAY3"));
-        assert!(gdi.sync_display(&displays));
-        assert_eq!(gdi.kind, screen(3, Some("BBBB-MSI")).kind);
-        let mut gdi_gone = screen(4, Some(r"\\.\DISPLAY4"));
-        assert!(gdi_gone.sync_display(&displays), "el nombre de GDI se olvida aunque no esté");
-        assert_eq!(gdi_gone.kind, screen(4, None).kind);
-
-        // Las configuraciones de antes no tienen `uuid`.
-        let mut json = serde_json::to_value(screen(2, None)).unwrap();
-        assert!(json["kind"].to_string().contains("display_id") && !json["kind"].to_string().contains("uuid"));
-        json["kind"].as_object_mut().unwrap().values_mut().for_each(|v| {
-            v.as_object_mut().map(|o| o.remove("uuid"));
-        });
-        let loaded: Source = serde_json::from_value(json).unwrap();
-        assert_eq!(loaded.kind, screen(2, None).kind);
-    }
-
-    #[test]
-    fn old_configs_load_without_crop() {
-        let mut source = Source::new("Pantalla", SourceKind::Display { display_id: 1, show_cursor: true, uuid: None }, (1920, 1080));
-        source.crop = Crop { left: 4.0, ..Crop::default() };
-        let mut json = serde_json::to_value(&source).unwrap();
-        json.as_object_mut().unwrap().remove("crop");
-        let loaded: Source = serde_json::from_value(json).unwrap();
-        assert!(loaded.crop.is_empty());
-    }
-}
+mod tests;
 
 #[cfg(test)]
-mod canvas_tests {
-    use super::*;
-
-    #[test]
-    fn layouts_are_per_canvas() {
-        let mut source = Source::new("Cámara", SourceKind::Camera { device_id: String::new() }, (1920, 1080));
-        let main = source.layout(Canvas::Main);
-        assert_eq!(source.layout(Canvas::Vertical), main, "sin posición vertical se usa la principal");
-
-        let mut view = source.view(Canvas::Vertical);
-        view.set_rect((10.0, 20.0, 300.0, 400.0));
-        view.visible = false;
-        view.name = "Cara".into();
-        source.apply_view(Canvas::Vertical, view);
-        assert_eq!(source.layout(Canvas::Main), main, "el principal no cambia");
-        let vertical = source.layout(Canvas::Vertical);
-        assert_eq!((vertical.x, vertical.y, vertical.w, vertical.h, vertical.visible), (10.0, 20.0, 300.0, 400.0, false));
-        assert_eq!(source.name, "Cara", "el resto de cambios van a la fuente");
-    }
-
-    #[test]
-    fn normalize_repairs_both_layouts_and_ids() {
-        let mut config = Config::default();
-        let mut source = Source::new("Cámara", SourceKind::Camera { device_id: String::new() }, (1920, 1080));
-        (source.x, source.w, source.crop.left) = (f32::NAN, 0.0, -5.0);
-        let crop = Crop { top: f32::NAN, ..Crop::default() };
-        source.vertical = Some(Layout { x: 1e9, h: f32::INFINITY, crop, ..source.layout(Canvas::Main) });
-        source.id = config.scenes[0].id;
-        config.scenes[0].sources.push(source);
-        config.normalize();
-        let source = &config.scenes[0].sources[0];
-        assert_ne!(source.id, config.scenes[0].id, "id repetido");
-        let main = source.layout(Canvas::Main);
-        assert_eq!((main.x, main.w, main.crop.left), (0.0, 1.0, 0.0));
-        let vertical = source.layout(Canvas::Vertical);
-        assert_eq!((vertical.x, vertical.h, vertical.crop.top), (32768.0, 64.0, 0.0));
-    }
-
-    #[test]
-    fn vertical_layouts_fit_the_main_canvas() {
-        let mut config = Config::default();
-        let mut source = Source::new("Pantalla", SourceKind::Display { display_id: 1, show_cursor: true, uuid: None }, (1920, 1080));
-        source.set_rect((960.0, 540.0, 960.0, 540.0));
-        config.scenes[0].sources.push(source);
-        config.ensure_vertical_layouts();
-        assert!(config.scenes[0].sources[0].vertical.is_none(), "sólo con el vertical activado");
-        config.vertical.enabled = true;
-        config.ensure_vertical_layouts();
-        let layout = config.scenes[0].sources[0].vertical.unwrap();
-        assert_eq!((layout.x, layout.y, layout.w, layout.h), (540.0, 960.0, 540.0, 304.0));
-
-        // Las fuentes nuevas llevan su posición por defecto en cada lienzo.
-        let camera = config.new_source("Cámara", SourceKind::Camera { device_id: String::new() });
-        assert_eq!(camera.rect(), Source::new("", camera.kind.clone(), (1920, 1080)).rect());
-        let vertical = camera.layout(Canvas::Vertical);
-        assert!(vertical.x + vertical.w <= 1080.0 && vertical.y + vertical.h <= 1920.0);
-        let projected = config.scenes[0].for_canvas(Canvas::Vertical);
-        assert_eq!(projected.sources[0].rect(), (540.0, 960.0, 540.0, 304.0));
-    }
-
-    #[test]
-    fn destinations_use_the_vertical_canvas_only_when_enabled() {
-        let mut config = Config::default();
-        let tiktok = config.destinations.iter().find(|d| d.platform == Platform::TikTok).unwrap().clone();
-        assert_eq!(tiktok.canvas, Canvas::Vertical);
-        assert_eq!(config.dest_canvas(&tiktok), Canvas::Main);
-        config.vertical.enabled = true;
-        assert_eq!(config.dest_canvas(&tiktok), Canvas::Vertical);
-        assert_eq!(config.canvas_bitrate(Canvas::Vertical), config.vertical.bitrate_kbps);
-    }
-
-    #[test]
-    fn second_youtube_signal_goes_vertical() {
-        let mut config = Config::default();
-        let main_id = config.primary_destination(Platform::YouTube).unwrap().id;
-        let vertical = config.add_vertical_destination(Platform::YouTube);
-        assert_eq!((vertical.name.as_str(), vertical.canvas, vertical.enabled), ("YouTube vertical", Canvas::Vertical, false));
-        assert!(vertical.needs_vertical());
-        // Va justo detrás del YouTube principal, que sigue siendo el vinculado a la cuenta.
-        let ix = config.destinations.iter().position(|d| d.id == vertical.id).unwrap();
-        assert_eq!(config.destinations[ix - 1].id, main_id);
-        assert_eq!(config.primary_destination(Platform::YouTube).unwrap().id, main_id);
-        // Las plataformas verticales no dependen del interruptor.
-        assert!(!Destination::new(Platform::TikTok).needs_vertical());
-    }
-
-    #[test]
-    fn saved_profiles_get_new_platforms_before_custom_destinations() {
-        let mut config = Config::default();
-        config.destinations.retain(|d| d.platform != Platform::Facebook);
-        let custom = Destination::new(Platform::Custom);
-        config.destinations.push(custom.clone());
-        config.normalize();
-        let facebook = config.destinations.iter().position(|d| d.platform == Platform::Facebook).unwrap();
-        assert!(!config.destinations[facebook].enabled);
-        assert_eq!(config.destinations[facebook].server, "rtmps://live-api-s.facebook.com:443/rtmp");
-        assert_eq!(config.destinations[facebook + 1].id, custom.id, "antes de los personalizados");
-        let before = config.destinations.len();
-        config.normalize();
-        assert_eq!(config.destinations.len(), before, "no se duplica");
-        assert_eq!(Config::default().destinations.len(), Platform::ALL.len() - 1, "sin personalizado de serie");
-    }
-
-    #[test]
-    fn old_configs_load_without_new_fields() {
-        let source = Source::new("Pantalla", SourceKind::Display { display_id: 1, show_cursor: true, uuid: None }, (1920, 1080));
-        let json = serde_json::to_value(&source).unwrap();
-        assert!(json.get("vertical").is_none() && json.get("effects").is_none(), "no se guardan si no se usan");
-        let loaded: Source = serde_json::from_value(json).unwrap();
-        assert_eq!(loaded.effects, Effects::default());
-        let dest: Destination =
-            serde_json::from_str(r#"{"id":1,"platform":"Twitch","name":"Twitch","enabled":true,"server":"s","key":"k"}"#).unwrap();
-        assert_eq!(dest.canvas, Canvas::Main);
-        let config: Config = serde_json::from_str("{}").unwrap();
-        assert_eq!(config.transition, TransitionSettings::default());
-        assert!(!config.vertical.enabled && config.output.dynamic_bitrate);
-        assert!(config.hide_notifications, "los avisos se ocultan por defecto, también en configuraciones de antes");
-        assert!(config.check_updates, "se buscan versiones nuevas por defecto");
-        assert_eq!(config.last_version, "0.4.0", "un perfil de antes viene de la 0.4.0 o de una anterior");
-        assert_eq!(Config::default().last_version, env!("CARGO_PKG_VERSION"), "uno nuevo, de esta");
-    }
-
-    #[test]
-    fn browser_urls_are_normalized() {
-        let url = |u: &str| BrowserSource { url: u.into(), ..BrowserSource::default() }.resolved_url();
-        assert_eq!(url(""), None);
-        assert_eq!(url("streamlabs.com/alert"), Some("https://streamlabs.com/alert".into()));
-        assert_eq!(url("http://localhost:3000"), Some("http://localhost:3000".into()));
-        assert_eq!(url(r"C:\Users\yo\overlay.html"), Some("file:///C:/Users/yo/overlay.html".into()));
-        assert_eq!(url("D:/overlays/alerta.html"), Some("file:///D:/overlays/alerta.html".into()));
-        assert_eq!(url(r"\\nas\overlays\chat.html"), Some("file://nas/overlays/chat.html".into()));
-        assert!(url(r"~\overlay.html").unwrap().starts_with("file:///"));
-    }
-
-    #[test]
-    fn transition_durations() {
-        let mut t = TransitionSettings::default();
-        assert_eq!(t.duration(), std::time::Duration::from_millis(300));
-        t.kind = TransitionKind::Cut;
-        assert!(t.duration().is_zero());
-    }
-}
+mod canvas_tests;
 
 #[cfg(test)]
-mod countdown_tests {
-    use super::*;
-
-    #[core::prelude::v1::test]
-    fn formats_remaining_time() {
-        assert_eq!(CountdownFormat::Auto.format(65), "01:05");
-        assert_eq!(CountdownFormat::Auto.format(3723), "1:02:03");
-        assert_eq!(CountdownFormat::HoursMinutesSeconds.format(65), "00:01:05");
-        assert_eq!(CountdownFormat::MinutesSeconds.format(3723), "62:03");
-        assert_eq!(CountdownFormat::Seconds.format(3723), "3723");
-    }
-
-    #[core::prelude::v1::test]
-    fn start_pause_resume_and_finish() {
-        let mut c = Countdown { duration_secs: 10, ..Countdown::default() };
-        assert_eq!(c.display_text(0), "00:10");
-        c.start(1_000);
-        assert!(c.is_running(1_000));
-        // Redondeo hacia arriba: a 9,5 s restantes se muestra 10.
-        assert_eq!(c.remaining_secs(1_500), 10);
-        assert_eq!(c.display_text(2_000), "00:09");
-        c.pause(4_000);
-        assert_eq!(c.state, CountdownState::Paused { remaining_ms: 7_000 });
-        assert_eq!(c.display_text(60_000), "00:07", "en pausa no avanza");
-        c.toggle(100_000);
-        assert_eq!(c.state, CountdownState::Running { ends_at_ms: 107_000 });
-        assert!(c.is_finished(107_000));
-        assert!(!c.is_running(107_000));
-        assert_eq!(c.display_text(200_000), "00:00");
-        c.style.end_text = "¡Empezamos!".into();
-        assert_eq!(c.display_text(200_000), "¡Empezamos!");
-        // Terminada, «iniciar» vuelve a empezar desde la duración completa.
-        c.toggle(300_000);
-        assert_eq!(c.state, CountdownState::Running { ends_at_ms: 310_000 });
-        c.reset();
-        assert_eq!(c.display_text(400_000), "00:10");
-    }
-
-    #[core::prelude::v1::test]
-    fn prefix_and_layout_texts() {
-        let mut c = Countdown { duration_secs: 3600, ..Countdown::default() };
-        c.style.prefix = "Empezamos en".into();
-        assert_eq!(c.display_text(0), "Empezamos en 1:00:00", "el espacio se añade solo");
-        c.style.prefix = "Empezamos en ".into();
-        assert_eq!(c.display_text(0), "Empezamos en 1:00:00");
-        assert_eq!(c.layout_texts(), vec!["Empezamos en 1:00:00".to_string()]);
-        c.style.end_text = "¡Ya!".into();
-        assert_eq!(c.layout_texts().len(), 2);
-    }
-
-    #[core::prelude::v1::test]
-    fn old_countdowns_load_with_defaults() {
-        let kind: SourceKind = serde_json::from_str(r#"{"Countdown":{"duration_secs":90}}"#).unwrap();
-        let SourceKind::Countdown(c) = kind else { panic!("no es una cuenta atrás") };
-        assert_eq!(c.duration_secs, 90);
-        assert_eq!(c.state, CountdownState::Stopped);
-        assert_eq!(c.style, CountdownStyle::default());
-        assert!(c.auto_start && c.auto_reset, "activadas por defecto");
-    }
-
-    #[core::prelude::v1::test]
-    fn on_shown_follows_auto_options() {
-        let paused = CountdownState::Paused { remaining_ms: 4_000 };
-        let shown = |auto_start, auto_reset| {
-            let mut c = Countdown { duration_secs: 10, state: paused, auto_start, auto_reset, ..Countdown::default() };
-            c.on_shown(1_000);
-            c.state
-        };
-        assert_eq!(shown(true, true), CountdownState::Running { ends_at_ms: 11_000 }, "desde el principio");
-        assert_eq!(shown(true, false), CountdownState::Running { ends_at_ms: 5_000 }, "reanuda");
-        assert_eq!(shown(false, true), CountdownState::Stopped);
-        assert_eq!(shown(false, false), paused);
-    }
-
-    #[core::prelude::v1::test]
-    fn normalize_sanitizes_non_finite_values_and_duplicate_ids() {
-        let mut cfg = Config::default();
-        let dup_id = cfg.scenes[0].id;
-        let mut s2 = Scene::new("Segunda");
-        s2.id = dup_id;
-        let mut src = Source::new("Texto", SourceKind::Text { text: "x".into(), size: f32::NAN, rgb: 0 }, (1920, 1080));
-        src.id = dup_id;
-        src.x = f32::INFINITY;
-        src.w = f32::NEG_INFINITY;
-        src.opacity = f32::NAN;
-        s2.sources.push(src);
-        cfg.scenes.push(s2);
-        cfg.audio.mic_volume = f32::NAN;
-        cfg.normalize();
-
-        assert_ne!(cfg.scenes[0].id, cfg.scenes[1].id);
-        assert_ne!(cfg.scenes[1].id, cfg.scenes[1].sources[0].id);
-        assert!(cfg.scenes[1].sources[0].x.is_finite());
-        assert!(cfg.scenes[1].sources[0].w >= 1.0 && cfg.scenes[1].sources[0].w.is_finite());
-        assert_eq!(cfg.scenes[1].sources[0].opacity, 1.0);
-        assert_eq!(cfg.audio.mic_volume, 1.0);
-    }
-
-    #[core::prelude::v1::test]
-    fn save_seq_ignores_stale_background_snapshot() {
-        let dir = tempfile::tempdir().unwrap();
-        use_test_dir(dir.path().to_path_buf());
-        let mut old = Config::default();
-        old.scenes[0].name = "Antigua".into();
-        let old_seq = next_save_seq();
-
-        let mut newer = old.clone();
-        newer.scenes[0].name = "Nueva".into();
-        newer.save().unwrap();
-
-        // El hilo en segundo plano termina más tarde con `old_seq`: no debe pisar `newer`.
-        old.save_seq(old_seq).unwrap();
-        let loaded = Config::load();
-        assert_eq!(loaded.scenes[0].name, "Nueva");
-    }
-}
+mod countdown_tests;
