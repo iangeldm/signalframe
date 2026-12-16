@@ -26,7 +26,8 @@ Every release has an annotated tag `vMAJOR.MINOR.PATCH` on the commit that set t
 History:
 
 - `v0.1.0` to `v0.4.0` — the versions of the upstream project (Midulive) this fork started from. Their tags live in that repository, not here.
-- `v0.5.0` — first SignalFrame release: the Windows port, up to date with Midulive 0.4.0, under its own name and logo.
+- `0.5.0` — the Windows port under its own name and logo. It was never published.
+- `v0.6.0` — first SignalFrame release.
 
 ## Publishing a version
 
@@ -42,4 +43,4 @@ History:
 
 `./scripts/release.ps1 -DryRun` only builds and packages the current version into `dist/`, without publishing.
 
-The first release (`0.5.0`) is already set in `Cargo.toml`: run `./scripts/release.ps1 0.5.0` and it will make an empty `chore(release): v0.5.0` commit instead of a bump.
+When the version is already set in `Cargo.toml` (as `0.6.0` is now), `release.ps1` with that same number makes an empty `chore(release)` commit instead of a bump.

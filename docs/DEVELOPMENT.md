@@ -8,7 +8,7 @@ cargo fast                   # incremental development build, then run ./target/
 cargo test                   # tests, including UI tests in a headless window (run them in debug)
 python scripts/make-brand.py  # regenerate every logo format from assets/brand/signalframe.png
 ./scripts/licenses.sh        # regenerate THIRD_PARTY_LICENSES.md after changing dependencies
-./scripts/release.ps1 0.5.0  # publish a release (see below)
+./scripts/release.ps1 0.6.0  # publish a release (see below)
 ```
 
 `build.rs` embeds the icon and version in the executable. `SIGNALFRAME_WARP=1` composites with Direct3D's software rasterizer (WARP), for machines without a GPU.
@@ -31,7 +31,7 @@ Environment variables with the same names work too, at build time or at run time
 ## Releases
 
 ```sh
-./scripts/release.ps1 0.5.0      # set the version, commit "chore(release): v0.5.0" and push
+./scripts/release.ps1 0.6.0      # set the version, commit "chore(release): v0.5.0" and push
 ./scripts/release.ps1 -DryRun    # only build and zip the current version in dist/
 ```
 
