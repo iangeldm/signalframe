@@ -30,7 +30,7 @@ if (-not $env:SIGNALFRAME_TWITCH_CLIENT_ID -and -not $hasEnvFile) {
     Write-Warning 'Sin SIGNALFRAME_TWITCH_CLIENT_ID: este paquete de prueba no podrá iniciar sesión en Twitch.'
 }
 
-cargo build --release
+cargo build --release --locked
 if ($LASTEXITCODE -ne 0) { throw 'cargo build --release falló' }
 
 Remove-Item -Recurse -Force $stage, $zip, "$zip.sha256" -ErrorAction SilentlyContinue
@@ -38,6 +38,15 @@ New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item target/release/signalframe.exe (Join-Path $stage 'SignalFrame.exe')
 # DirectML para quitar el fondo (ONNX Runtime va enlazado en el exe).
 Copy-Item target/release/DirectML.dll $stage
+# Runtime de Visual C++ junto al exe: un Windows recién instalado puede no traerlo.
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+$vs = & $vswhere -latest -products * -property installationPath
+$crt = Get-ChildItem (Join-Path $vs 'VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT') -Directory |
+    Sort-Object { [version]($_.Parent.Parent.Name) } | Select-Object -Last 1
+if (-not $crt) { throw 'No se encuentra el runtime de Visual C++ (VC\Redist)' }
+foreach ($dll in 'msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+    Copy-Item (Join-Path $crt $dll) $stage
+}
 foreach ($file in 'LICENSE', 'NOTICE.md', 'THIRD_PARTY_LICENSES.md', 'TRADEMARKS.md') {
     if (Test-Path $file) { Copy-Item $file $stage }
 }
