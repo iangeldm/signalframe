@@ -8,10 +8,8 @@
 //! y Win32. La aplicación (`signalframe`) declara `#![forbid(unsafe_code)]` y sólo
 //! usa estas APIs.
 //!
-//! Para que el motor conserve su lógica y su estructura, los tipos públicos
-//! mantienen los nombres y la forma de los de la versión de macOS (`CMTime`,
-//! `CMSampleBuffer`, `PixelBuffer`, `CGRect`…), pero son tipos propios de Rust
-//! respaldados por las APIs de Windows.
+//! El motor configura el codificador como una bolsa de propiedades (`props`) y
+//! recibe muestras con marca de tiempo (`media`), sin ver ningún tipo de COM.
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
@@ -19,27 +17,27 @@ pub mod aac;
 pub mod av;
 pub mod capture;
 mod capture_win;
-pub mod cf;
-pub mod cg;
-pub mod ci;
-pub mod cm;
+pub mod props;
+pub mod draw;
+pub mod picture;
+pub mod media;
 pub mod com;
-pub mod consts;
-pub mod fs;
-pub mod cv;
+pub mod keys;
+pub mod buffer;
 pub mod gfx;
 pub mod input;
-pub mod iokit;
+pub mod gpu_usage;
 mod mf_encoder;
 mod mf_gpu;
 pub mod nal;
 pub mod net;
 pub mod process;
+pub mod secret;
 pub mod shell;
 pub mod sys;
 pub mod text;
-pub mod vision;
-pub mod vt;
+pub mod matting;
+pub mod encoder;
 pub mod web;
 
 /// Ejecuta código de Rust llamado desde el sistema (callbacks COM, hilos de

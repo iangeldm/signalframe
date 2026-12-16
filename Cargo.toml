@@ -30,6 +30,19 @@ webpki-roots = "1.0.12"
 members = ["crates/platform"]
 exclude = ["vendor"]
 
+# Avisos de estilo que aquí no aportan; el resto de clippy debe quedar limpio.
+[workspace.lints.clippy]
+chunks_exact_to_as_chunks = "allow"
+large_enum_variant = "allow"
+needless_range_loop = "allow"
+redundant_closure = "allow" # `frame` no vale como función: su vida útil es de orden superior.
+result_large_err = "allow" # El error de `ort` es grande y no está en nuestra mano.
+too_many_arguments = "allow"
+type_complexity = "allow"
+
+[lints]
+workspace = true
+
 # GPUI con un único cambio de rendimiento (ver vendor/gpui-pre/MIDULIVE.md):
 # registrar los elementos enfocables ya no reordena un árbol en cada frame.
 [patch.crates-io]

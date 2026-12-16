@@ -1,4 +1,4 @@
-//! Buffers de imagen compartibles entre hilos (el `CVPixelBuffer` de la
+//! Buffers de imagen compartibles entre hilos (el `PixelBuffer` de la
 //! versión de macOS), pools y acceso seguro a su memoria desde la CPU.
 //!
 //! Cada buffer es una textura de Direct3D 11 en la GPU (BGRA, NV12 o R8) del
@@ -24,10 +24,10 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 
 /// Formatos de píxel (los mismos códigos de cuatro letras que CoreVideo).
-pub const kCVPixelFormatType_32BGRA: u32 = u32::from_be_bytes(*b"BGRA");
-pub const kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange: u32 = u32::from_be_bytes(*b"420v");
-pub const kCVPixelFormatType_420YpCbCr8BiPlanarFullRange: u32 = u32::from_be_bytes(*b"420f");
-pub const kCVPixelFormatType_OneComponent8: u32 = u32::from_be_bytes(*b"L008");
+pub const PIXEL_BGRA: u32 = u32::from_be_bytes(*b"BGRA");
+pub const PIXEL_NV12_VIDEO: u32 = u32::from_be_bytes(*b"420v");
+pub const PIXEL_NV12_FULL: u32 = u32::from_be_bytes(*b"420f");
+pub const PIXEL_GRAY8: u32 = u32::from_be_bytes(*b"L008");
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ColorMatrix {
@@ -45,11 +45,11 @@ struct PlaneLayout {
 }
 
 fn is_nv12(format: u32) -> bool {
-    format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange || format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+    format == PIXEL_NV12_VIDEO || format == PIXEL_NV12_FULL
 }
 
 fn bytes_per_pixel(format: u32) -> usize {
-    if format == kCVPixelFormatType_32BGRA { 4 } else { 1 }
+    if format == PIXEL_BGRA { 4 } else { 1 }
 }
 
 fn layouts(format: u32, width: usize, height: usize) -> ([PlaneLayout; 2], usize) {
@@ -67,9 +67,9 @@ fn layouts(format: u32, width: usize, height: usize) -> ([PlaneLayout; 2], usize
 
 fn texture_format(format: u32) -> Option<Format> {
     match format {
-        f if f == kCVPixelFormatType_32BGRA => Some(Format::Bgra),
+        f if f == PIXEL_BGRA => Some(Format::Bgra),
         f if is_nv12(f) => Some(Format::Nv12),
-        f if f == kCVPixelFormatType_OneComponent8 => Some(Format::R8),
+        f if f == PIXEL_GRAY8 => Some(Format::R8),
         _ => None,
     }
 }
@@ -218,30 +218,6 @@ impl PartialEq for PixelBuffer {
 impl Eq for PixelBuffer {}
 
 impl PixelBuffer {
-    /// Envuelve una textura ya escrita por el sistema (captura, decodificador).
-    pub(crate) fn from_texture(
-        device: &Device,
-        texture: ID3D11Texture2D,
-        width: usize,
-        height: usize,
-        format: u32,
-        matrix: ColorMatrix,
-    ) -> Self {
-        let surface = Surface {
-            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
-            width,
-            height,
-            format,
-            matrix,
-            p3: false,
-            gpu: OnceLock::new(),
-            views: [OnceLock::new(), OnceLock::new()],
-            cpu: Mutex::new(None),
-            shared: false,
-        };
-        let _ = surface.gpu.set(Some((device.clone(), texture)));
-        Self(Arc::new(surface))
-    }
 
     /// Un buffer nuevo con estos píxeles (BGRA, NV12 o R8 con filas sin relleno).
     pub fn from_bytes(width: usize, height: usize, format: u32, matrix: ColorMatrix, data: Vec<u8>) -> Option<Self> {
@@ -410,8 +386,8 @@ impl PixelBufferMut {
     }
 
     /// Copia `image` (BGRA premultiplicado del mismo tamaño) en el buffer.
-    pub fn draw_image(&mut self, image: &crate::cg::CGImage) -> bool {
-        if self.0.format != kCVPixelFormatType_32BGRA || (image.width(), image.height()) != (self.width(), self.height()) {
+    pub fn draw_image(&mut self, image: &crate::draw::Picture) -> bool {
+        if self.0.format != PIXEL_BGRA || (image.width(), image.height()) != (self.width(), self.height()) {
             return false;
         }
         let Some(mut lock) = self.lock() else { return false };

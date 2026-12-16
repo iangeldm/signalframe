@@ -8,7 +8,7 @@
 //! viven en un hilo propio con su bucle de mensajes, y los métodos de `WebPage`
 //! le mandan el trabajo.
 
-use crate::cv::{BufferPool, ColorMatrix, PixelBuffer, kCVPixelFormatType_32BGRA};
+use crate::buffer::{BufferPool, ColorMatrix, PixelBuffer, PIXEL_BGRA};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -309,7 +309,7 @@ fn start_capture(visual: &ContainerVisual, size: (u32, u32), interval_hns: i64, 
         let texture: ID3D11Texture2D = unsafe { access.GetInterface()? };
         let mut pools = shared.pool.lock();
         if pools.is_none() {
-            *pools = BufferPool::new(size.0, size.1, kCVPixelFormatType_32BGRA, ColorMatrix::Bt709);
+            *pools = BufferPool::new(size.0, size.1, PIXEL_BGRA, ColorMatrix::Bt709);
         }
         let Some(buffer) = pools.as_ref().and_then(BufferPool::next) else { return Ok(()) };
         drop(pools);
@@ -404,7 +404,7 @@ impl WebPage {
         let h = if h.is_finite() { h.clamp(1.0, 8192.0) as u32 } else { 1 };
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         let shared = Arc::new(Shared { terminated: Arc::new(AtomicBool::new(false)), latest: Mutex::new(None), pool: Mutex::new(None) });
-        let blank = PixelBuffer::from_bytes(w as usize, h as usize, kCVPixelFormatType_32BGRA, ColorMatrix::Bt709, vec![0; w as usize * h as usize * 4])
+        let blank = PixelBuffer::from_bytes(w as usize, h as usize, PIXEL_BGRA, ColorMatrix::Bt709, vec![0; w as usize * h as usize * 4])
             .expect("buffer transparente");
         let (script, page_shared) = (user_script.map(str::to_string), shared.clone());
         let interval_hns = 10_000_000 / i64::from(fps.clamp(1, 240));

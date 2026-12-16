@@ -1,4 +1,4 @@
-//! Mezclador de audio (48 kHz estéreo float) y codificador AAC-LC (AudioToolbox).
+//! Mezclador de audio (48 kHz estéreo float) y codificador AAC-LC (Media Foundation).
 
 use super::flv::{self, MediaPacket};
 use super::voice::{ClipDetector, LIMITER_LOOKAHEAD, Limiter, VoiceChain};
@@ -630,7 +630,7 @@ impl Encoding {
     }
 
     /// Muestras que separan el siguiente bloque PCM del siguiente paquete AAC:
-    /// las que retiene AudioToolbox y la anticipación del limitador. El PTS se
+    /// las que retiene Media Foundation y la anticipación del limitador. El PTS se
     /// adelanta en esa cantidad para que el audio siga en sincronía con el vídeo.
     fn pending_samples(&self) -> i64 {
         let at_rate = |samples: u64| (samples * u64::from(self.rate) / u64::from(SAMPLE_RATE)) as i64;
@@ -667,7 +667,7 @@ impl Encoding {
         };
         self.next_sample = Some(next);
         self.blocks += 1;
-        // AudioToolbox puede consumir varios bloques antes de devolver el primero.
+        // Media Foundation puede consumir varios bloques antes de devolver el primero.
         // El PTS sigue a la primera muestra del paquete, no a la llamada al codificador.
         match self.encoder.encode(mix) {
             Ok(Some(aac)) => {
@@ -686,7 +686,7 @@ impl Encoding {
                     log::warn!("Error del codificador AAC ({} seguidos): {e:#}", self.failures);
                 }
                 // Si reiniciarlo no basta, uno nuevo (si no, el directo sigue sin audio).
-                if self.failures % 8 == 0 {
+                if self.failures.is_multiple_of(8) {
                     match aac_encoder(self.rate, self.bitrate_kbps) {
                         Ok(fresh) => {
                             self.encoder = fresh;
@@ -981,7 +981,7 @@ mod tests {
     #[test]
     fn timed_samples_absorb_callback_jitter_without_clicks_and_keep_real_gaps() {
         let block = Instant::now();
-        // Simula paquetes de 512 muestras con jitter típico de ScreenCaptureKit/CoreMedia (±3 muestras):
+        // Simula paquetes de 512 muestras con jitter típico de la captura (±3 muestras):
         // la señal debe salir exactamente continua, sin ceros insertados ni muestras recortadas.
         let input = AudioInput::default();
         let total = BLOCK_FRAMES * 4;

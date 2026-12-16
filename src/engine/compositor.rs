@@ -25,14 +25,14 @@ use crate::config::{
     ChatHighlight, ChatMessage, ChatOverlayStyle, Countdown, CountdownFont, CountdownStyle, CountdownWeight, Mask, Scene, Source,
     SourceKind, TwitchAlert, contain,
 };
-use platform::cg::{Bitmap, CGContext, CGImage, CGPoint, CGRect, CGSize};
-use platform::consts::{
-    NSFontDescriptorSystemDesignRounded, NSFontDescriptorSystemDesignSerif, NSFontWeightBlack, NSFontWeightBold,
-    NSFontWeightMedium, NSFontWeightRegular, NSFontWeightSemibold,
+use platform::draw::{Bitmap, DrawContext, Picture, DrawPoint, DrawRect, DrawSize};
+use platform::keys::{
+    font_design_rounded, font_design_serif, font_weight_black, font_weight_bold,
+    font_weight_medium, font_weight_regular, font_weight_semibold,
 };
-use platform::cv::{
-    kCVPixelFormatType_32BGRA, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
-    kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+use platform::buffer::{
+    PIXEL_BGRA, PIXEL_NV12_FULL,
+    PIXEL_NV12_VIDEO,
 };
 use platform::gfx::Format as TextureFormat;
 use platform::text::{Font as NSFont, Line, LineFont};
@@ -190,7 +190,7 @@ struct Format {
 impl Format {
     /// El mismo color opaco que escribe to_target, para el clear de cada plano.
     fn background(self, rgb: u32) -> [f64; 3] {
-        let [r, g, b] = platform::cg::rgb_components(rgb).map(|c| c as f32);
+        let [r, g, b] = platform::draw::rgb_components(rgb).map(|c| c as f32);
         let (y, cb, cr) = match self.matrix {
             ColorMatrix::Bt709 => {
                 let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -889,12 +889,12 @@ impl Compositor {
 }
 
 /// Sube una imagen decodificada a un buffer BGRA premultiplicado de la GPU.
-fn rasterize(image: CGImage) -> Option<PixelBuffer> {
+fn rasterize(image: Picture) -> Option<PixelBuffer> {
     let (w, h) = (image.width(), image.height());
     if w == 0 || h == 0 || w > 16384 || h > 16384 {
         return None;
     }
-    let pool = BufferPool::new(w as u32, h as u32, kCVPixelFormatType_32BGRA, ColorMatrix::Bt709)?;
+    let pool = BufferPool::new(w as u32, h as u32, PIXEL_BGRA, ColorMatrix::Bt709)?;
     let mut buffer = pool.next_mut()?;
     buffer.draw_image(&image).then(|| buffer.into_shared())
 }
@@ -978,7 +978,7 @@ impl Compositor {
                 let (w, h) = self.canvas;
                 if self.out_pool.as_ref().is_none_or(|p| (p.width, p.height) != (w, h)) {
                     self.out_pool =
-                        BufferPool::new(w, h, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, ColorMatrix::Bt709);
+                        BufferPool::new(w, h, PIXEL_NV12_VIDEO, ColorMatrix::Bt709);
                 }
                 self.out_pool.as_ref()?.next()?
             }
@@ -1014,7 +1014,7 @@ impl Compositor {
     fn preview_buffer(&mut self, pw: u32, ph: u32) -> Option<PixelBuffer> {
         let (pw, ph) = (pw.max(16) & !1, ph.max(16) & !1);
         if self.preview_pool.as_ref().is_none_or(|p| (p.width, p.height) != (pw, ph)) {
-            self.preview_pool = BufferPool::new_shared(pw, ph, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, ColorMatrix::Bt601);
+            self.preview_pool = BufferPool::new_shared(pw, ph, PIXEL_NV12_FULL, ColorMatrix::Bt601);
         }
         self.preview_pool.as_ref()?.next()
     }
@@ -1078,7 +1078,7 @@ impl Compositor {
             if let Some(shape) = layer.fx.shape {
                 uniforms.fx[0] = layer.fx.shadow.is_none() as i32;
                 uniforms.shape = [shape.w * k, shape.h * k, shape.radius * k, shape.border * k];
-                let [r, g, b] = platform::cg::rgb_components(shape.border_rgb).map(|c| c as f32);
+                let [r, g, b] = platform::draw::rgb_components(shape.border_rgb).map(|c| c as f32);
                 uniforms.border = [r, g, b, 1.0];
             }
             if let Some((clear, opaque)) = layer.fx.fade && (opaque - clear).abs() > 0.0001 {
@@ -1103,7 +1103,7 @@ impl Compositor {
             };
             match &layer.content {
                 LayerContent::Color(rgb) => {
-                    let [r, g, b] = platform::cg::rgb_components(*rgb).map(|c| c as f32);
+                    let [r, g, b] = platform::draw::rgb_components(*rgb).map(|c| c as f32);
                     uniforms.color = [r, g, b, 1.0];
                     prepared.push((uniforms, None, None, person, None));
                 }
@@ -1126,16 +1126,16 @@ impl Compositor {
                 LayerContent::Frame(LayerFrame::Live(frame, stamp)) => {
                     let format = frame.pixel_format();
                     let p3 = frame.is_p3();
-                    if format == kCVPixelFormatType_32BGRA {
+                    if format == PIXEL_BGRA {
                         let Some(tex) = frame.texture(0) else { continue };
                         uniforms.modes[0] = 1;
                         uniforms.modes[1] = 1 | (i32::from(p3) << 1);
                         prepared.push((uniforms, Some(tex), None, person, stamp.map(ReductionKey::Frame)));
-                    } else if format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
-                        || format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+                    } else if format == PIXEL_NV12_VIDEO
+                        || format == PIXEL_NV12_FULL
                     {
                         let Some([y, c]) = nv12_textures(frame) else { continue };
-                        uniforms.set_nv12(is_bt601(frame), format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, p3);
+                        uniforms.set_nv12(is_bt601(frame), format == PIXEL_NV12_VIDEO, p3);
                         prepared.push((uniforms, Some(y), Some(c), person, stamp.map(ReductionKey::Frame)));
                     } else if !self.warned_format {
                         self.warned_format = true;
@@ -1201,7 +1201,7 @@ impl ReductionKey {
     }
 }
 
-/// Las dos escenas envían sus comandos en orden a la misma cola de Metal.
+/// Las dos escenas envían sus comandos en orden a la misma cola de Direct3D.
 /// El formato distingue la luma del croma del mismo sello de publicación.
 struct Reduction {
     texture: Texture,
@@ -1304,11 +1304,11 @@ fn is_bt601(frame: &PixelBuffer) -> bool {
     frame.is_bt601()
 }
 
-fn load_image(path: &str) -> Option<CGImage> {
+fn load_image(path: &str) -> Option<Picture> {
     if path.is_empty() || !std::path::Path::new(path).is_file() {
         return None;
     }
-    platform::ci::load(path)
+    platform::picture::load(path)
 }
 
 /// Tamaño en píxeles de una imagen en disco.
@@ -1316,7 +1316,7 @@ pub fn image_size(path: &str) -> Option<(f32, f32)> {
     if path.is_empty() || !std::path::Path::new(path).is_file() {
         return None;
     }
-    let (w, h) = platform::cg::image_size(path)?;
+    let (w, h) = platform::draw::image_size(path)?;
     Some((w as f32, h as f32))
 }
 
@@ -1330,12 +1330,12 @@ pub fn image_size(path: &str) -> Option<(f32, f32)> {
 /// Texto listo para dibujar con su caja.
 struct TextBlock {
     line: Line,
-    extent: CGRect,
+    extent: DrawRect,
 }
 
 /// Rectángulo redondeado relleno de un color.
 struct Fill {
-    rect: CGRect,
+    rect: DrawRect,
     rgb: u32,
     alpha: f64,
     radius: f64,
@@ -1344,7 +1344,7 @@ struct Fill {
 impl Fill {
     /// Ocupa toda la tarjeta (el fondo).
     fn whole(size: (f64, f64), rgb: u32, alpha: f64, radius: f64) -> Self {
-        Self { rect: CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(size.0, size.1)), rgb, alpha, radius }
+        Self { rect: DrawRect::new(DrawPoint::new(0.0, 0.0), DrawSize::new(size.0, size.1)), rgb, alpha, radius }
     }
 }
 
@@ -1356,26 +1356,26 @@ struct Card {
     fills: Vec<Fill>,
     images: Vec<CardImage>,
     /// Cada texto con la esquina inferior izquierda de su caja.
-    texts: Vec<(TextBlock, CGPoint)>,
+    texts: Vec<(TextBlock, DrawPoint)>,
     /// Desenfoque de la sombra de imágenes y textos (0 = sin sombra).
     shadow: f64,
 }
 
 struct CardImage {
-    image: CGImage,
-    rect: CGRect,
+    image: Picture,
+    rect: DrawRect,
     radius: f64,
 }
 
 impl CardImage {
     /// `image` entera y centrada en `area`, sin deformarla.
-    fn contained(image: CGImage, area: CGRect) -> Self {
+    fn contained(image: Picture, area: DrawRect) -> Self {
         let (iw, ih) = (image.width().max(1) as f64, image.height().max(1) as f64);
         let scale = (area.size.width / iw).min(area.size.height / ih);
         let (w, h) = (iw * scale, ih * scale);
         let origin =
-            CGPoint::new(area.origin.x + (area.size.width - w) / 2.0, area.origin.y + (area.size.height - h) / 2.0);
-        Self { image, rect: CGRect::new(origin, CGSize::new(w, h)), radius: 0.0 }
+            DrawPoint::new(area.origin.x + (area.size.width - w) / 2.0, area.origin.y + (area.size.height - h) / 2.0);
+        Self { image, rect: DrawRect::new(origin, DrawSize::new(w, h)), radius: 0.0 }
     }
 }
 
@@ -1383,7 +1383,7 @@ impl Card {
     /// Un texto suelto, del tamaño de su caja.
     fn text(block: TextBlock) -> Self {
         let size = (block.extent.size.width.ceil(), block.extent.size.height.ceil());
-        Self { size, fills: Vec::new(), images: Vec::new(), texts: vec![(block, CGPoint::new(0.0, 0.0))], shadow: 0.0 }
+        Self { size, fills: Vec::new(), images: Vec::new(), texts: vec![(block, DrawPoint::new(0.0, 0.0))], shadow: 0.0 }
     }
 
     fn pixel_size(&self) -> (f32, f32) {
@@ -1403,7 +1403,7 @@ fn text_block(text: &str, font: &NSFont, rgb: u32) -> Option<TextBlock> {
         return None;
     }
     let line = Line::new(text, font, rgb)?;
-    let extent = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(line.width.ceil(), line.height));
+    let extent = DrawRect::new(DrawPoint::new(0.0, 0.0), DrawSize::new(line.width.ceil(), line.height));
     Some(TextBlock { line, extent })
 }
 
@@ -1425,7 +1425,7 @@ fn rasterize_card(card: &Card) -> Option<PixelBuffer> {
 }
 
 /// Pinta los fondos, las imágenes y los textos de `card`.
-fn paint_card(ctx: &mut CGContext, card: &Card) {
+fn paint_card(ctx: &mut DrawContext, card: &Card) {
     for &Fill { rect, rgb, alpha, radius } in &card.fills {
         let color = [
             ((rgb >> 16) & 0xFF) as f64 / 255.0,
@@ -1457,7 +1457,7 @@ fn rasterize_card_with_pool(card: &Card, cached_pool: &mut Option<BufferPool>) -
     let (w32, h32) = (wu as u32, hu as u32);
     let reuse = cached_pool.as_ref().is_some_and(|p| (p.width, p.height) == (w32, h32));
     if !reuse {
-        *cached_pool = Some(BufferPool::new(w32, h32, kCVPixelFormatType_32BGRA, ColorMatrix::Bt709)?);
+        *cached_pool = Some(BufferPool::new(w32, h32, PIXEL_BGRA, ColorMatrix::Bt709)?);
     }
     let mut buffer = cached_pool.as_ref()?.next_mut()?;
     buffer.draw_image(&image).then(|| buffer.into_shared())
@@ -1587,7 +1587,7 @@ const LEAD: char = '\u{FFFB}';
 /// El texto del mensaje con `EMOTE` en lugar de cada emoji con imagen, y esas
 /// imágenes en orden. Las que no se pueden leer se quedan como texto; las que aún
 /// no han llegado (sin bytes), como un hueco.
-fn chat_text(chat: &ChatHighlight) -> (String, Vec<Option<CGImage>>) {
+fn chat_text(chat: &ChatHighlight) -> (String, Vec<Option<Picture>>) {
     rich_text(&chat.text, &chat.emotes)
 }
 
@@ -1595,12 +1595,12 @@ fn chat_text(chat: &ChatHighlight) -> (String, Vec<Option<CGImage>>) {
 fn rich_text(
     message: &str,
     emotes: &[(std::ops::Range<usize>, std::sync::Arc<Vec<u8>>)],
-) -> (String, Vec<Option<CGImage>>) {
+) -> (String, Vec<Option<Picture>>) {
     let (mut text, mut images, mut at) = (String::new(), Vec::new(), 0);
     let plain = |part: &str| part.replace([EMOTE, LEAD], "");
     for (range, bytes) in emotes {
         let (Some(before), true) = (message.get(at..range.start), message.is_char_boundary(range.end)) else { continue };
-        let image = platform::cg::decode_image(bytes);
+        let image = platform::draw::decode_image(bytes);
         if image.is_none() && !bytes.is_empty() {
             continue;
         }
@@ -1625,7 +1625,7 @@ fn chat_card(chat: &ChatHighlight, style: &ChatOverlayStyle, max_width: f32) -> 
     let (beside, below) = ((size * 0.35).round(), (size * 0.35).round());
     let name_font = NSFont::bold_system(size * 0.8);
     let initial_font = NSFont::bold_system(size * 0.62);
-    let text_font = NSFont::system(size, NSFontWeightMedium());
+    let text_font = NSFont::system(size, font_weight_medium());
     let inner = (max_width as f64 - pad_x * 2.0).max(size * 4.0);
     let (background, text_color) = chat.background.map_or((CHAT_BACKGROUND, 0xFFFFFF), |rgb| (rgb, chat.color));
     let name = text_block(chat.name.trim(), &name_font, chat.color);
@@ -1644,15 +1644,15 @@ fn chat_card(chat: &ChatHighlight, style: &ChatOverlayStyle, max_width: f32) -> 
     let spacing = if name.is_some() && !lines.is_empty() { below } else { 0.0 };
     let (w, h) = ((header_w.max(lines_w) + pad_x * 2.0).ceil(), (header_h + spacing + lines_h + pad_y * 2.0).ceil());
     // Se coloca de arriba abajo; el origen de la tarjeta está abajo.
-    let at = |x: f64, top: f64, height: f64| CGPoint::new(x, h - top - height);
+    let at = |x: f64, top: f64, height: f64| DrawPoint::new(x, h - top - height);
     // El color de un Super Chat, sin transparencia para que sea el suyo.
     let mut fills = vec![Fill::whole((w, h), background, if chat.background.is_some() { 1.0 } else { 0.92 }, size * CHAT_RADIUS)];
     let (mut texts, mut images) = (Vec::new(), Vec::new());
     if let Some(name) = name {
         let circle_top = pad_y + ((header_h - avatar) / 2.0).round();
-        let circle = CGRect::new(at(pad_x, circle_top, avatar), CGSize::new(avatar, avatar));
+        let circle = DrawRect::new(at(pad_x, circle_top, avatar), DrawSize::new(avatar, avatar));
         fills.push(Fill { rect: circle, rgb: chat.color, alpha: 1.0, radius: avatar / 2.0 });
-        if let Some(image) = chat.avatar.as_deref().and_then(platform::cg::decode_image) {
+        if let Some(image) = chat.avatar.as_deref().and_then(platform::draw::decode_image) {
             images.push(CardImage { image, rect: circle, radius: avatar / 2.0 });
         } else if let Some(letter) = chat_initial(&chat.name).and_then(|c| text_block(&c, &initial_font, background)) {
             let (lw, lh) = dims(&letter);
@@ -1713,17 +1713,17 @@ fn chat_lines(text: &str, size: f64, max: f64, lead: f64, block: impl Fn(&str) -
 
 impl Card {
     /// Pone las líneas de un mensaje, con sus emojis en orden, desde `top` hacia abajo.
-    fn add_lines(&mut self, lines: Vec<ChatCardLine>, emotes: Vec<Option<CGImage>>, left: f64, mut top: f64) {
+    fn add_lines(&mut self, lines: Vec<ChatCardLine>, emotes: Vec<Option<Picture>>, left: f64, mut top: f64) {
         let mut emotes = emotes.into_iter();
         for line in lines {
             for (x, part) in line.parts {
                 let height = part.as_ref().map_or(line.emote, |block| block.extent.size.height.ceil());
                 let top = top + ((line.height - height) / 2.0).round();
-                let origin = CGPoint::new(left + x, self.size.1 - top - height);
+                let origin = DrawPoint::new(left + x, self.size.1 - top - height);
                 match part {
                     Some(block) => self.texts.push((block, origin)),
                     None => self.images.extend(emotes.next().flatten().map(|image| {
-                        CardImage::contained(image, CGRect::new(origin, CGSize::new(line.emote, line.emote)))
+                        CardImage::contained(image, DrawRect::new(origin, DrawSize::new(line.emote, line.emote)))
                     })),
                 }
             }
@@ -1753,16 +1753,16 @@ pub fn chat_size(chat: &ChatHighlight, style: &ChatOverlayStyle, max_width: f32)
 fn countdown_font(style: &CountdownStyle) -> NSFont {
     let size = style.size.clamp(4.0, 2000.0) as f64;
     let weight = match style.weight {
-        CountdownWeight::Regular => NSFontWeightRegular(),
-        CountdownWeight::Semibold => NSFontWeightSemibold(),
-        CountdownWeight::Bold => NSFontWeightBold(),
-        CountdownWeight::Black => NSFontWeightBlack(),
+        CountdownWeight::Regular => font_weight_regular(),
+        CountdownWeight::Semibold => font_weight_semibold(),
+        CountdownWeight::Bold => font_weight_bold(),
+        CountdownWeight::Black => font_weight_black(),
     };
     let design = match style.font {
         CountdownFont::System => return NSFont::monospaced_digit(size, weight),
         CountdownFont::Mono => return NSFont::monospaced(size, weight),
-        CountdownFont::Rounded => NSFontDescriptorSystemDesignRounded(),
-        CountdownFont::Serif => NSFontDescriptorSystemDesignSerif(),
+        CountdownFont::Rounded => font_design_rounded(),
+        CountdownFont::Serif => font_design_serif(),
     };
     // Cifras tabulares.
     NSFont::monospaced_digit(size, weight).with_design(design).with_tabular_digits()
@@ -1779,7 +1779,7 @@ fn countdown_card(text: &str, style: &CountdownStyle) -> Option<Card> {
     let (w, h) = (extent.size.width.ceil() + pad * 2.0, extent.size.height.ceil() + pad * 2.0);
     let radius = (style.bg_radius.max(0.0) as f64).min(w.min(h) / 2.0);
     let background = Fill::whole((w, h), style.bg_rgb, style.bg_opacity.clamp(0.0, 1.0) as f64, radius);
-    let origin = CGPoint::new(pad - extent.origin.x, pad - extent.origin.y);
+    let origin = DrawPoint::new(pad - extent.origin.x, pad - extent.origin.y);
     Some(Card { size: (w, h), fills: vec![background], images: Vec::new(), texts: vec![(block, origin)], shadow: 0.0 })
 }
 
@@ -1919,7 +1919,7 @@ mod chat_tests {
         platform::autoreleasepool(|_| {
             let card = chat_card(&chat, &ChatOverlayStyle::default(), 640.0).unwrap();
             let buffer = rasterize_card(&card).unwrap();
-            platform::ci::write_png(&buffer, &path).unwrap();
+            platform::picture::write_png(&buffer, &path).unwrap();
         });
     }
 }
@@ -2051,7 +2051,7 @@ mod preview_tests {
         use super::super::sys::{BufferPool, ColorMatrix};
         platform::autoreleasepool(|_| {
             let (sw, sh) = (3840usize, 64usize);
-            let pool = BufferPool::new(sw as u32, sh as u32, kCVPixelFormatType_32BGRA, ColorMatrix::Bt709).unwrap();
+            let pool = BufferPool::new(sw as u32, sh as u32, PIXEL_BGRA, ColorMatrix::Bt709).unwrap();
             let mut buffer = pool.next_mut().unwrap();
             {
                 let mut lock = buffer.lock().unwrap();
@@ -2303,7 +2303,7 @@ mod image_cache_tests {
             let dir = tempfile::tempdir().unwrap();
             let png = dir.path().join("logo.png");
             let card = rasterize_card(&text_card("Logo", 64.0, 0xFFFFFF).unwrap()).unwrap();
-            platform::ci::write_png(&card, png.to_str().unwrap()).unwrap();
+            platform::picture::write_png(&card, png.to_str().unwrap()).unwrap();
             let mut scene = Scene::new("Prueba");
             let kind = SourceKind::Image { path: png.to_string_lossy().into() };
             scene.sources.push(Source::new("Logo", kind, (1920, 1080)));

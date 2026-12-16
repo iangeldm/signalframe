@@ -24,7 +24,7 @@ thread_local! {
 }
 
 fn image_of(frame: &PixelBuffer) -> Option<Arc<RenderImage>> {
-    let (w, h, data) = ::platform::ci::to_bgra(frame)?;
+    let (w, h, data) = ::platform::picture::to_bgra(frame)?;
     let buffer = image::RgbaImage::from_raw(w, h, data)?;
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])))
 }

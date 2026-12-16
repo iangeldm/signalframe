@@ -1,17 +1,17 @@
 //! Codificador de vídeo con Media Foundation (H.264 / HEVC, hardware o software).
 
 use super::flv::{self, MediaPacket};
-use super::sys::{BufferPool, ColorMatrix, PixelBuffer, as_cfdict, dict, set_bool};
+use super::sys::{BufferPool, ColorMatrix, PixelBuffer, as_prop_dict, dict, set_bool};
 use crate::config::{EncoderKind, H264Profile, RateControl};
 use anyhow::{Result, bail};
-use platform::cf::{CFArray, CFBoolean, CFNumber, CFType};
-use platform::cm::{CMSampleBuffer, CMTime, CMTimeFlags};
-use platform::vt::{kCMVideoCodecType_H264, kCMVideoCodecType_HEVC};
-use platform::cv::kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+use platform::props::{PropArray, PropBool, PropNumber, Prop};
+use platform::media::{SampleBuffer, MediaTime, TimeFlags};
+use platform::encoder::{CODEC_H264, CODEC_HEVC};
+use platform::buffer::PIXEL_NV12_VIDEO;
 use parking_lot::Mutex;
-use platform::cm::SampleBufferExt;
-use platform::consts::*;
-use platform::vt::CompressionSession;
+use platform::media::SampleBufferExt;
+use platform::keys::*;
+use platform::encoder::CompressionSession;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -218,23 +218,23 @@ fn hardware_code(hardware: Option<bool>) -> u8 {
 
 /// Bitrate medio con un límite duro por ventana de 1 s.
 fn set_average(s: &CompressionSession, bps: i32, rate_control: RateControl, real_time: bool) -> bool {
-    let ok = s.set(kVTCompressionPropertyKey_AverageBitRate(), &CFNumber::new_i32(bps)) == 0;
+    let ok = s.set(key_average_bit_rate(), &PropNumber::new_i32(bps)) == 0;
     let factor = match (rate_control, real_time) {
         (RateControl::Cbr, _) => 1.15,
         (RateControl::Abr, true) => 1.5,
         (RateControl::Abr, false) => 2.0,
     };
-    let bytes = CFNumber::new_i64(((bps as f64 * factor / 8.0).max(1.0)) as i64);
-    let secs = CFNumber::new_f64(1.0);
-    let limits = CFArray::<CFType>::from_objects(&[&**bytes, &**secs]);
-    s.set(kVTCompressionPropertyKey_DataRateLimits(), &limits);
+    let bytes = PropNumber::new_i64(((bps as f64 * factor / 8.0).max(1.0)) as i64);
+    let secs = PropNumber::new_f64(1.0);
+    let limits = PropArray::<Prop>::from_objects(&[&**bytes, &**secs]);
+    s.set(key_data_rate_limits(), &limits);
     ok
 }
 
 /// Lo que Media Foundation dice que usa de verdad la sesión.
 fn using_hardware(s: &CompressionSession) -> Option<bool> {
-    let value = s.get(kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder())?;
-    value.downcast_ref::<CFBoolean>().map(|b| b.as_bool())
+    let value = s.get(key_using_hardware_accelerated_video_encoder())?;
+    value.downcast_ref::<PropBool>().map(|b| b.as_bool())
 }
 
 /// Crea y configura una sesión que publica con `ctx`. Pasa a ser la vigente
@@ -243,15 +243,15 @@ fn open_session(cfg: &VideoEncoderConfig, input_size: (u32, u32), kbps: u32, ctx
     let trace_timings = super::frame_timings_enabled();
     let start = trace_timings.then(std::time::Instant::now);
     let hevc = cfg.kind.is_hevc();
-    let codec = if hevc { kCMVideoCodecType_HEVC } else { kCMVideoCodecType_H264 };
+    let codec = if hevc { CODEC_HEVC } else { CODEC_H264 };
     let spec = dict();
     match cfg.kind {
         EncoderKind::H264Hardware | EncoderKind::HevcHardware => {
-            set_bool(&spec, kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder(), true);
-            set_bool(&spec, kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder(), true);
+            set_bool(&spec, spec_enable_hardware_accelerated_video_encoder(), true);
+            set_bool(&spec, spec_require_hardware_accelerated_video_encoder(), true);
         }
         EncoderKind::H264Software => {
-            set_bool(&spec, kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder(), false);
+            set_bool(&spec, spec_enable_hardware_accelerated_video_encoder(), false);
         }
     }
     let generation = ctx.generation.load(Ordering::Acquire) + 1;
@@ -260,9 +260,9 @@ fn open_session(cfg: &VideoEncoderConfig, input_size: (u32, u32), kbps: u32, ctx
         cfg.width as i32,
         cfg.height as i32,
         codec,
-        Some(as_cfdict(&spec)),
+        Some(as_prop_dict(&spec)),
         // Los frames salen del pool NV12 del compositor con este tamaño.
-        Some((input_size.0, input_size.1, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)),
+        Some((input_size.0, input_size.1, PIXEL_NV12_VIDEO)),
         move |sample| on_output(&callback_ctx, generation, sample),
     );
     let session = match session {
@@ -279,44 +279,44 @@ fn open_session(cfg: &VideoEncoderConfig, input_size: (u32, u32), kbps: u32, ctx
     let s = &session;
     let bps = (u64::from(kbps.clamp(100, 500_000)) * 1000).min(i32::MAX as u64) as i32;
     let fps = cfg.fps.clamp(1, 1000) as i32;
-    s.set(kVTCompressionPropertyKey_RealTime(), CFBoolean::new(cfg.real_time));
+    s.set(key_real_time(), PropBool::new(cfg.real_time));
     // Evita que Media Foundation sacrifique nitidez por velocidad o ahorro de energía.
-    s.set(kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality(), CFBoolean::new(false));
-    s.set(kVTCompressionPropertyKey_MaximizePowerEfficiency(), CFBoolean::new(false));
-    s.set(kVTCompressionPropertyKey_AllowFrameReordering(), CFBoolean::new(false));
+    s.set(key_prioritize_encoding_speed_over_quality(), PropBool::new(false));
+    s.set(key_maximize_power_efficiency(), PropBool::new(false));
+    s.set(key_allow_frame_reordering(), PropBool::new(false));
     let profile = if hevc {
-        kVTProfileLevel_HEVC_Main_AutoLevel()
+        profile_hevc_main()
     } else {
         match cfg.profile {
-            H264Profile::Baseline => kVTProfileLevel_H264_Baseline_AutoLevel(),
-            H264Profile::Main => kVTProfileLevel_H264_Main_AutoLevel(),
-            H264Profile::High => kVTProfileLevel_H264_High_AutoLevel(),
+            H264Profile::Baseline => profile_h264_baseline(),
+            H264Profile::Main => profile_h264_main(),
+            H264Profile::High => profile_h264_high(),
         }
     };
-    s.set(kVTCompressionPropertyKey_ProfileLevel(), profile);
+    s.set(key_profile_level(), profile);
     if !hevc && cfg.profile != H264Profile::Baseline {
-        s.set(kVTCompressionPropertyKey_H264EntropyMode(), kVTH264EntropyMode_CABAC());
+        s.set(key_h264_entropy_mode(), entropy_cabac());
     }
-    s.set(kVTCompressionPropertyKey_ExpectedFrameRate(), &CFNumber::new_i32(fps));
+    s.set(key_expected_frame_rate(), &PropNumber::new_i32(fps));
     // Los keyframes los pide `VideoEncoder::keyframe_at` en ticks del lienzo.
     // Media Foundation sólo pone uno si pasa un segundo más sin ninguno (p. ej. si
     // el lienzo deja de componer un rato): con su propia cuenta, cada calidad
     // lo pondría en un frame distinto o repetiría el nuestro un frame antes.
     let key_sec = cfg.keyframe_sec.clamp(1, 10) as i32 + 1;
-    s.set(kVTCompressionPropertyKey_MaxKeyFrameInterval(), &CFNumber::new_i32(fps * key_sec));
-    s.set(kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration(), &CFNumber::new_f64(key_sec as f64));
-    s.set(kVTCompressionPropertyKey_ColorPrimaries(), kCVImageBufferColorPrimaries_ITU_R_709_2());
+    s.set(key_max_key_frame_interval(), &PropNumber::new_i32(fps * key_sec));
+    s.set(key_max_key_frame_interval_duration(), &PropNumber::new_f64(key_sec as f64));
+    s.set(key_color_primaries(), color_color_primaries_itu_r_709_2());
     // Coincide con los buffers del compositor (sRGB) para que Media Foundation no
     // aplique una conversión de transferencia y QuickTime conserve el contraste original.
-    s.set(kVTCompressionPropertyKey_TransferFunction(), kCVImageBufferTransferFunction_sRGB());
-    s.set(kVTCompressionPropertyKey_YCbCrMatrix(), kCVImageBufferYCbCrMatrix_ITU_R_709_2());
+    s.set(key_transfer_function(), color_transfer_function_s_rgb());
+    s.set(key_y_cb_cr_matrix(), color_y_cb_cr_matrix_itu_r_709_2());
 
     let quality_ok = cfg.quality.is_some_and(|q| {
-        s.set(kVTCompressionPropertyKey_Quality(), &CFNumber::new_f32(q.clamp(0.1, 1.0))) == 0
+        s.set(key_quality(), &PropNumber::new_f32(q.clamp(0.1, 1.0))) == 0
     });
     let cbr = !quality_ok
         && cfg.rate_control == RateControl::Cbr
-        && s.set(kVTCompressionPropertyKey_ConstantBitRate(), &CFNumber::new_i32(bps)) == 0;
+        && s.set(key_constant_bit_rate(), &PropNumber::new_i32(bps)) == 0;
     if !quality_ok && !cbr {
         set_average(s, bps, cfg.rate_control, cfg.real_time);
     }
@@ -430,7 +430,7 @@ impl VideoEncoder {
             (live.session.clone(), live.cbr)
         };
         let ok = if cbr {
-            session.set(kVTCompressionPropertyKey_ConstantBitRate(), &CFNumber::new_i32(bps)) == 0
+            session.set(key_constant_bit_rate(), &PropNumber::new_i32(bps)) == 0
         } else {
             set_average(&session, bps, self.cfg.rate_control, self.cfg.real_time)
         };
@@ -458,18 +458,18 @@ impl VideoEncoder {
     }
 
     pub fn encode_at(&self, frame: &PixelBuffer, pts_ms: u64, duration_ms: u64, tick: FrameTick) -> bool {
-        let pts = CMTime { value: pts_ms as i64, timescale: 1000, flags: CMTimeFlags::Valid, epoch: 0 };
+        let pts = MediaTime { value: pts_ms as i64, timescale: 1000, flags: TimeFlags::Valid, epoch: 0 };
         let duration =
-            CMTime { value: duration_ms as i64, timescale: 1000, flags: CMTimeFlags::Valid, epoch: 0 };
+            MediaTime { value: duration_ms as i64, timescale: 1000, flags: TimeFlags::Valid, epoch: 0 };
         let shared = &self.shared;
         let keyframe = self.keyframe_at(tick);
         let props = keyframe.then(|| {
             let d = dict();
-            set_bool(&d, kVTEncodeFrameOptionKey_ForceKeyFrame(), true);
+            set_bool(&d, option_force_key_frame(), true);
             d
         });
         let session = shared.live.lock().session.clone();
-        let status = session.encode(frame, pts, duration, props.as_ref().map(as_cfdict));
+        let status = session.encode(frame, pts, duration, props.as_ref().map(as_prop_dict));
         let stalled = status == 0 && self.output_stalled();
         let rejected = if status == 0 {
             shared.rejected.store(0, Ordering::Relaxed);
@@ -589,7 +589,7 @@ impl VideoEncoder {
 /// El primer envío puede inicializar el codificador de la GPU incluso después de
 /// prepararlo. Lo hacemos antes de publicar la sesión al compositor.
 fn warm_up(session: &CompressionSession, (w, h): (u32, u32), fps: i32) {
-    let frame = BufferPool::new(w, h, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, ColorMatrix::Bt709)
+    let frame = BufferPool::new(w, h, PIXEL_NV12_VIDEO, ColorMatrix::Bt709)
         .and_then(|pool| pool.next());
     let Some(frame) = frame else {
         log::warn!("No se pudo reservar el frame de precalentamiento de Media Foundation");
@@ -597,8 +597,8 @@ fn warm_up(session: &CompressionSession, (w, h): (u32, u32), fps: i32) {
     };
     // Precede a cualquier PTS real; su salida no llega al callback. El primer
     // envío real seguirá forzando un keyframe.
-    let pts = CMTime { value: -1, timescale: fps, flags: CMTimeFlags::Valid, epoch: 0 };
-    let duration = CMTime { value: 1, ..pts };
+    let pts = MediaTime { value: -1, timescale: fps, flags: TimeFlags::Valid, epoch: 0 };
+    let duration = MediaTime { value: 1, ..pts };
     let status = session.warm_up(&frame, pts, duration);
     if status != 0 {
         log::warn!("Media Foundation no pudo precalentar el codificador ({status})");
@@ -606,7 +606,7 @@ fn warm_up(session: &CompressionSession, (w, h): (u32, u32), fps: i32) {
 }
 
 /// Cada muestra codificada (o fallida) de Media Foundation.
-fn on_output(ctx: &CallbackCtx, generation: u64, sample: Result<&CMSampleBuffer, i32>) {
+fn on_output(ctx: &CallbackCtx, generation: u64, sample: Result<&SampleBuffer, i32>) {
     if ctx.generation.load(Ordering::Acquire) != generation {
         return;
     }
@@ -627,7 +627,7 @@ fn on_output(ctx: &CallbackCtx, generation: u64, sample: Result<&CMSampleBuffer,
     let len = sample.data_len();
     let pts_ms = time_ms(sample.pts());
     let dts = sample.dts();
-    let dts_ms = if dts.flags.contains(CMTimeFlags::Valid) { time_ms(dts) } else { pts_ms };
+    let dts_ms = if dts.flags.contains(TimeFlags::Valid) { time_ms(dts) } else { pts_ms };
     let ts_ms = dts_ms.max(0) as u32;
     let keyframe = sample.is_keyframe();
     if keyframe
@@ -654,7 +654,7 @@ fn on_output(ctx: &CallbackCtx, generation: u64, sample: Result<&CMSampleBuffer,
     }
 }
 
-fn time_ms(t: CMTime) -> i64 {
+fn time_ms(t: MediaTime) -> i64 {
     if t.timescale <= 0 {
         return 0;
     }
@@ -674,7 +674,7 @@ fn warmup_never_publishes_a_sample_or_consumes_the_first_keyframe() {
     assert_eq!((encoder.frames_encoded(), encoder.frames_failed()), (0, 0));
     assert!(rx.try_recv().is_err());
 
-    let pool = BufferPool::new(640, 360, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, ColorMatrix::Bt709).unwrap();
+    let pool = BufferPool::new(640, 360, PIXEL_NV12_VIDEO, ColorMatrix::Bt709).unwrap();
     assert!(encoder.encode(&pool.next().unwrap(), 123, 17));
     drop(encoder); // drena los callbacks pendientes
     let packets: Vec<_> = rx.into_iter().collect();
@@ -687,7 +687,7 @@ fn warmup_never_publishes_a_sample_or_consumes_the_first_keyframe() {
 #[cfg(test)]
 #[test]
 fn encoders_emit_periodic_keyframes_in_media_time() {
-    let pool = BufferPool::new(320, 180, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, ColorMatrix::Bt709).unwrap();
+    let pool = BufferPool::new(320, 180, PIXEL_NV12_VIDEO, ColorMatrix::Bt709).unwrap();
     let frame = pool.next().unwrap();
     for kind in [EncoderKind::H264Hardware, EncoderKind::HevcHardware] {
         let cfg = VideoEncoderConfig {
@@ -716,7 +716,7 @@ fn a_lost_session_is_recreated_and_resumes_with_a_keyframe() {
     };
     let (tx, rx) = std::sync::mpsc::channel();
     let encoder = VideoEncoder::new(&cfg, Box::new(move |pkt| tx.send(pkt).unwrap())).unwrap();
-    let pool = BufferPool::new(320, 180, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, ColorMatrix::Bt709).unwrap();
+    let pool = BufferPool::new(320, 180, PIXEL_NV12_VIDEO, ColorMatrix::Bt709).unwrap();
     let frame = pool.next().unwrap();
     for i in 0..5 {
         assert!(encoder.encode(&frame, i * 33, 33));

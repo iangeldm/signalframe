@@ -16,7 +16,7 @@ use windows::Win32::Graphics::DirectWrite::*;
 use windows::core::PCWSTR;
 
 /// Peso de fuente con la escala de AppKit (0 = normal, 0,4 = negrita…).
-pub type NSFontWeight = f64;
+pub type FontWeight = f64;
 
 /// Diseño de la fuente del sistema.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -103,7 +103,7 @@ pub struct Font {
     tabular: bool,
 }
 
-fn dwrite_weight(weight: NSFontWeight) -> i32 {
+fn dwrite_weight(weight: FontWeight) -> i32 {
     // Puntos de AppKit → DirectWrite.
     match weight {
         w if w >= 0.56 => 900,
@@ -117,7 +117,7 @@ fn dwrite_weight(weight: NSFontWeight) -> i32 {
 }
 
 impl Font {
-    pub fn system(size: f64, weight: NSFontWeight) -> Self {
+    pub fn system(size: f64, weight: FontWeight) -> Self {
         Self { design: FontDesign::Default, weight: dwrite_weight(weight), size: clamp_size(size), tabular: false }
     }
 
@@ -126,11 +126,11 @@ impl Font {
     }
 
     /// Con cifras de ancho fijo.
-    pub fn monospaced_digit(size: f64, weight: NSFontWeight) -> Self {
+    pub fn monospaced_digit(size: f64, weight: FontWeight) -> Self {
         Self { tabular: true, ..Self::system(size, weight) }
     }
 
-    pub fn monospaced(size: f64, weight: NSFontWeight) -> Self {
+    pub fn monospaced(size: f64, weight: FontWeight) -> Self {
         Self { design: FontDesign::Monospaced, ..Self::system(size, weight) }
     }
 

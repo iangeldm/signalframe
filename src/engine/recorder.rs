@@ -358,7 +358,7 @@ struct MovieIndex {
     hevc: bool,
     video_config: Vec<u8>,
     /// Configuraciones del códec que llegaron con la grabación en marcha (al
-    /// recrearse la sesión de VideoToolbox puede cambiar su SPS/PPS) y la
+    /// recrearse la sesión de Media Foundation puede cambiar su SPS/PPS) y la
     /// muestra desde la que valen. Cada una es otra descripción en `stsd`: sin
     /// ellas, lo grabado después se decodificaría con la anterior.
     later_configs: Vec<(u32, Vec<u8>)>,
@@ -1107,7 +1107,7 @@ mod tests {
         assert!(bytes.windows(a.len()).any(|w| w == a) && bytes.windows(b.len()).any(|w| w == b));
     }
 
-    /// Con VideoToolbox de verdad: dos sesiones con perfiles distintos (otro
+    /// Con Media Foundation de verdad: dos sesiones con perfiles distintos (otro
     /// SPS) en el mismo MP4. `SIGNALFRAME_MP4_OUT` guarda el archivo para
     /// decodificarlo (p. ej. `ffmpeg -v error -i ARCHIVO -f null -`).
     #[test]
@@ -1116,8 +1116,8 @@ mod tests {
         use crate::config::{EncoderKind, H264Profile, RateControl};
         use crate::engine::sys::{BufferPool, ColorMatrix};
         use crate::engine::video_encoder::{VideoEncoder, VideoEncoderConfig};
-        use platform::cv::kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
-        let pool = BufferPool::new(320, 180, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, ColorMatrix::Bt709).unwrap();
+        use platform::buffer::PIXEL_NV12_VIDEO;
+        let pool = BufferPool::new(320, 180, PIXEL_NV12_VIDEO, ColorMatrix::Bt709).unwrap();
         let frame = pool.next().unwrap();
         let mut packets = Vec::new();
         for (profile, from) in [(H264Profile::Main, 0u64), (H264Profile::High, 30)] {

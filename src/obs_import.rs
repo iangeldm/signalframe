@@ -87,9 +87,9 @@ impl Machine for System {
 }
 
 fn system_displays() -> Vec<ObsDisplay> {
-    platform::cg::displays()
+    platform::draw::displays()
         .into_iter()
-        .map(|d| ObsDisplay { id: d.id, uuid: platform::cg::display_uuid(d.id), pixels: (d.width, d.height) })
+        .map(|d| ObsDisplay { id: d.id, uuid: platform::draw::display_uuid(d.id), pixels: (d.width, d.height) })
         .collect()
 }
 
@@ -977,11 +977,10 @@ impl Importer<'_> {
                 out.locked = item_value["locked"].as_bool().unwrap_or(false);
                 scene.sources.push(out);
             }
-            if has_mic {
-                if let Some((_, count)) = mic.as_mut() {
+            if has_mic
+                && let Some((_, count)) = mic.as_mut() {
                     *count += 1;
                 }
-            }
             if Some(scene_name) == active {
                 active_id = Some(scene.id);
             }

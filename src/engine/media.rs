@@ -1,13 +1,13 @@
-//! Fuente de vídeo: decodifica un archivo con AVAssetReader (VideoToolbox por
+//! Fuente de vídeo: decodifica un archivo con AVAssetReader (Media Foundation por
 //! hardware) en su propio hilo y publica cada fotograma a su hora. El audio
 //! entra en el mezclador como una entrada más, al mismo reloj que la imagen.
 
 use super::audio::{AudioInput, BLOCK_FRAMES, SAMPLE_RATE};
 use super::capture::FrameSlot;
 use platform::autoreleasepool;
-use platform::cm::CMSampleBuffer;
+use platform::media::SampleBuffer;
 use platform::av::{Asset, Reader};
-use platform::cm::{SampleBufferExt, seconds};
+use platform::media::{SampleBufferExt, seconds};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -217,7 +217,7 @@ fn open(asset: &Asset, start: Duration, with_video: bool) -> Option<Pass> {
 }
 
 /// Segundos de presentación de una muestra (0 si no lo trae o está dañado).
-fn pts(sample: &CMSampleBuffer) -> Duration {
+fn pts(sample: &SampleBuffer) -> Duration {
     let secs = seconds(sample.pts());
     let valid = secs.is_finite() && (0.0..MAX_DURATION_SECS).contains(&secs);
     Duration::from_secs_f64(if valid { secs } else { 0.0 })
@@ -225,7 +225,7 @@ fn pts(sample: &CMSampleBuffer) -> Duration {
 
 /// PCM float32 intercalado de una muestra de audio, en `data` (se reutiliza
 /// su memoria de una muestra a la siguiente).
-fn pcm_into(sample: &CMSampleBuffer, data: &mut Vec<f32>) {
+fn pcm_into(sample: &SampleBuffer, data: &mut Vec<f32>) {
     sample.copy_f32(data);
 }
 

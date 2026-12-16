@@ -16,7 +16,7 @@
 //! concreto (se rehace si cambia el del frame). Con formas dinámicas tardaba
 //! casi el triple, casi todo en la CPU.
 
-use crate::cv::{BufferPool, ColorMatrix, PixelBuffer, kCVPixelFormatType_32BGRA, kCVPixelFormatType_OneComponent8};
+use crate::buffer::{BufferPool, ColorMatrix, PixelBuffer, PIXEL_BGRA, PIXEL_GRAY8};
 use ort::memory::{AllocationDevice, AllocatorType, MemoryInfo, MemoryType};
 use ort::session::{IoBinding, Session};
 use ort::value::Tensor;
@@ -211,7 +211,7 @@ impl PersonSegmenter {
         if alpha.len() != (w * h) as usize {
             return Err(format!("alfa de {} valores para {w}×{h}", alpha.len()));
         }
-        Ok(PixelBuffer::from_bytes(w as usize, h as usize, kCVPixelFormatType_OneComponent8, ColorMatrix::Bt709, alpha))
+        Ok(PixelBuffer::from_bytes(w as usize, h as usize, PIXEL_GRAY8, ColorMatrix::Bt709, alpha))
     }
 }
 
@@ -236,7 +236,7 @@ fn small_rgb(state: &mut State, frame: &PixelBuffer) -> Option<Vec<f32>> {
     {
         for y in 0..h as usize {
             let row = plane.row(y, w as usize * 4);
-            for (x, px) in row.chunks_exact(4).enumerate() {
+            for (x, px) in row.as_chunks::<4>().0.iter().enumerate() {
                 let i = y * w as usize + x;
                 out[i] = f32::from(px[2]) / 255.0;
                 out[n + i] = f32::from(px[1]) / 255.0;
@@ -245,7 +245,7 @@ fn small_rgb(state: &mut State, frame: &PixelBuffer) -> Option<Vec<f32>> {
         }
         return Some(out);
     }
-    let (fw, fh, rgba) = crate::ci::to_rgba(frame)?;
+    let (fw, fh, rgba) = crate::picture::to_rgba(frame)?;
     for y in 0..h {
         let sy = ((y * fh) / h).min(fh - 1);
         for x in 0..w {
@@ -265,7 +265,7 @@ fn scale_on_gpu(state: &mut State, frame: &PixelBuffer) -> Option<PixelBuffer> {
     let (device, source) = frame.d3d()?;
     if state.scaler.is_none() {
         let scaler = crate::gfx::Scaler::new(device, state.frame, state.input)?;
-        let pool = BufferPool::new(state.input.0, state.input.1, kCVPixelFormatType_32BGRA, ColorMatrix::Bt709)?;
+        let pool = BufferPool::new(state.input.0, state.input.1, PIXEL_BGRA, ColorMatrix::Bt709)?;
         state.scaler = Some((scaler, pool));
     }
     let (scaler, pool) = state.scaler.as_ref()?;
@@ -300,7 +300,7 @@ mod tests {
     fn runs_frame_after_frame() {
         let (w, h) = (1280usize, 720usize);
         let bgra = (0..w * h).flat_map(|i| [(i % 251) as u8, (i % 241) as u8, (i % 239) as u8, 255]).collect();
-        let frame = PixelBuffer::from_bytes(w, h, kCVPixelFormatType_32BGRA, ColorMatrix::Bt709, bgra).unwrap();
+        let frame = PixelBuffer::from_bytes(w, h, PIXEL_BGRA, ColorMatrix::Bt709, bgra).unwrap();
         for fast in [false, true] {
             let segmenter = PersonSegmenter::new(fast);
             let start = std::time::Instant::now();

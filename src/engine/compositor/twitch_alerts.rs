@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::config::{TwitchAlert, TwitchAlertEvent, TwitchAlertStyle};
-use platform::consts::NSFontDescriptorSystemDesignMonospaced;
+use platform::keys::font_design_monospaced;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -163,9 +163,9 @@ fn alert_font(font: CountdownFont, size: f64, weight: f64) -> NSFont {
     let base = NSFont::system(size, weight);
     let design = match font {
         CountdownFont::System => return base,
-        CountdownFont::Mono => NSFontDescriptorSystemDesignMonospaced(),
-        CountdownFont::Rounded => NSFontDescriptorSystemDesignRounded(),
-        CountdownFont::Serif => NSFontDescriptorSystemDesignSerif(),
+        CountdownFont::Mono => font_design_monospaced(),
+        CountdownFont::Rounded => font_design_rounded(),
+        CountdownFont::Serif => font_design_serif(),
     };
     base.with_design(design)
 }
@@ -178,10 +178,10 @@ fn alert_card(alert: &TwitchAlert, style: &TwitchAlertStyle, max_width: f32) -> 
     let (pad_x, pad_y) = ((size * 0.7).round(), (size * 0.6).round());
     let avatar = (size * 1.9).round();
     let (beside, below) = ((size * 0.45).round(), (size * 0.4).round());
-    let name_font = alert_font(style.font, size, NSFontWeightBold());
-    let title_font = alert_font(style.font, size * 0.62, NSFontWeightSemibold());
+    let name_font = alert_font(style.font, size, font_weight_bold());
+    let title_font = alert_font(style.font, size * 0.62, font_weight_semibold());
     let text_size = size * 0.72;
-    let text_font = alert_font(style.font, text_size, NSFontWeightMedium());
+    let text_font = alert_font(style.font, text_size, font_weight_medium());
     let initial_font = NSFont::bold_system(size * 0.95);
     let name = text_block(alert.name.trim(), &name_font, style.rgb)?;
     let icon = match alert.event {
@@ -202,14 +202,14 @@ fn alert_card(alert: &TwitchAlert, style: &TwitchAlertStyle, max_width: f32) -> 
     let spacing = if lines.is_empty() { 0.0 } else { below };
     let (w, h) = ((header_w.max(lines_w) + pad_x * 2.0).ceil(), (header_h + spacing + lines_h + pad_y * 2.0).ceil());
     // Se coloca de arriba abajo; el origen de la tarjeta está abajo.
-    let at = |x: f64, top: f64, height: f64| CGPoint::new(x, h - top - height);
+    let at = |x: f64, top: f64, height: f64| DrawPoint::new(x, h - top - height);
     let alpha = style.bg_opacity.clamp(0.0, 1.0) as f64;
     let mut fills = vec![Fill::whole((w, h), style.bg_rgb, alpha, size * CHAT_RADIUS)];
     let (mut texts, mut images) = (Vec::new(), Vec::new());
     let circle_top = pad_y + ((header_h - avatar) / 2.0).round();
-    let circle = CGRect::new(at(pad_x, circle_top, avatar), CGSize::new(avatar, avatar));
+    let circle = DrawRect::new(at(pad_x, circle_top, avatar), DrawSize::new(avatar, avatar));
     fills.push(Fill { rect: circle, rgb: alert.color, alpha: 1.0, radius: avatar / 2.0 });
-    if let Some(image) = alert.avatar.as_deref().and_then(platform::cg::decode_image) {
+    if let Some(image) = alert.avatar.as_deref().and_then(platform::draw::decode_image) {
         images.push(CardImage { image, rect: circle, radius: avatar / 2.0 });
     } else if let Some(letter) = chat_initial(&alert.name).and_then(|c| text_block(&c, &initial_font, CHAT_BACKGROUND)) {
         let (lw, lh) = dims(&letter);

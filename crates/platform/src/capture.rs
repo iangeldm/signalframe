@@ -2,15 +2,15 @@
 //! (WASAPI en bucle), micrófonos (WASAPI) y cámaras (Media Foundation).
 //!
 //! La API es la de la versión de macOS (ScreenCaptureKit + AVFoundation): las
-//! muestras llegan a un `SampleHandler` como `CMSampleBuffer`.
+//! muestras llegan a un `SampleHandler` como `SampleBuffer`.
 
-use crate::cm::{CMClock, CMSampleBuffer, CMTime};
+use crate::media::{HostClock, SampleBuffer, MediaTime};
 use std::sync::Arc;
 
 /// Recibe las muestras de una captura (en un hilo de la captura).
 pub trait SampleHandler: Send + Sync + 'static {
-    fn video(&self, sample: &CMSampleBuffer, clock: Option<&CMClock>);
-    fn audio(&self, sample: &CMSampleBuffer, clock: Option<&CMClock>);
+    fn video(&self, sample: &SampleBuffer, clock: Option<&HostClock>);
+    fn audio(&self, sample: &SampleBuffer, clock: Option<&HostClock>);
 }
 
 // ---------- Pantallas y ventanas ----------
@@ -52,7 +52,7 @@ impl Shareable {
 
     fn now() -> Self {
         let displays =
-            crate::cg::displays().into_iter().map(|d| Display { id: d.id, width: d.width, height: d.height }).collect();
+            crate::draw::displays().into_iter().map(|d| Display { id: d.id, width: d.width, height: d.height }).collect();
         Self { displays, windows: crate::capture_win::windows() }
     }
 }
@@ -81,7 +81,7 @@ pub struct StreamOptions {
     /// Tamaño del lienzo: la captura nunca es mayor.
     pub canvas: (f64, f64),
     /// Intervalo mínimo entre frames.
-    pub interval: CMTime,
+    pub interval: MediaTime,
     /// Frames por segundo cuando se usan los frames.
     pub max_fps: u32,
     pub pixel_format: u32,
@@ -138,7 +138,7 @@ impl ScreenStream {
     }
 
     /// Cambia el intervalo mínimo entre frames sin reiniciar la captura.
-    pub fn set_frame_interval(&self, interval: CMTime) {
+    pub fn set_frame_interval(&self, interval: MediaTime) {
         self.inner.set_frame_interval(interval);
     }
 }

@@ -22,6 +22,7 @@ pub enum Renderer {
 pub enum Thermal {
     #[default]
     Nominal,
+    #[allow(dead_code, reason = "Windows no avisa de este nivel")]
     Fair,
     Serious,
     Critical,
@@ -92,7 +93,7 @@ impl GpuSampler {
 /// Uso del motor 3D de la GPU (contadores «GPU Engine» de Windows).
 /// Con varias GPU se queda con la del compositor; si no la encuentra, la más usada.
 fn device_utilization(luid: Option<u64>) -> Option<f32> {
-    platform::iokit::accelerator_utilization(luid)
+    platform::gpu_usage::accelerator_utilization(luid)
 }
 
 // ---------- Diagnóstico ----------
@@ -261,7 +262,7 @@ pub fn diagnose(
             action: Some(Fix::OpenVideoSettings),
         });
     }
-    out.sort_by(|a, b| b.level.cmp(&a.level));
+    out.sort_by_key(|f| std::cmp::Reverse(f.level));
     out
 }
 

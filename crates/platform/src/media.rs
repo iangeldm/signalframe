@@ -1,17 +1,17 @@
-//! Tiempos y muestras de medios con la forma de CoreMedia (`CMTime`,
-//! `CMSampleBuffer`): lo que entregan la captura, el lector de archivos y el
+//! Tiempos y muestras de medios con la forma de CoreMedia (`MediaTime`,
+//! `SampleBuffer`): lo que entregan la captura, el lector de archivos y el
 //! codificador.
 
-use crate::cv::PixelBuffer;
+use crate::buffer::PixelBuffer;
 use std::sync::Arc;
 use std::time::Instant;
 
-/// Banderas de un `CMTime`.
+/// Banderas de un `MediaTime`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct CMTimeFlags(pub u32);
+pub struct TimeFlags(pub u32);
 
 #[allow(non_upper_case_globals)]
-impl CMTimeFlags {
+impl TimeFlags {
     pub const Valid: Self = Self(1);
     pub const HasBeenRounded: Self = Self(2);
     pub const PositiveInfinity: Self = Self(4);
@@ -23,7 +23,7 @@ impl CMTimeFlags {
     }
 }
 
-impl std::ops::BitOr for CMTimeFlags {
+impl std::ops::BitOr for TimeFlags {
     type Output = Self;
     fn bitor(self, rhs: Self) -> Self {
         Self(self.0 | rhs.0)
@@ -32,18 +32,18 @@ impl std::ops::BitOr for CMTimeFlags {
 
 /// Tiempo racional (`value / timescale` segundos).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct CMTime {
+pub struct MediaTime {
     pub value: i64,
     pub timescale: i32,
-    pub flags: CMTimeFlags,
+    pub flags: TimeFlags,
     pub epoch: i64,
 }
 
-impl CMTime {
-    pub const INVALID: Self = Self { value: 0, timescale: 0, flags: CMTimeFlags(0), epoch: 0 };
+impl MediaTime {
+    pub const INVALID: Self = Self { value: 0, timescale: 0, flags: TimeFlags(0), epoch: 0 };
 
     pub fn new(value: i64, timescale: i32) -> Self {
-        Self { value, timescale, flags: CMTimeFlags::Valid, epoch: 0 }
+        Self { value, timescale, flags: TimeFlags::Valid, epoch: 0 }
     }
 
     /// En unidades de 100 ns (las de Media Foundation).
@@ -57,13 +57,13 @@ impl CMTime {
     }
 }
 
-/// `CMTimeGetSeconds`: NaN si no es válido o es indefinido, ±∞ en los infinitos.
-pub fn seconds(t: CMTime) -> f64 {
-    if !t.flags.contains(CMTimeFlags::Valid) || t.flags.contains(CMTimeFlags::Indefinite) {
+/// `time_seconds`: NaN si no es válido o es indefinido, ±∞ en los infinitos.
+pub fn seconds(t: MediaTime) -> f64 {
+    if !t.flags.contains(TimeFlags::Valid) || t.flags.contains(TimeFlags::Indefinite) {
         f64::NAN
-    } else if t.flags.contains(CMTimeFlags::PositiveInfinity) {
+    } else if t.flags.contains(TimeFlags::PositiveInfinity) {
         f64::INFINITY
-    } else if t.flags.contains(CMTimeFlags::NegativeInfinity) {
+    } else if t.flags.contains(TimeFlags::NegativeInfinity) {
         f64::NEG_INFINITY
     } else if t.timescale == 0 {
         f64::NAN
@@ -73,14 +73,14 @@ pub fn seconds(t: CMTime) -> f64 {
 }
 
 /// Reloj de una muestra: el instante del reloj del sistema que corresponde a
-/// su tiempo cero (`CMClock` de la versión de macOS).
+/// su tiempo cero (`HostClock` de la versión de macOS).
 #[derive(Clone, Copy, Debug)]
-pub struct CMClock {
+pub struct HostClock {
     pub origin: Instant,
 }
 
 /// Segundos que han pasado desde `time` (en el reloj `clock`) según el reloj del sistema.
-pub fn host_age_secs(time: CMTime, clock: &CMClock) -> f64 {
+pub fn host_age_secs(time: MediaTime, clock: &HostClock) -> f64 {
     let at = seconds(time);
     if !at.is_finite() {
         return f64::NAN;
@@ -126,30 +126,30 @@ pub enum SampleData {
 
 /// Muestra de medios: imagen, audio o vídeo comprimido con sus tiempos.
 #[derive(Clone, Debug)]
-pub struct CMSampleBuffer {
-    pub pts: CMTime,
-    pub dts: CMTime,
-    pub duration: CMTime,
+pub struct SampleBuffer {
+    pub pts: MediaTime,
+    pub dts: MediaTime,
+    pub duration: MediaTime,
     pub data: SampleData,
 }
 
-impl CMSampleBuffer {
-    pub fn image(buffer: PixelBuffer, pts: CMTime, duration: CMTime) -> Self {
-        Self { pts, dts: CMTime::INVALID, duration, data: SampleData::Image(buffer) }
+impl SampleBuffer {
+    pub fn image(buffer: PixelBuffer, pts: MediaTime, duration: MediaTime) -> Self {
+        Self { pts, dts: MediaTime::INVALID, duration, data: SampleData::Image(buffer) }
     }
 
-    pub fn audio(samples: Arc<[f32]>, channels: usize, rate: u32, pts: CMTime) -> Self {
+    pub fn audio(samples: Arc<[f32]>, channels: usize, rate: u32, pts: MediaTime) -> Self {
         let frames = samples.len() / channels.max(1);
-        let duration = CMTime::new(frames as i64, rate.max(1) as i32);
-        Self { pts, dts: CMTime::INVALID, duration, data: SampleData::Audio { samples, channels, rate } }
+        let duration = MediaTime::new(frames as i64, rate.max(1) as i32);
+        Self { pts, dts: MediaTime::INVALID, duration, data: SampleData::Audio { samples, channels, rate } }
     }
 }
 
-/// Lectura de `CMSampleBuffer` (mismos métodos que en la versión de macOS).
+/// Lectura de `SampleBuffer` (mismos métodos que en la versión de macOS).
 pub trait SampleBufferExt {
-    fn pts(&self) -> CMTime;
-    fn dts(&self) -> CMTime;
-    fn duration_time(&self) -> CMTime;
+    fn pts(&self) -> MediaTime;
+    fn dts(&self) -> MediaTime;
+    fn duration_time(&self) -> MediaTime;
     fn sample_count(&self) -> usize;
     fn image(&self) -> Option<PixelBuffer>;
     fn data_len(&self) -> usize;
@@ -160,16 +160,16 @@ pub trait SampleBufferExt {
     fn audio_pcm<R>(&self, f: impl FnOnce(AudioPcm<'_>) -> R) -> Result<Option<R>, AudioReadError>;
 }
 
-impl SampleBufferExt for CMSampleBuffer {
-    fn pts(&self) -> CMTime {
+impl SampleBufferExt for SampleBuffer {
+    fn pts(&self) -> MediaTime {
         self.pts
     }
 
-    fn dts(&self) -> CMTime {
+    fn dts(&self) -> MediaTime {
         self.dts
     }
 
-    fn duration_time(&self) -> CMTime {
+    fn duration_time(&self) -> MediaTime {
         self.duration
     }
 

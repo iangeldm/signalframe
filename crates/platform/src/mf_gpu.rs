@@ -11,7 +11,7 @@
 //! Los vídeos grabados en vertical (`MF_MT_VIDEO_ROTATION`) se giran con el
 //! procesador de vídeo de la GPU.
 
-use crate::cv::{BufferPool, ColorMatrix, PixelBuffer, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange};
+use crate::buffer::{BufferPool, ColorMatrix, PixelBuffer, PIXEL_NV12_VIDEO};
 use crate::gfx::{Device, Scaler};
 use windows::Win32::Graphics::Direct3D11::{D3D11_BOX, ID3D11Texture2D};
 use windows::Win32::Media::MediaFoundation::*;
@@ -81,7 +81,7 @@ impl GpuFrames {
             (texture?, dxgi.GetSubresourceIndex().ok()?)
         };
         if self.pool.as_ref().is_none_or(|p| (p.width, p.height) != (w, h)) {
-            self.pool = BufferPool::new(w, h, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, ColorMatrix::Bt709);
+            self.pool = BufferPool::new(w, h, PIXEL_NV12_VIDEO, ColorMatrix::Bt709);
             self.rotate = None;
         }
         let out = self.pool.as_ref()?.next()?;

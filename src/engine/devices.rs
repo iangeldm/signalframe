@@ -4,13 +4,13 @@
 use super::audio::{AudioInput, SAMPLE_RATE};
 use super::capture::FrameSlot;
 use crate::config::VideoSettings;
-use platform::cm::{CMClock, CMSampleBuffer, CMTime, CMTimeFlags};
-use platform::cv::{kCVPixelFormatType_32BGRA, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange};
+use platform::media::{HostClock, SampleBuffer, MediaTime, TimeFlags};
+use platform::buffer::{PIXEL_BGRA, PIXEL_NV12_VIDEO};
 use parking_lot::Mutex;
 use platform::capture::{
     CaptureSession, Permission, SampleHandler, ScreenStream, Shareable, StreamOptions, StreamTarget,
 };
-use platform::cm::{AudioPcm, Pcm, SampleBufferExt, host_age_secs, seconds};
+use platform::media::{AudioPcm, Pcm, SampleBufferExt, host_age_secs, seconds};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -46,7 +46,7 @@ fn take_fault(name: &str, once: &AtomicBool) -> Option<Duration> {
 /// Margen compartido para absorber variaciones en la entrega de ambas pistas.
 const CAPTURE_PLAYOUT: Duration = Duration::from_millis(50);
 
-fn capture_presentation(sample: &CMSampleBuffer, clock: Option<&CMClock>) -> Instant {
+fn capture_presentation(sample: &SampleBuffer, clock: Option<&HostClock>) -> Instant {
     let now = Instant::now();
     let duration = seconds(sample.duration_time());
     let duration = if (0.0..1.0).contains(&duration) { Duration::from_secs_f64(duration) } else { Duration::ZERO };
@@ -137,7 +137,7 @@ struct ScreenHealth {
 }
 
 impl ScreenHealth {
-    fn check_audio(&self, sample: &CMSampleBuffer) {
+    fn check_audio(&self, sample: &SampleBuffer) {
         let _ = sample.audio_pcm(|pcm| {
             let Pcm::F32Planar(left, right) = pcm.data else { return };
             if left.iter().chain(right).any(|s| *s != 0.0) {
@@ -178,7 +178,7 @@ impl Sink {
 }
 
 impl SampleHandler for Sink {
-    fn video(&self, sample: &CMSampleBuffer, clock: Option<&CMClock>) {
+    fn video(&self, sample: &SampleBuffer, clock: Option<&HostClock>) {
         let Some(slot) = &self.slot else { return };
         if self.stalled() {
             return;
@@ -204,7 +204,7 @@ impl SampleHandler for Sink {
         }
     }
 
-    fn audio(&self, sample: &CMSampleBuffer, clock: Option<&CMClock>) {
+    fn audio(&self, sample: &SampleBuffer, clock: Option<&HostClock>) {
         if self.stalled() {
             return;
         }
@@ -233,9 +233,9 @@ fn warn_audio_once(status: i32, needed: usize) {
     }
 }
 
-/// Convierte un CMSampleBuffer PCM (float32 o int16, intercalado o planar) y lo
+/// Convierte un SampleBuffer PCM (float32 o int16, intercalado o planar) y lo
 /// envía al mezclador.
-fn push_audio_sample(sample: &CMSampleBuffer, input: &AudioInput, at: Instant) {
+fn push_audio_sample(sample: &SampleBuffer, input: &AudioInput, at: Instant) {
     let pushed = sample.audio_pcm(|AudioPcm { frames, rate, data }| {
         let same_rate = rate == SAMPLE_RATE || rate == 0;
         match data {
@@ -345,7 +345,7 @@ pub fn list_shareable() -> ShareableContent {
             for display in content.displays() {
                 out.displays.push(DisplayInfo {
                     id: display.id,
-                    uuid: platform::cg::display_uuid(display.id),
+                    uuid: platform::draw::display_uuid(display.id),
                     width: display.width,
                     height: display.height,
                 });
@@ -378,12 +378,12 @@ pub fn list_shareable() -> ShareableContent {
 /// Nombre que Windows da a cada pantalla («Pantalla integrada», «DELL U2723QE»…)
 /// por identificador.
 pub fn display_names() -> HashMap<u32, String> {
-    platform::cg::display_names()
+    platform::draw::display_names()
 }
 
 /// Pantalla principal (la de la barra de tareas).
 pub fn main_display_id() -> u32 {
-    platform::cg::main_display().unwrap_or(0)
+    platform::draw::main_display().unwrap_or(0)
 }
 
 fn to_info(device: platform::capture::Device) -> DeviceInfo {
@@ -434,7 +434,7 @@ impl ScreenTarget {
         Some(match self {
             ScreenTarget::Display { display, cursor } => {
                 let ids = content.displays().into_iter().map(|d| d.id);
-                StreamTarget::Display { id: display.resolve(ids, platform::cg::display_uuid)?, cursor: *cursor }
+                StreamTarget::Display { id: display.resolve(ids, platform::draw::display_uuid)?, cursor: *cursor }
             }
             ScreenTarget::Window(id) => StreamTarget::Window(*id),
             ScreenTarget::SystemAudio => StreamTarget::SystemAudio,
@@ -448,7 +448,7 @@ fn build_stream(
     slot: Option<Arc<FrameSlot>>,
     audio: Option<Arc<AudioInput>>,
     canvas: (f64, f64),
-    (interval, max_fps): (CMTime, u32),
+    (interval, max_fps): (MediaTime, u32),
     cancelled: Arc<AtomicBool>,
     health: Arc<ScreenHealth>,
     stall_at: Option<Instant>,
@@ -461,9 +461,9 @@ fn build_stream(
         // BGRA 4:4:4 evita un doble submuestreo 4:2:0 (pantalla → NV12 → compositor → NV12)
         // que difumina el texto y los bordes de color de las ventanas.
         pixel_format: if audio_only {
-            kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+            PIXEL_NV12_VIDEO
         } else {
-            kCVPixelFormatType_32BGRA
+            PIXEL_BGRA
         },
         audio_rate: audio.is_some().then_some(SAMPLE_RATE),
         // Nunca otra pantalla en lugar de la elegida: podría enseñar en directo
@@ -488,8 +488,8 @@ fn screen_cadence_tracks_each_scene_without_exceeding_the_canvas_rate() {
     assert_eq!(screen_fps(3, true, true), 3);
 }
 
-fn frame_interval(fps: u32) -> CMTime {
-    CMTime { value: 1, timescale: fps.max(1) as i32, flags: CMTimeFlags::Valid, epoch: 0 }
+fn frame_interval(fps: u32) -> MediaTime {
+    MediaTime { value: 1, timescale: fps.max(1) as i32, flags: TimeFlags::Valid, epoch: 0 }
 }
 
 /// Sin ninguna llamada de Windows.Graphics.Capture (ni siquiera sin imagen) durante
@@ -765,7 +765,7 @@ impl AvCapture {
                         video,
                         canvas,
                         device_id.as_deref(),
-                        kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                        PIXEL_NV12_VIDEO,
                         SAMPLE_RATE,
                         sink,
                         debug_capture(),

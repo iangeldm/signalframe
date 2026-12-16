@@ -1,9 +1,9 @@
 //! Lectura de archivos de vídeo y audio (el `AVAssetReader` de la versión de
 //! macOS) con el `IMFSourceReader` de Media Foundation.
 
-use crate::cg::{CGAffineTransform, CGSize};
-use crate::cm::{CMSampleBuffer, CMTime};
-use crate::cv::{ColorMatrix, PixelBuffer, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange};
+use crate::draw::{Affine, DrawSize};
+use crate::media::{SampleBuffer, MediaTime};
+use crate::buffer::{ColorMatrix, PixelBuffer, PIXEL_NV12_VIDEO};
 use crate::mf_gpu::GpuFrames;
 use parking_lot::Mutex;
 use std::sync::Arc;
@@ -106,7 +106,7 @@ impl Asset {
     }
 
     /// Tamaño natural y transformación (giro) de la primera pista de vídeo.
-    pub fn video_geometry(&self) -> Option<(CGSize, CGAffineTransform)> {
+    pub fn video_geometry(&self) -> Option<(DrawSize, Affine)> {
         let kind = self.stream_type(FIRST_VIDEO_STREAM)?;
         // SAFETY: tipo de medio válido; sólo lee atributos.
         let (w, h, rotation) = unsafe {
@@ -114,12 +114,12 @@ impl Asset {
             (w, h, kind.GetUINT32(&MF_MT_VIDEO_ROTATION).unwrap_or(0))
         };
         let transform = match rotation {
-            90 => CGAffineTransform { a: 0.0, b: 1.0, c: -1.0, d: 0.0, tx: h as f64, ty: 0.0 },
-            180 => CGAffineTransform { a: -1.0, b: 0.0, c: 0.0, d: -1.0, tx: w as f64, ty: h as f64 },
-            270 => CGAffineTransform { a: 0.0, b: -1.0, c: 1.0, d: 0.0, tx: 0.0, ty: w as f64 },
-            _ => CGAffineTransform::IDENTITY,
+            90 => Affine { a: 0.0, b: 1.0, c: -1.0, d: 0.0, tx: h as f64, ty: 0.0 },
+            180 => Affine { a: -1.0, b: 0.0, c: 0.0, d: -1.0, tx: w as f64, ty: h as f64 },
+            270 => Affine { a: 0.0, b: -1.0, c: 1.0, d: 0.0, tx: 0.0, ty: w as f64 },
+            _ => Affine::IDENTITY,
         };
-        Some((CGSize::new(w as f64, h as f64), transform))
+        Some((DrawSize::new(w as f64, h as f64), transform))
     }
 
     /// Lector desde `start`, con imagen sólo si `with_video` y con el audio en
@@ -254,14 +254,14 @@ impl Reader {
     }
 
     /// Siguiente fotograma (`None` al acabar o sin vídeo).
-    pub fn next_video(&self) -> Option<CMSampleBuffer> {
+    pub fn next_video(&self) -> Option<SampleBuffer> {
         let (w, h, stride) = self.video?;
         let (sample, ts) = self.read(FIRST_VIDEO_STREAM)?;
         // SAFETY: muestra válida.
         let duration = unsafe { sample.GetSampleDuration() }.unwrap_or(0);
         let mut gpu = self.gpu.lock();
         if let Some(frame) = gpu.as_mut().and_then(|gpu| gpu.frame(&sample, w as u32, h as u32)) {
-            return Some(CMSampleBuffer::image(frame, CMTime::from_hns(ts), CMTime::from_hns(duration)));
+            return Some(SampleBuffer::image(frame, MediaTime::from_hns(ts), MediaTime::from_hns(duration)));
         }
         // SAFETY: muestra válida; el búfer se bloquea y desbloquea en pareja.
         let data = unsafe {
@@ -287,16 +287,16 @@ impl Reader {
         };
         let (w, h) = (w & !1, h & !1);
         let data = if data.len() == w * h * 3 / 2 { data } else { data[..w * h * 3 / 2].to_vec() };
-        let frame = PixelBuffer::from_bytes(w, h, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, ColorMatrix::Bt709, data)?;
+        let frame = PixelBuffer::from_bytes(w, h, PIXEL_NV12_VIDEO, ColorMatrix::Bt709, data)?;
         let frame = match gpu.as_mut() {
             Some(gpu) => gpu.rotated(frame)?,
             None => frame,
         };
-        Some(CMSampleBuffer::image(frame, CMTime::from_hns(ts), CMTime::from_hns(duration)))
+        Some(SampleBuffer::image(frame, MediaTime::from_hns(ts), MediaTime::from_hns(duration)))
     }
 
     /// Siguiente bloque de audio (`None` al acabar o sin audio).
-    pub fn next_audio(&self) -> Option<CMSampleBuffer> {
+    pub fn next_audio(&self) -> Option<SampleBuffer> {
         let (rate, channels) = self.audio?;
         let (sample, ts) = self.read(FIRST_AUDIO_STREAM)?;
         // SAFETY: muestra válida; el búfer se bloquea y desbloquea en pareja.
@@ -309,7 +309,7 @@ impl Reader {
             let _ = buffer.Unlock();
             data.into()
         };
-        Some(CMSampleBuffer::audio(samples, channels, rate, CMTime::from_hns(ts)))
+        Some(SampleBuffer::audio(samples, channels, rate, MediaTime::from_hns(ts)))
     }
 
     /// Termina la pasada y devuelve el error si falló.
@@ -321,7 +321,7 @@ impl Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cm::SampleBufferExt;
+    use crate::media::SampleBufferExt;
 
     /// Vídeo de móvil en vertical: guardado apaisado (1280×720) con giro de
     /// 90° en los metadatos y una franja roja arriba de la imagen vertical.

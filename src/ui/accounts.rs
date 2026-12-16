@@ -86,7 +86,7 @@ pub(super) fn on_click<T: 'static>(
     f: fn(&mut T, &mut Context<T>),
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     let entity = entity.clone();
-    move |_, _, cx| entity.update(cx, |t, cx| f(t, cx))
+    move |_, _, cx| entity.update(cx, f)
 }
 
 /// Estado de la cuenta conectada: punto de color, título y detalle. Cada

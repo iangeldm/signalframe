@@ -188,7 +188,7 @@ impl LivePanel {
         self.tags.update(cx, |s, cx| s.set_value(info.tags.join(", "), window, cx));
         self.language = if info.broadcaster_language.is_empty() { "other".into() } else { info.broadcaster_language };
         self.category_pick =
-            (!info.game_id.is_empty()).then(|| api::Category { id: info.game_id, name: info.game_name });
+            (!info.game_id.is_empty()).then_some(api::Category { id: info.game_id, name: info.game_name });
         self.results.clear();
         self.searching = false;
         self.form_error = None;

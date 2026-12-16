@@ -3,18 +3,18 @@
 //!
 //! El motor la configura igual que antes, con propiedades (`set`) cuyas claves
 //! son las de VideoToolbox; aquí se traducen a `ICodecAPI` al preparar la
-//! sesión. Las muestras codificadas llegan al callback como `CMSampleBuffer`
+//! sesión. Las muestras codificadas llegan al callback como `SampleBuffer`
 //! en formato AVCC con su átomo `avcC`/`hvcC`.
 
-use crate::cf::{CFDictionary, CFRetained, CFString, CFType};
-use crate::cm::{CMSampleBuffer, CMTime};
-use crate::cv::PixelBuffer;
+use crate::props::{PropDict, Retained, PropKey, Prop};
+use crate::media::{SampleBuffer, MediaTime};
+use crate::buffer::PixelBuffer;
 
 /// Códecs (los códigos de cuatro letras de CoreMedia).
 #[allow(non_upper_case_globals)]
-pub const kCMVideoCodecType_H264: u32 = u32::from_be_bytes(*b"avc1");
+pub const CODEC_H264: u32 = u32::from_be_bytes(*b"avc1");
 #[allow(non_upper_case_globals)]
-pub const kCMVideoCodecType_HEVC: u32 = u32::from_be_bytes(*b"hvc1");
+pub const CODEC_HEVC: u32 = u32::from_be_bytes(*b"hvc1");
 
 /// La sesión ya no sirve (el controlador se reinició o el dispositivo se perdió).
 pub const INVALID_SESSION: i32 = -12903;
@@ -35,21 +35,21 @@ impl CompressionSession {
         width: i32,
         height: i32,
         codec: u32,
-        encoder_spec: Option<&CFDictionary>,
+        encoder_spec: Option<&PropDict>,
         source: Option<(u32, u32, u32)>,
-        on_output: impl Fn(Result<&CMSampleBuffer, i32>) + Send + Sync + 'static,
+        on_output: impl Fn(Result<&SampleBuffer, i32>) + Send + Sync + 'static,
     ) -> Result<Self, i32> {
         let inner = crate::mf_encoder::Encoder::new(width, height, codec, encoder_spec, source, Box::new(on_output))?;
         Ok(Self { inner })
     }
 
     /// Cambia una propiedad (`kVTCompressionPropertyKey_*`). Devuelve el estado.
-    pub fn set(&self, key: &CFString, value: &CFType) -> i32 {
+    pub fn set(&self, key: &PropKey, value: &Prop) -> i32 {
         self.inner.set(key.as_str(), value.value().clone())
     }
 
     /// Lee una propiedad.
-    pub fn get(&self, key: &CFString) -> Option<CFRetained<CFType>> {
+    pub fn get(&self, key: &PropKey) -> Option<Retained<Prop>> {
         self.inner.get(key.as_str())
     }
 
@@ -58,15 +58,15 @@ impl CompressionSession {
     }
 
     /// Envía un frame. Su resultado llega al callback.
-    pub fn encode(&self, frame: &PixelBuffer, pts: CMTime, duration: CMTime, options: Option<&CFDictionary>) -> i32 {
+    pub fn encode(&self, frame: &PixelBuffer, pts: MediaTime, duration: MediaTime, options: Option<&PropDict>) -> i32 {
         let force_key = options
-            .and_then(|o| o.bool(crate::consts::kVTEncodeFrameOptionKey_ForceKeyFrame()))
+            .and_then(|o| o.bool(crate::keys::option_force_key_frame()))
             .unwrap_or(false);
         self.inner.encode(frame, pts, duration, force_key, false)
     }
 
     /// Codifica un frame que no llega al callback y espera a que termine.
-    pub fn warm_up(&self, frame: &PixelBuffer, pts: CMTime, duration: CMTime) -> i32 {
+    pub fn warm_up(&self, frame: &PixelBuffer, pts: MediaTime, duration: MediaTime) -> i32 {
         let status = self.inner.encode(frame, pts, duration, false, true);
         if status != 0 {
             return status;
@@ -75,7 +75,7 @@ impl CompressionSession {
     }
 
     /// Espera a los frames pendientes.
-    pub fn complete(&self, _until: CMTime) -> i32 {
+    pub fn complete(&self, _until: MediaTime) -> i32 {
         self.inner.flush()
     }
 

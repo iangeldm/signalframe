@@ -8,7 +8,7 @@
 use super::*;
 use crate::config::{ChatBackground, ChatFeed, Platform};
 use crate::i18n::{is_english, tr};
-use platform::consts::NSFontDescriptorSystemDesignMonospaced;
+use platform::keys::font_design_monospaced;
 use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -339,7 +339,7 @@ fn stack(
         return None;
     }
     if pool.as_ref().is_none_or(|p| (p.width, p.height) != (width as u32, height as u32)) {
-        *pool = BufferPool::new(width as u32, height as u32, kCVPixelFormatType_32BGRA, ColorMatrix::Bt709);
+        *pool = BufferPool::new(width as u32, height as u32, PIXEL_BGRA, ColorMatrix::Bt709);
     }
     let mut buffer = pool.as_ref()?.next_mut()?;
     {
@@ -366,7 +366,7 @@ fn stack(
 
 /// Un mensaje: el logo de su plataforma, el nombre y el texto seguido, en líneas
 /// de como mucho `width` píxeles.
-fn message_card(message: &ChatMessage, style: &ChatFeed, width: f64, logo: Option<CGImage>) -> Option<Card> {
+fn message_card(message: &ChatMessage, style: &ChatFeed, width: f64, logo: Option<Picture>) -> Option<Card> {
     let chat = &message.content;
     let size = style.size as f64;
     // Un Super Chat lleva siempre su color.
@@ -387,9 +387,9 @@ fn message_card(message: &ChatMessage, style: &ChatFeed, width: f64, logo: Optio
     };
     let design = match style.font {
         CountdownFont::System => None,
-        CountdownFont::Mono => Some(NSFontDescriptorSystemDesignMonospaced()),
-        CountdownFont::Rounded => Some(NSFontDescriptorSystemDesignRounded()),
-        CountdownFont::Serif => Some(NSFontDescriptorSystemDesignSerif()),
+        CountdownFont::Mono => Some(font_design_monospaced()),
+        CountdownFont::Rounded => Some(font_design_rounded()),
+        CountdownFont::Serif => Some(font_design_serif()),
     };
     let (font, bold) = (LineFont::system(size, false, design)?, LineFont::system(size, true, design)?);
     let name = line_block(chat.name.trim(), &bold, name_rgb);
@@ -411,9 +411,9 @@ fn message_card(message: &ChatMessage, style: &ChatFeed, width: f64, logo: Optio
     let fills = fill.map(|(rgb, alpha)| Fill::whole((w, h), rgb, alpha, style.bg_radius as f64));
     let mut card = Card { size: (w, h), fills: fills.into_iter().collect(), images: Vec::new(), texts: Vec::new(), shadow };
     // Centrados en la primera línea.
-    let at = |x: f64, height: f64| CGPoint::new(pad_x + x, h - pad_y - ((first - height) / 2.0).round() - height);
+    let at = |x: f64, height: f64| DrawPoint::new(pad_x + x, h - pad_y - ((first - height) / 2.0).round() - height);
     if let Some(logo) = logo {
-        let area = CGRect::new(at(0.0, logo_size), CGSize::new(logo_size, logo_size));
+        let area = DrawRect::new(at(0.0, logo_size), DrawSize::new(logo_size, logo_size));
         card.images.push(CardImage::contained(logo, area));
     }
     card.texts.extend(name.map(|name| (name, at(name_x, name_h))));
@@ -423,10 +423,10 @@ fn message_card(message: &ChatMessage, style: &ChatFeed, width: f64, logo: Optio
 
 /// Los logos ya descodificados.
 #[derive(Default)]
-struct Logos(Vec<(Platform, Option<CGImage>)>);
+struct Logos(Vec<(Platform, Option<Picture>)>);
 
 impl Logos {
-    fn get(&mut self, platform: Platform) -> Option<CGImage> {
+    fn get(&mut self, platform: Platform) -> Option<Picture> {
         if let Some((_, logo)) = self.0.iter().find(|(p, _)| *p == platform) {
             return logo.clone();
         }
@@ -435,7 +435,7 @@ impl Logos {
             Platform::YouTube => include_bytes!("../../../resources/platforms/youtube.png"),
             _ => return None,
         };
-        let logo = platform::cg::decode_image(file);
+        let logo = platform::draw::decode_image(file);
         self.0.push((platform, logo.clone()));
         logo
     }
@@ -691,7 +691,7 @@ mod tests {
         for (name, preset) in ChatFeed::PRESETS {
             let style = ChatFeed::default().with_preset(preset);
             let column = platform::autoreleasepool(|_| build(style.clone(), (538, 648), &[], false, None, Vec::new(), None));
-            platform::ci::write_png(column.buffer.as_ref().unwrap(), &format!("{dir}/{name}.png")).unwrap();
+            platform::picture::write_png(column.buffer.as_ref().unwrap(), &format!("{dir}/{name}.png")).unwrap();
         }
         let style = ChatFeed::default();
         let text = "Este es un mensaje de longitud normal para medir cuánto cuesta prepararlo";

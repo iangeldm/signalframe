@@ -1,11 +1,11 @@
 //! Imágenes de archivo y PNG (lo que hacía CoreImage en la versión de macOS).
 
-use crate::cg::CGImage;
-use crate::cv::{PixelBuffer, kCVPixelFormatType_32BGRA, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange};
+use crate::draw::Picture;
+use crate::buffer::{PixelBuffer, PIXEL_BGRA, PIXEL_NV12_VIDEO};
 
 /// Imagen de un archivo (PNG, JPEG, WebP, BMP, GIF, TIFF…).
-pub fn load(path: &str) -> Option<CGImage> {
-    crate::cg::load_image(path)
+pub fn load(path: &str) -> Option<Picture> {
+    crate::draw::load_image(path)
 }
 
 /// Un frame (NV12, BGRA o R8) como RGBA sin premultiplicar.
@@ -14,7 +14,7 @@ pub fn to_rgba(frame: &PixelBuffer) -> Option<(u32, u32, Vec<u8>)> {
     let lock = frame.lock_read()?;
     let mut rgba = vec![0u8; w * h * 4];
     let format = frame.pixel_format();
-    if format == kCVPixelFormatType_32BGRA {
+    if format == PIXEL_BGRA {
         let plane = lock.plane(0)?;
         for y in 0..h {
             let row = plane.row(y, w * 4);
@@ -26,7 +26,7 @@ pub fn to_rgba(frame: &PixelBuffer) -> Option<(u32, u32, Vec<u8>)> {
         }
     } else if frame.is_planar() {
         let (luma, chroma) = (lock.plane(0)?, lock.plane(1)?);
-        let video = format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+        let video = format == PIXEL_NV12_VIDEO;
         let bt601 = frame.is_bt601();
         for y in 0..h {
             for x in 0..w {
@@ -62,7 +62,7 @@ pub fn to_rgba(frame: &PixelBuffer) -> Option<(u32, u32, Vec<u8>)> {
 /// Un frame como BGRA opaco o sin premultiplicar (lo que pinta la interfaz).
 pub fn to_bgra(frame: &PixelBuffer) -> Option<(u32, u32, Vec<u8>)> {
     let (w, h, mut data) = to_rgba(frame)?;
-    for px in data.chunks_exact_mut(4) {
+    for px in data.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
     }
     Some((w, h, data))

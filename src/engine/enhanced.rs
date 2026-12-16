@@ -316,8 +316,8 @@ fn plan(config: Config, user_key: &str, canvases: &[CanvasInfo]) -> Result<Plan>
     Ok(Plan { server: server.to_string(), key, tracks, warning })
 }
 
-/// Tipo de codificador que pide Twitch → el de VideoToolbox equivalente. Sólo los de
-/// VideoToolbox (o el códec a secas): un x264 no se puede cumplir por hardware.
+/// Tipo de codificador que pide Twitch → el de Media Foundation equivalente. Sólo los de
+/// Media Foundation (o el códec a secas): un x264 no se puede cumplir por hardware.
 fn encoder_kind(requested: &str) -> Option<EncoderKind> {
     let t = requested.to_ascii_lowercase();
     let codec = match t.strip_prefix("com.apple.videotoolbox.videoencoder.") {

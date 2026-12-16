@@ -105,7 +105,7 @@ pub fn run(args: &[String]) -> i32 {
         return 0;
     }
     if flag(args, "--display") {
-        // La pantalla pedida o la primera que ofrezca ScreenCaptureKit (puede no
+        // La pantalla pedida o la primera que ofrezca la captura (puede no
         // estar la principal: dormida o apagada).
         use crate::engine::devices;
         let display_id = arg_value(args, "--display-id").and_then(|id| id.parse().ok())
@@ -273,19 +273,18 @@ pub fn run(args: &[String]) -> i32 {
         config.destinations.last_mut().unwrap().enabled = false;
         println!("destino tardío: {}", dest.name);
     }
-    if !config.destinations.is_empty() {
-        if let Err(e) = engine.start_stream(&config) {
+    if !config.destinations.is_empty()
+        && let Err(e) = engine.start_stream(&config) {
             eprintln!("FALLO start_stream: {e:#}");
             return 1;
         }
-    }
     let resync = flag(args, "--resync");
     let transition = flag(args, "--transition");
     // Pérdida simulada del dispositivo de la GPU a los N segundos (recuperación tras un TDR).
     let lose_gpu_at: Option<u64> = arg_value(args, "--lose-gpu-at").and_then(|v| v.parse().ok());
     let start = std::time::Instant::now();
     for i in 0..secs {
-        if lose_gpu_at == Some(i as u64) && let Some(device) = platform::gfx::Device::shared() {
+        if lose_gpu_at == Some(i) && let Some(device) = platform::gfx::Device::shared() {
             println!("t={i}s − GPU perdida (simulado)");
             device.simulate_loss();
         }
@@ -393,7 +392,7 @@ fn save_png(frame: Option<crate::engine::sys::PixelBuffer>, path: &str) {
         eprintln!("sin frame para {path}");
         return;
     };
-    match platform::ci::write_png(&frame, path) {
+    match platform::picture::write_png(&frame, path) {
         Ok(()) => println!("PNG {path}"),
         Err(e) => eprintln!("no se pudo guardar {path}: {e}"),
     }

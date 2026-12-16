@@ -1,12 +1,12 @@
 //! Quitar el fondo de la cámara sin croma: un modelo de matting en la GPU
-//! (`platform::vision`) calcula una máscara de la persona para cada frame nuevo, que se suaviza en el tiempo
+//! (`platform::matting`) calcula una máscara de la persona para cada frame nuevo, que se suaviza en el tiempo
 //! donde la imagen está quieta. Sólo hay hilo (y consumo) mientras alguna fuente
 //! visible lo pide.
 
 use super::capture::{FrameSlot, MaskedSlot};
 use super::sys::{BufferPool, ColorMatrix, PixelBuffer};
-use platform::cv::{kCVPixelFormatType_32BGRA, kCVPixelFormatType_OneComponent8};
-use platform::vision::PersonSegmenter;
+use platform::buffer::{PIXEL_BGRA, PIXEL_GRAY8};
+use platform::matting::PersonSegmenter;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -138,7 +138,7 @@ impl Matte {
         }
 
         if self.pool.is_none() {
-            self.pool = BufferPool::new(w as u32, h as u32, kCVPixelFormatType_OneComponent8, ColorMatrix::Bt709);
+            self.pool = BufferPool::new(w as u32, h as u32, PIXEL_GRAY8, ColorMatrix::Bt709);
         }
         let mut target = self.pool.as_ref()?.next_mut()?;
         if let Some(mut lock) = target.lock()
@@ -201,7 +201,7 @@ fn sample_luma(frame: &PixelBuffer, w: usize, h: usize, out: &mut Vec<u8>, colum
     }
     out.resize(w * h, 0);
     let planar = frame.is_planar();
-    let bgra = frame.pixel_format() == kCVPixelFormatType_32BGRA;
+    let bgra = frame.pixel_format() == PIXEL_BGRA;
     let Some(lock) = frame.lock_read() else { return false };
     let Some(plane) = lock.plane(0) else { return false };
     let stride = plane.stride;
@@ -240,7 +240,7 @@ mod tests {
     #[ignore = "segmentación real con Vision"]
     fn vision_pauses_and_resumes_with_mask_demand() {
         let input = Arc::new(FrameSlot::default());
-        let pool = BufferPool::new(640, 360, kCVPixelFormatType_32BGRA, ColorMatrix::Bt709).unwrap();
+        let pool = BufferPool::new(640, 360, PIXEL_BGRA, ColorMatrix::Bt709).unwrap();
         let mut frame = pool.next_mut().unwrap();
         frame.lock().unwrap().plane_mut(0).unwrap().data.fill(255);
         let frame = frame.into_shared();
@@ -293,12 +293,12 @@ mod tests {
     /// La rejilla de luma da exactamente lo mismo que muestrear píxel a píxel.
     #[test]
     fn luma_grid_matches_per_pixel_sampling() {
-        use platform::cv::kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+        use platform::buffer::PIXEL_NV12_VIDEO;
         let mut columns = LumaColumns::default();
-        for format in [kCVPixelFormatType_32BGRA, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange] {
+        for format in [PIXEL_BGRA, PIXEL_NV12_VIDEO] {
             let (fw, fh) = (643, 361);
             let mut fresh = BufferPool::new(fw as u32, fh as u32, format, ColorMatrix::Bt709).unwrap().next_mut().unwrap();
-            let planar = format != kCVPixelFormatType_32BGRA;
+            let planar = format != PIXEL_BGRA;
             let (bytes, stride) = {
                 let mut lock = fresh.lock().unwrap();
                 let plane = lock.plane_mut(0).unwrap();

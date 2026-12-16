@@ -1,8 +1,8 @@
-//! Valores de propiedades con la forma de CoreFoundation (`CFNumber`,
-//! `CFBoolean`, `CFArray`, diccionarios con claves de texto).
+//! Valores de propiedades con la forma de CoreFoundation (`PropNumber`,
+//! `PropBool`, `PropArray`, diccionarios con claves de texto).
 //!
 //! El motor configura el codificador como una bolsa de propiedades (igual que
-//! con VideoToolbox); `vt::CompressionSession` las traduce a Media Foundation.
+//! con VideoToolbox); `encoder::CompressionSession` las traduce a Media Foundation.
 //! Son tipos de Rust puros: no hay nada de CoreFoundation en Windows.
 
 use parking_lot::Mutex;
@@ -22,11 +22,11 @@ pub enum Value {
     Dict(HashMap<&'static str, Value>),
 }
 
-/// Cualquier valor (como `CFTypeRef`).
+/// Cualquier valor (como `Prop`).
 #[derive(Clone, Debug, PartialEq)]
-pub struct CFType(pub Value);
+pub struct Prop(pub Value);
 
-impl CFType {
+impl Prop {
     /// El valor visto como `T` si es de ese tipo.
     pub fn downcast_ref<T: Downcast>(&self) -> Option<&T> {
         T::from_type(self)
@@ -36,21 +36,21 @@ impl CFType {
         &self.0
     }
 
-    pub fn retained(value: Value) -> CFRetained<CFType> {
-        CFRetained(Box::new(CFType(value)))
+    pub fn retained(value: Value) -> Retained<Prop> {
+        Retained(Box::new(Prop(value)))
     }
 }
 
-/// Tipos a los que se puede convertir un `CFType`.
+/// Tipos a los que se puede convertir un `Prop`.
 pub trait Downcast: Sized {
-    fn from_type(value: &CFType) -> Option<&Self>;
+    fn from_type(value: &Prop) -> Option<&Self>;
 }
 
 /// Valor retenido (en Windows, simplemente propio).
 #[derive(Clone, Debug, PartialEq)]
-pub struct CFRetained<T>(Box<T>);
+pub struct Retained<T>(Box<T>);
 
-impl<T> Deref for CFRetained<T> {
+impl<T> Deref for Retained<T> {
     type Target = T;
     fn deref(&self) -> &T {
         &self.0
@@ -61,43 +61,43 @@ macro_rules! wrapper {
     ($name:ident) => {
         #[derive(Clone, Debug, PartialEq)]
         #[repr(transparent)]
-        pub struct $name(CFType);
+        pub struct $name(Prop);
 
         impl Deref for $name {
-            type Target = CFType;
-            fn deref(&self) -> &CFType {
+            type Target = Prop;
+            fn deref(&self) -> &Prop {
                 &self.0
             }
         }
 
         impl $name {
-            fn wrap(value: &CFType) -> &Self {
-                // SAFETY: `repr(transparent)` sobre `CFType`: misma representación.
-                unsafe { &*(value as *const CFType as *const Self) }
+            fn wrap(value: &Prop) -> &Self {
+                // SAFETY: `repr(transparent)` sobre `Prop`: misma representación.
+                unsafe { &*(value as *const Prop as *const Self) }
             }
         }
     };
 }
 
-wrapper!(CFNumber);
-wrapper!(CFBoolean);
-wrapper!(CFString);
+wrapper!(PropNumber);
+wrapper!(PropBool);
+wrapper!(PropKey);
 
-impl CFNumber {
-    pub fn new_i32(v: i32) -> CFRetained<Self> {
-        CFRetained(Box::new(Self(CFType(Value::Int(v.into())))))
+impl PropNumber {
+    pub fn new_i32(v: i32) -> Retained<Self> {
+        Retained(Box::new(Self(Prop(Value::Int(v.into())))))
     }
-    pub fn new_i64(v: i64) -> CFRetained<Self> {
-        CFRetained(Box::new(Self(CFType(Value::Int(v)))))
+    pub fn new_i64(v: i64) -> Retained<Self> {
+        Retained(Box::new(Self(Prop(Value::Int(v)))))
     }
-    pub fn new_u32(v: u32) -> CFRetained<Self> {
-        CFRetained(Box::new(Self(CFType(Value::Int(v.into())))))
+    pub fn new_u32(v: u32) -> Retained<Self> {
+        Retained(Box::new(Self(Prop(Value::Int(v.into())))))
     }
-    pub fn new_f32(v: f32) -> CFRetained<Self> {
-        CFRetained(Box::new(Self(CFType(Value::Float(v.into())))))
+    pub fn new_f32(v: f32) -> Retained<Self> {
+        Retained(Box::new(Self(Prop(Value::Float(v.into())))))
     }
-    pub fn new_f64(v: f64) -> CFRetained<Self> {
-        CFRetained(Box::new(Self(CFType(Value::Float(v)))))
+    pub fn new_f64(v: f64) -> Retained<Self> {
+        Retained(Box::new(Self(Prop(Value::Float(v)))))
     }
     pub fn as_i64(&self) -> Option<i64> {
         match self.0.0 {
@@ -115,16 +115,16 @@ impl CFNumber {
     }
 }
 
-impl Downcast for CFNumber {
-    fn from_type(value: &CFType) -> Option<&Self> {
+impl Downcast for PropNumber {
+    fn from_type(value: &Prop) -> Option<&Self> {
         matches!(value.0, Value::Int(_) | Value::Float(_)).then(|| Self::wrap(value))
     }
 }
 
-static TRUE: CFBoolean = CFBoolean(CFType(Value::Bool(true)));
-static FALSE: CFBoolean = CFBoolean(CFType(Value::Bool(false)));
+static TRUE: PropBool = PropBool(Prop(Value::Bool(true)));
+static FALSE: PropBool = PropBool(Prop(Value::Bool(false)));
 
-impl CFBoolean {
+impl PropBool {
     pub fn new(v: bool) -> &'static Self {
         if v { &TRUE } else { &FALSE }
     }
@@ -133,16 +133,16 @@ impl CFBoolean {
     }
 }
 
-impl Downcast for CFBoolean {
-    fn from_type(value: &CFType) -> Option<&Self> {
+impl Downcast for PropBool {
+    fn from_type(value: &Prop) -> Option<&Self> {
         matches!(value.0, Value::Bool(_)).then(|| Self::wrap(value))
     }
 }
 
-impl CFString {
+impl PropKey {
     /// Constante de texto (claves y valores de las propiedades).
     pub const fn from_static_str(text: &'static str) -> Self {
-        Self(CFType(Value::Text(text)))
+        Self(Prop(Value::Text(text)))
     }
     pub fn as_str(&self) -> &'static str {
         match self.0.0 {
@@ -152,14 +152,14 @@ impl CFString {
     }
 }
 
-impl std::fmt::Display for CFString {
+impl std::fmt::Display for PropKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())
     }
 }
 
-impl Downcast for CFString {
-    fn from_type(value: &CFType) -> Option<&Self> {
+impl Downcast for PropKey {
+    fn from_type(value: &Prop) -> Option<&Self> {
         matches!(value.0, Value::Text(_)).then(|| Self::wrap(value))
     }
 }
@@ -167,34 +167,34 @@ impl Downcast for CFString {
 /// Lista de valores.
 #[derive(Clone, Debug, PartialEq)]
 #[repr(transparent)]
-pub struct CFArray<T = CFType>(CFType, PhantomData<T>);
+pub struct PropArray<T = Prop>(Prop, PhantomData<T>);
 
-impl<T> Deref for CFArray<T> {
-    type Target = CFType;
-    fn deref(&self) -> &CFType {
+impl<T> Deref for PropArray<T> {
+    type Target = Prop;
+    fn deref(&self) -> &Prop {
         &self.0
     }
 }
 
-impl CFArray<CFType> {
-    pub fn from_objects(items: &[&CFType]) -> CFRetained<Self> {
+impl PropArray<Prop> {
+    pub fn from_objects(items: &[&Prop]) -> Retained<Self> {
         let values = items.iter().map(|v| v.0.clone()).collect();
-        CFRetained(Box::new(Self(CFType(Value::Array(values)), PhantomData)))
+        Retained(Box::new(Self(Prop(Value::Array(values)), PhantomData)))
     }
 }
 
 /// Diccionario de claves de texto (opciones de la sesión de codificación).
 #[derive(Clone, Debug, Default)]
-pub struct CFDictionary(Arc<Mutex<HashMap<&'static str, Value>>>);
+pub struct PropDict(Arc<Mutex<HashMap<&'static str, Value>>>);
 
-impl CFDictionary {
-    pub fn set(&self, key: &CFString, value: &CFType) {
+impl PropDict {
+    pub fn set(&self, key: &PropKey, value: &Prop) {
         self.0.lock().insert(key.as_str(), value.0.clone());
     }
-    pub fn get(&self, key: &CFString) -> Option<CFType> {
-        self.0.lock().get(key.as_str()).cloned().map(CFType)
+    pub fn get(&self, key: &PropKey) -> Option<Prop> {
+        self.0.lock().get(key.as_str()).cloned().map(Prop)
     }
-    pub fn bool(&self, key: &CFString) -> Option<bool> {
+    pub fn bool(&self, key: &PropKey) -> Option<bool> {
         match self.0.lock().get(key.as_str()) {
             Some(Value::Bool(b)) => Some(*b),
             _ => None,
@@ -203,21 +203,21 @@ impl CFDictionary {
 }
 
 /// Diccionario mutable de claves de texto.
-pub type Dict = CFDictionary;
+pub type Dict = PropDict;
 
 pub fn dict() -> Dict {
-    CFDictionary::default()
+    PropDict::default()
 }
 
-pub fn set_i32(d: &Dict, key: &CFString, value: i32) {
-    d.set(key, &CFNumber::new_i32(value));
+pub fn set_i32(d: &Dict, key: &PropKey, value: i32) {
+    d.set(key, &PropNumber::new_i32(value));
 }
 
-pub fn set_bool(d: &Dict, key: &CFString, value: bool) {
-    d.set(key, CFBoolean::new(value));
+pub fn set_bool(d: &Dict, key: &PropKey, value: bool) {
+    d.set(key, PropBool::new(value));
 }
 
 /// El diccionario tal cual (las APIs de este crate lo aceptan directamente).
-pub fn as_cfdict(d: &Dict) -> &CFDictionary {
+pub fn as_prop_dict(d: &Dict) -> &PropDict {
     d
 }

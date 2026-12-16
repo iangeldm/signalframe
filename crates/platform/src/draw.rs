@@ -2,7 +2,7 @@
 //! sobre mapas de bits de WIC, decodificación de imágenes y pantallas.
 //!
 //! Las coordenadas son las de CoreGraphics: origen abajo a la izquierda y la y
-//! hacia arriba. `CGContext` las convierte a las de Direct2D (origen arriba).
+//! hacia arriba. `DrawContext` las convierte a las de Direct2D (origen arriba).
 
 use std::sync::{Arc, OnceLock};
 use windows::Win32::Foundation::{LPARAM, RECT};
@@ -25,37 +25,37 @@ pub fn rgb_components(rgb: u32) -> [f64; 3] {
 // ---------- Geometría ----------
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct CGPoint {
+pub struct DrawPoint {
     pub x: f64,
     pub y: f64,
 }
 
-impl CGPoint {
+impl DrawPoint {
     pub const fn new(x: f64, y: f64) -> Self {
         Self { x, y }
     }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct CGSize {
+pub struct DrawSize {
     pub width: f64,
     pub height: f64,
 }
 
-impl CGSize {
+impl DrawSize {
     pub const fn new(width: f64, height: f64) -> Self {
         Self { width, height }
     }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct CGRect {
-    pub origin: CGPoint,
-    pub size: CGSize,
+pub struct DrawRect {
+    pub origin: DrawPoint,
+    pub size: DrawSize,
 }
 
-impl CGRect {
-    pub const fn new(origin: CGPoint, size: CGSize) -> Self {
+impl DrawRect {
+    pub const fn new(origin: DrawPoint, size: DrawSize) -> Self {
         Self { origin, size }
     }
 
@@ -66,15 +66,15 @@ impl CGRect {
             return Self::default();
         }
         Self::new(
-            CGPoint::new(self.origin.x + self.size.width.min(0.0), self.origin.y + self.size.height.min(0.0)),
-            CGSize::new(self.size.width.abs(), self.size.height.abs()),
+            DrawPoint::new(self.origin.x + self.size.width.min(0.0), self.origin.y + self.size.height.min(0.0)),
+            DrawSize::new(self.size.width.abs(), self.size.height.abs()),
         )
     }
 }
 
 /// Transformación afín (giro de los vídeos).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct CGAffineTransform {
+pub struct Affine {
     pub a: f64,
     pub b: f64,
     pub c: f64,
@@ -83,7 +83,7 @@ pub struct CGAffineTransform {
     pub ty: f64,
 }
 
-impl CGAffineTransform {
+impl Affine {
     pub const IDENTITY: Self = Self { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: 0.0, ty: 0.0 };
 }
 
@@ -123,23 +123,23 @@ struct ImageData {
     data: Vec<u8>,
 }
 
-/// Imagen BGRA premultiplicada en memoria (el `CGImage` de la versión de macOS).
+/// Imagen BGRA premultiplicada en memoria (el `Picture` de la versión de macOS).
 #[derive(Clone)]
-pub struct CGImage(Arc<ImageData>);
+pub struct Picture(Arc<ImageData>);
 
-impl std::fmt::Debug for CGImage {
+impl std::fmt::Debug for Picture {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "CGImage({}×{})", self.0.width, self.0.height)
+        write!(f, "Picture({}×{})", self.0.width, self.0.height)
     }
 }
 
-impl PartialEq for CGImage {
+impl PartialEq for Picture {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 }
 
-impl CGImage {
+impl Picture {
     pub fn from_bgra(width: usize, height: usize, data: Vec<u8>) -> Option<Self> {
         (width > 0 && height > 0 && data.len() == width * height * 4).then(|| Self(Arc::new(ImageData { width, height, data })))
     }
@@ -162,7 +162,7 @@ impl CGImage {
     }
 }
 
-fn decode_with(decoder: &IWICBitmapDecoder) -> Option<CGImage> {
+fn decode_with(decoder: &IWICBitmapDecoder) -> Option<Picture> {
     let f = factories()?;
     // SAFETY: decodificador válido; la conversión escribe en un búfer local del
     // tamaño exacto (paso × alto).
@@ -180,12 +180,12 @@ fn decode_with(decoder: &IWICBitmapDecoder) -> Option<CGImage> {
         }
         let mut data = vec![0u8; w * h * 4];
         converter.CopyPixels(std::ptr::null(), (w * 4) as u32, &mut data).ok()?;
-        CGImage::from_bgra(w, h, data)
+        Picture::from_bgra(w, h, data)
     }
 }
 
 /// Imagen a partir de los bytes de un archivo (PNG, JPEG, WebP, GIF, BMP…).
-pub fn decode_image(bytes: &[u8]) -> Option<CGImage> {
+pub fn decode_image(bytes: &[u8]) -> Option<Picture> {
     if bytes.is_empty() {
         return None;
     }
@@ -200,7 +200,7 @@ pub fn decode_image(bytes: &[u8]) -> Option<CGImage> {
 }
 
 /// Imagen de un archivo.
-pub fn load_image(path: &str) -> Option<CGImage> {
+pub fn load_image(path: &str) -> Option<Picture> {
     if path.is_empty() {
         return None;
     }
@@ -307,13 +307,13 @@ impl Canvas {
 }
 
 /// Contexto de dibujo con las coordenadas de CoreGraphics (y hacia arriba).
-pub struct CGContext {
+pub struct DrawContext {
     canvas: Canvas,
     /// Imágenes y textos con sombra se dibujan aparte y se componen al final.
     shadow: Option<(Canvas, f64, f64)>,
 }
 
-impl CGContext {
+impl DrawContext {
     fn target(&self) -> &ID2D1RenderTarget {
         match &self.shadow {
             Some((layer, ..)) => &layer.target,
@@ -322,7 +322,7 @@ impl CGContext {
     }
 
     /// Rectángulo de CoreGraphics en coordenadas de Direct2D.
-    fn rect(&self, rect: CGRect) -> D2D_RECT_F {
+    fn rect(&self, rect: DrawRect) -> D2D_RECT_F {
         let r = rect.normalized();
         let h = self.canvas.height as f64;
         D2D_RECT_F {
@@ -343,7 +343,7 @@ impl CGContext {
 
     /// Rellena un rectángulo redondeado (el radio se limita a media caja) de
     /// color sRGB `rgba` (sin premultiplicar).
-    pub fn fill_rounded_rect(&self, rect: CGRect, radius: f64, rgba: [f64; 4]) {
+    pub fn fill_rounded_rect(&self, rect: DrawRect, radius: f64, rgba: [f64; 4]) {
         let r = self.rect(rect);
         let max = ((r.right - r.left).min(r.bottom - r.top) / 2.0).max(0.0) as f64;
         let radius = if radius.is_finite() { radius.clamp(0.0, max) } else { 0.0 } as f32;
@@ -359,7 +359,7 @@ impl CGContext {
 
     /// Dibuja `image` estirada en `rect`, recortada a un rectángulo redondeado
     /// de radio `radius` si es mayor que cero.
-    pub fn draw_image(&self, image: &CGImage, rect: CGRect, radius: f64) {
+    pub fn draw_image(&self, image: &Picture, rect: DrawRect, radius: f64) {
         let target = self.target();
         let r = self.rect(rect);
         let (w, h) = (image.width(), image.height());
@@ -400,7 +400,7 @@ impl CGContext {
     }
 
     /// Dibuja la línea con su caja empezando en `origin` (abajo a la izquierda).
-    pub fn draw_line(&self, line: &crate::text::Line, origin: CGPoint) {
+    pub fn draw_line(&self, line: &crate::text::Line, origin: DrawPoint) {
         let top = self.canvas.height as f64 - origin.y - line.height;
         line.draw(self.target(), origin.x as f32, top as f32);
     }
@@ -424,7 +424,7 @@ impl CGContext {
         let shadow = shadow_of(&content, w, h, blur, dy);
         let base = self.canvas.finish()?;
         let mut out = base;
-        for (dst, (sh, c)) in out.chunks_exact_mut(4).zip(shadow.chunks_exact(4).zip(content.chunks_exact(4))) {
+        for (dst, (sh, c)) in out.as_chunks_mut::<4>().0.iter_mut().zip(shadow.as_chunks::<4>().0.iter().zip(content.chunks_exact(4))) {
             over(dst, sh);
             over(dst, c);
         }
@@ -446,7 +446,7 @@ fn over(dst: &mut [u8], src: &[u8]) {
 /// Sombra negra (90 %) de la silueta de `content`: desenfoque gaussiano
 /// aproximado con tres cajas, desplazada `dy` px hacia abajo.
 fn shadow_of(content: &[u8], w: usize, h: usize, blur: f64, dy: f64) -> Vec<u8> {
-    let mut alpha: Vec<f32> = content.chunks_exact(4).map(|p| p[3] as f32).collect();
+    let mut alpha: Vec<f32> = content.as_chunks::<4>().0.iter().map(|p| p[3] as f32).collect();
     // Tres pasadas de caja ≈ gaussiana de sigma = blur / 2 (como CoreGraphics).
     let sigma = (blur / 2.0).max(0.5);
     let radius = (((12.0 * sigma * sigma / 3.0) + 1.0).sqrt() / 2.0).round().max(1.0) as usize;
@@ -501,11 +501,11 @@ pub struct Bitmap {
 
 impl Bitmap {
     /// La imagen que dibuje `paint`, sobre fondo transparente.
-    pub fn draw(width: usize, height: usize, paint: impl FnOnce(&mut CGContext)) -> Option<Self> {
+    pub fn draw(width: usize, height: usize, paint: impl FnOnce(&mut DrawContext)) -> Option<Self> {
         if width == 0 || height == 0 || width > 16384 || height > 16384 {
             return None;
         }
-        let mut ctx = CGContext { canvas: Canvas::new(width, height)?, shadow: None };
+        let mut ctx = DrawContext { canvas: Canvas::new(width, height)?, shadow: None };
         paint(&mut ctx);
         let data = ctx.finish()?;
         Some(Self { width, height, data })
@@ -524,8 +524,8 @@ impl Bitmap {
         self.data.chunks_exact(self.width * 4).nth(y)
     }
 
-    pub fn into_image(self) -> Option<CGImage> {
-        CGImage::from_bgra(self.width, self.height, self.data)
+    pub fn into_image(self) -> Option<Picture> {
+        Picture::from_bgra(self.width, self.height, self.data)
     }
 }
 

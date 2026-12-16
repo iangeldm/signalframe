@@ -1,8 +1,8 @@
 //! Implementación de la captura en Windows (ver `capture`).
 
 use crate::capture::{Device, Permission, SampleHandler, StreamOptions, StreamTarget, USER_STOPPED, Window};
-use crate::cm::{CMClock, CMSampleBuffer, CMTime};
-use crate::cv::{BufferPool, ColorMatrix, PixelBuffer, kCVPixelFormatType_32BGRA, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange};
+use crate::media::{HostClock, SampleBuffer, MediaTime};
+use crate::buffer::{BufferPool, ColorMatrix, PixelBuffer, PIXEL_BGRA, PIXEL_NV12_VIDEO};
 use crate::gfx::Device as GpuDevice;
 use parking_lot::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
@@ -35,10 +35,10 @@ use windows::core::{BOOL, Interface, PCWSTR, PWSTR};
 /// Origen común de los tiempos de captura (el «reloj del sistema» de las muestras).
 static ORIGIN: LazyLock<Instant> = LazyLock::new(Instant::now);
 
-fn now_time() -> (CMTime, CMClock) {
+fn now_time() -> (MediaTime, HostClock) {
     let origin = *ORIGIN;
     let hns = origin.elapsed().as_nanos() / 100;
-    (CMTime::from_hns(hns as i64), CMClock { origin })
+    (MediaTime::from_hns(hns as i64), HostClock { origin })
 }
 
 // ---------- Ventanas ----------
@@ -457,8 +457,8 @@ fn pump(client: &IAudioClient, rate: u32, handler: &Arc<dyn SampleHandler>, keep
                 let _ = capture.ReleaseBuffer(frames);
                 let (now, clock) = now_time();
                 // El bloque empezó a sonar `frames` antes de ahora.
-                let start = CMTime::from_hns(now.value - frames as i64 * 10_000_000 / rate as i64);
-                let sample = CMSampleBuffer::audio(samples, 2, rate, start);
+                let start = MediaTime::from_hns(now.value - frames as i64 * 10_000_000 / rate as i64);
+                let sample = SampleBuffer::audio(samples, 2, rate, start);
                 crate::from_system(|| handler.audio(&sample, Some(&clock)));
             }
         }
@@ -509,7 +509,7 @@ unsafe impl Send for Stream {}
 unsafe impl Sync for Stream {}
 
 fn hmonitor(id: u32) -> Option<HMONITOR> {
-    crate::cg::displays().into_iter().find(|d| d.id == id).map(|d| HMONITOR(d.handle as *mut _))
+    crate::draw::displays().into_iter().find(|d| d.id == id).map(|d| HMONITOR(d.handle as *mut _))
 }
 
 fn capture_item(target: &StreamTarget) -> Option<GraphicsCaptureItem> {
@@ -536,7 +536,7 @@ pub(crate) fn winrt_device(device: &GpuDevice) -> Option<IDirect3DDevice> {
 fn copy_frame(device: &GpuDevice, pools: &Mutex<Option<BufferPool>>, source: &ID3D11Texture2D, w: u32, h: u32) -> Option<PixelBuffer> {
     let mut pool = pools.lock();
     if pool.as_ref().is_none_or(|p| (p.width, p.height) != (w, h)) {
-        *pool = BufferPool::new(w, h, kCVPixelFormatType_32BGRA, ColorMatrix::Bt709);
+        *pool = BufferPool::new(w, h, PIXEL_BGRA, ColorMatrix::Bt709);
     }
     let buffer = pool.as_ref()?.next()?;
     let (_, target) = buffer.d3d()?;
@@ -624,7 +624,7 @@ impl Stream {
         }
     }
 
-    pub(crate) fn set_frame_interval(&self, interval: CMTime) {
+    pub(crate) fn set_frame_interval(&self, interval: MediaTime) {
         let hns = interval.to_hns().unwrap_or(0);
         self.interval_hns.store(hns, Ordering::Relaxed);
         if let Some(capture) = self.capture.lock().as_ref() {
@@ -706,7 +706,7 @@ fn start_capture(
         let Some(buffer) = copy_frame(&device, &buffers, &texture, w, h) else { return Ok(()) };
         drop(frame);
         let (pts, clock) = now_time();
-        let sample = CMSampleBuffer::image(buffer, pts, CMTime::INVALID);
+        let sample = SampleBuffer::image(buffer, pts, MediaTime::INVALID);
         crate::from_system(|| handler.video(&sample, Some(&clock)));
         Ok(())
     });
@@ -873,7 +873,7 @@ fn camera_loop(id: &str, canvas: Option<(u32, u32)>, _format: u32, handler: Arc<
             let Some(sample) = sample else { continue };
             if let Some(frame) = gpu.as_mut().and_then(|gpu| gpu.frame(&sample, w as u32, h as u32)) {
                 let (pts, clock) = now_time();
-                let sample = CMSampleBuffer::image(frame, pts, CMTime::INVALID);
+                let sample = SampleBuffer::image(frame, pts, MediaTime::INVALID);
                 crate::from_system(|| handler.video(&sample, Some(&clock)));
                 continue;
             }
@@ -899,12 +899,12 @@ fn camera_loop(id: &str, canvas: Option<(u32, u32)>, _format: u32, handler: Arc<
                 continue;
             }
             let Some(frame) =
-                PixelBuffer::from_bytes(w, h, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, ColorMatrix::Bt709, data)
+                PixelBuffer::from_bytes(w, h, PIXEL_NV12_VIDEO, ColorMatrix::Bt709, data)
             else {
                 continue;
             };
             let (pts, clock) = now_time();
-            let sample = CMSampleBuffer::image(frame, pts, CMTime::INVALID);
+            let sample = SampleBuffer::image(frame, pts, MediaTime::INVALID);
             crate::from_system(|| handler.video(&sample, Some(&clock)));
         }
         let _ = source.Shutdown();
@@ -918,9 +918,9 @@ mod tests {
 
     struct Count(std::sync::atomic::AtomicUsize);
     impl SampleHandler for Count {
-        fn video(&self, _: &CMSampleBuffer, _: Option<&CMClock>) {}
-        fn audio(&self, sample: &CMSampleBuffer, _: Option<&CMClock>) {
-            use crate::cm::SampleBufferExt;
+        fn video(&self, _: &SampleBuffer, _: Option<&HostClock>) {}
+        fn audio(&self, sample: &SampleBuffer, _: Option<&HostClock>) {
+            use crate::media::SampleBufferExt;
             self.0.fetch_add(sample.sample_count(), Ordering::Relaxed);
         }
     }
@@ -933,9 +933,9 @@ mod tests {
         let count = Arc::new(Count(Default::default()));
         let options = StreamOptions {
             canvas: (1920.0, 1080.0),
-            interval: CMTime::new(1, 30),
+            interval: MediaTime::new(1, 30),
             max_fps: 30,
-            pixel_format: kCVPixelFormatType_32BGRA,
+            pixel_format: PIXEL_BGRA,
             audio_rate: Some(48_000),
             exact_display: false,
         };
@@ -952,20 +952,20 @@ mod tests {
     fn display_capture_delivers_frames() {
         struct Frames(std::sync::atomic::AtomicUsize);
         impl SampleHandler for Frames {
-            fn video(&self, sample: &CMSampleBuffer, _: Option<&CMClock>) {
-                use crate::cm::SampleBufferExt;
+            fn video(&self, sample: &SampleBuffer, _: Option<&HostClock>) {
+                use crate::media::SampleBufferExt;
                 assert!(sample.image().is_some());
                 self.0.fetch_add(1, Ordering::Relaxed);
             }
-            fn audio(&self, _: &CMSampleBuffer, _: Option<&CMClock>) {}
+            fn audio(&self, _: &SampleBuffer, _: Option<&HostClock>) {}
         }
         let frames = Arc::new(Frames(Default::default()));
-        let id = crate::cg::main_display().expect("pantalla");
+        let id = crate::draw::main_display().expect("pantalla");
         let options = StreamOptions {
             canvas: (1920.0, 1080.0),
-            interval: CMTime::new(1, 30),
+            interval: MediaTime::new(1, 30),
             max_fps: 30,
-            pixel_format: kCVPixelFormatType_32BGRA,
+            pixel_format: PIXEL_BGRA,
             audio_rate: None,
             exact_display: true,
         };
