@@ -83,6 +83,7 @@ fn dragging_in_the_preview_selects_moves_and_resizes(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+#[cfg_attr(no_hw_encoder, ignore = "necesita un codificador por hardware")]
 fn stream_shortcut_starts_and_stops_the_broadcast(cx: &mut TestAppContext) {
     let (mut config, _) = config_with_box();
     config.video.width = 640;
@@ -104,6 +105,7 @@ fn stream_shortcut_starts_and_stops_the_broadcast(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 #[cfg_attr(not(debug_assertions), ignore = "los selectores de depuración sólo existen en debug")]
+#[cfg_attr(no_hw_encoder, ignore = "necesita un codificador por hardware")]
 fn holding_the_stream_button_starts_and_stops_the_broadcast(cx: &mut TestAppContext) {
     let (mut config, _) = config_with_box();
     config.video.width = 640;

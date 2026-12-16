@@ -6,6 +6,7 @@
 use super::*;
 
 #[test]
+#[cfg_attr(no_hw_encoder, ignore = "necesita un codificador por hardware")]
 fn recording_quality_uses_dedicated_high_bitrate_encoder_and_releases_cleanly() {
     use crate::config::{RecordCodec, RecordQuality};
     let files = tempfile::tempdir().unwrap();

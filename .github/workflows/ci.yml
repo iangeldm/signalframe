@@ -18,8 +18,10 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     env:
-      # El runner no tiene GPU: Direct3D compone por software.
+      # El runner no tiene GPU: Direct3D compone por software y se omiten las
+      # pruebas que necesitan un codificador por hardware (se ejecutan en local).
       SIGNALFRAME_WARP: "1"
+      RUSTFLAGS: "--cfg no_hw_encoder"
     steps:
       - uses: actions/checkout@v4
 

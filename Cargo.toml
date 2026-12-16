@@ -40,6 +40,10 @@ result_large_err = "allow" # El error de `ort` es grande y no está en nuestra m
 too_many_arguments = "allow"
 type_complexity = "allow"
 
+[workspace.lints.rust]
+# `no_hw_encoder`: lo activa la CI para omitir las pruebas que necesitan GPU.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(no_hw_encoder)"] }
+
 [lints]
 workspace = true
 

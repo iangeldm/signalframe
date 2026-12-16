@@ -663,6 +663,7 @@ fn time_ms(t: MediaTime) -> i64 {
 
 #[cfg(test)]
 #[test]
+#[cfg_attr(no_hw_encoder, ignore = "necesita un codificador por hardware")]
 fn warmup_never_publishes_a_sample_or_consumes_the_first_keyframe() {
     let cfg = VideoEncoderConfig {
         width: 640, height: 360, fps: 60, bitrate_kbps: 2500, keyframe_sec: 2,
@@ -686,6 +687,7 @@ fn warmup_never_publishes_a_sample_or_consumes_the_first_keyframe() {
 
 #[cfg(test)]
 #[test]
+#[cfg_attr(no_hw_encoder, ignore = "necesita un codificador por hardware")]
 fn encoders_emit_periodic_keyframes_in_media_time() {
     let pool = BufferPool::new(320, 180, PIXEL_NV12_VIDEO, ColorMatrix::Bt709).unwrap();
     let frame = pool.next().unwrap();
@@ -708,6 +710,7 @@ fn encoders_emit_periodic_keyframes_in_media_time() {
 
 #[cfg(test)]
 #[test]
+#[cfg_attr(no_hw_encoder, ignore = "necesita un codificador por hardware")]
 fn a_lost_session_is_recreated_and_resumes_with_a_keyframe() {
     let cfg = VideoEncoderConfig {
         width: 320, height: 180, fps: 30, bitrate_kbps: 800, keyframe_sec: 2,
@@ -761,6 +764,7 @@ fn a_session_that_accepts_frames_but_never_answers_is_lost() {
 
 #[cfg(test)]
 #[test]
+#[cfg_attr(no_hw_encoder, ignore = "necesita un codificador por hardware")]
 fn keyframes_align_across_tracks_and_recovery_waits_for_the_next_gop() {
     let open = |fps, keyframe_sec, clock: &Arc<KeyframeClock>| {
         let cfg = VideoEncoderConfig {
