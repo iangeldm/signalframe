@@ -293,7 +293,7 @@ fn meter_levels_are_painted_over_their_tracks(cx: &mut TestAppContext) {
         cx.notify();
     });
     cx.update_window(handle, |_, window, cx| {
-        let _ = window.draw(cx);
+        window.draw(cx).clear(cx);
     })
     .unwrap();
     assert_eq!(shell.read_with(cx, |shell, cx| shell.dock_renders(cx)), before);
@@ -929,10 +929,9 @@ fn chat_source_styles(cx: &mut TestAppContext) {
     main.update(&mut cx, |m, _| m.engine.shutdown());
 }
 
-/// El botón «Actualizar» sólo sale con una versión nueva, y se pinta en cada fase.
+/// El botón «Actualizar» sólo sale con una versión nueva.
 #[gpui_kit::test]
 fn update_button_follows_the_updater(cx: &mut TestAppContext) {
-    use super::update::Phase;
     let (handle, main) = open(cx);
     let updater = main.read_with(cx, |m, _| m.updater.clone());
     let shown = |cx: &mut TestAppContext| {
@@ -942,27 +941,9 @@ fn update_button_follows_the_updater(cx: &mut TestAppContext) {
     assert!(!shown(cx), "sin versión nueva no hay botón");
     updater.update(cx, |u, cx| {
         u.release = Some(crate::update::Release::sample("99.0.0", "## New\n\n- something\n"));
-        u.phase = Phase::Available;
         cx.notify();
     });
     assert!(shown(cx), "con versión nueva");
-    for phase in [
-        Phase::Downloading(0.42),
-        Phase::Ready(std::path::PathBuf::from("/tmp/SignalFrame.app")),
-        Phase::Installing,
-        Phase::Failed("sin red".into()),
-    ] {
-        updater.update(cx, |u, cx| {
-            u.phase = phase.clone();
-            cx.notify();
-        });
-        assert!(shown(cx), "{phase:?}");
-    }
-    updater.update(cx, |u, cx| {
-        u.phase = Phase::Idle;
-        cx.notify();
-    });
-    assert!(!shown(cx), "Idle oculta el botón");
     main.update(cx, |m, _| m.engine.shutdown());
 }
 

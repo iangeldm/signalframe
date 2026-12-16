@@ -32,11 +32,6 @@ fn main() {
         platform::sys::cpu_name(),
     );
     let args: Vec<String> = std::env::args().collect();
-    if flag(&args, update::FINISH_FLAG) {
-        let code = update::finish(&args);
-        logging::flush();
-        std::process::exit(code);
-    }
     if flag(&args, "--import-obs") || flag(&args, "--selftest") {
         // Los modos de línea de comandos escriben en la consola desde la que se lanzan.
         platform::process::attach_console();

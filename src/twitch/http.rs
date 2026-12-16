@@ -158,18 +158,7 @@ pub enum Body<'a> {
 }
 
 pub fn request(method: &str, url: &str, headers: &[(&str, &str)], body: Body) -> Result<Response> {
-    fetch(method, url, headers, body, MAX_RESPONSE, &mut |_, _| {})
-}
-
-/// Descarga grande (p. ej. una versión nueva de la app) de hasta `max` bytes.
-/// `progress(recibido, total)` se llama tras cada lectura del cuerpo final (el
-/// de después de las redirecciones); `total` es `None` si el servidor no lo dice.
-pub fn download_with_progress(url: &str, max: usize, progress: &mut dyn FnMut(usize, Option<usize>)) -> Result<Vec<u8>> {
-    let resp = fetch("GET", url, &[], Body::None, max, progress)?;
-    if !resp.ok() {
-        bail!("{}", trf!("Descarga fallida ({}): {url}", "Download failed ({}): {url}", resp.status));
-    }
-    Ok(resp.body)
+    fetch(method, url, headers, body, MAX_RESPONSE)
 }
 
 fn fetch(
@@ -178,7 +167,6 @@ fn fetch(
     headers: &[(&str, &str)],
     body: Body,
     max: usize,
-    progress: &mut dyn FnMut(usize, Option<usize>),
 ) -> Result<Response> {
     let (content_type, payload) = match body {
         Body::None => (None, Vec::new()),
@@ -229,15 +217,10 @@ fn fetch(
                     bail!("{}", tr("Cabeceras HTTP demasiado grandes", "HTTP headers too large"));
                 }
             }
-            if let Some(h) = &parsed_head {
-                if h.location.is_none() {
-                    let got = buf.len() - h.body_start;
-                    progress(h.content_length.map_or(got, |total| got.min(total)), h.content_length);
-                }
-                if let Some(response) = finish_response(h, &buf, max)? {
+            if let Some(h) = &parsed_head
+                && let Some(response) = finish_response(h, &buf, max)? {
                     break (response, h.location.clone());
                 }
-            }
             if buf.len() > max + 64 * 1024 {
                 bail!("{}", tr("Respuesta demasiado grande", "Response too large"));
             }

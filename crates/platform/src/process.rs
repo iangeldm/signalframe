@@ -254,21 +254,6 @@ pub fn run_message_loop() {
 }
 
 /// Identificador del proceso actual.
-/// Si el proceso `pid` sigue en marcha.
-pub fn is_alive(pid: u32) -> bool {
-    use windows::Win32::Foundation::STILL_ACTIVE;
-    use windows::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-    // SAFETY: el handle que devuelve OpenProcess es válido hasta que se cierra
-    // aquí mismo, y el código de salida se escribe en una variable local.
-    unsafe {
-        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
-        let mut code = 0u32;
-        let alive = GetExitCodeProcess(handle, &mut code).is_ok() && code == STILL_ACTIVE.0 as u32;
-        let _ = CloseHandle(handle);
-        alive
-    }
-}
-
 pub fn pid() -> u32 {
     std::process::id()
 }

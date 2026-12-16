@@ -1,7 +1,6 @@
-//! Versiones nuevas de SignalFrame: se buscan al abrir la app y cada pocas horas, se
-//! anuncian con un botón animado en la barra superior y, al pulsarlo, se
-//! descargan, se verifican y la app se reinicia en la nueva. Nunca durante un
-//! directo o una grabación: hasta que acaben, el botón espera.
+//! Versiones nuevas de SignalFrame: se buscan al abrir la app y cada pocas horas y
+//! se anuncian con un botón animado en la barra superior que abre la página de
+//! la versión para descargarla.
 //!
 //! Al abrir una versión más nueva que la última que usó el perfil, enseña las
 //! novedades de todas las que hay en medio.
@@ -18,7 +17,6 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -27,57 +25,29 @@ const FIRST_CHECK: Duration = Duration::from_secs(10);
 /// Cada cuánto se vuelve a buscar con la app abierta.
 const CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum Phase {
-    /// Sin versión nueva, o sin buscarla todavía.
-    Idle,
-    /// Hay una versión nueva: el botón la ofrece.
-    Available,
-    /// Descargando y verificando (fracción descargada, de 0 a 1).
-    Downloading(f32),
-    /// Descargada y verificada; espera a que acabe el directo para reiniciar.
-    Ready(PathBuf),
-    /// Ya está en su sitio: la app se cierra para abrir la nueva.
-    Installing,
-    /// Falló la descarga o la instalación: el botón lo reintenta.
-    Failed(SharedString),
-}
-
 pub struct Updater {
+    /// La versión nueva, si la hay: el botón la ofrece.
     pub release: Option<Release>,
-    pub phase: Phase,
     /// Búsqueda automática (Ajustes → General).
     auto: bool,
     checking: bool,
-    /// La app abierta y, si no se puede reemplazar desde aquí, por qué.
-    app: Option<PathBuf>,
-    blocker: Option<&'static str>,
     main: WeakEntity<MainView>,
     window: Option<AnyWindowHandle>,
 }
 
-enum Download {
-    Progress(f32),
-    Done(anyhow::Result<PathBuf>),
-}
-
 impl Updater {
     pub fn new(auto: bool, main: WeakEntity<MainView>) -> Self {
-        let app = update::running_app();
-        let blocker = update::install_blocker(app.as_deref());
-        Self { release: None, phase: Phase::Idle, auto, checking: false, app, blocker, main, window: None }
+        Self { release: None, auto, checking: false, main, window: None }
     }
 
-    /// Empieza a buscar versiones nuevas. Sólo desde la app instalada: con
-    /// `cargo run` y en las pruebas no se consulta GitHub si no se pide.
+    /// Empieza a buscar versiones nuevas. Sólo en la versión publicada: en las
+    /// compilaciones de desarrollo y en las pruebas no se consulta GitHub si no se pide.
     pub fn start(&mut self, window: AnyWindowHandle, cx: &mut Context<Self>) {
         self.window = Some(window);
         self.whats_new(cx);
-        let Some(app) = self.app.clone() else { return };
-        if let Some(error) = update::take_failure() {
-            self.toast(Notification::warning(error).title(tr("No se pudo actualizar", "Couldn't update")), cx);
+        if cfg!(debug_assertions) {
+            return;
         }
-        cx.background_spawn(async move { update::clean_leftovers(&app) }).detach();
         cx.spawn(async move |this, cx| {
             let mut wait = FIRST_CHECK;
             loop {
@@ -98,7 +68,7 @@ impl Updater {
 
     pub fn set_auto(&mut self, on: bool, cx: &mut Context<Self>) {
         self.auto = on;
-        if on && self.release.is_none() && self.app.is_some() {
+        if on && self.release.is_none() && !cfg!(debug_assertions) {
             self.check(false, cx);
         }
     }
@@ -127,11 +97,9 @@ impl Updater {
         match result {
             Ok(Some(release)) => {
                 let new = self.release.as_ref() != Some(&release);
-                // Una descarga en curso o terminada sigue con la versión que tenía.
-                if new && matches!(self.phase, Phase::Idle | Phase::Available | Phase::Failed(_)) {
+                if new {
                     log::info!("Versión nueva disponible: SignalFrame {}", release.version);
                     self.release = Some(release);
-                    self.phase = Phase::Available;
                     cx.notify();
                 }
                 if manual || (new && !self.is_live(cx)) {
@@ -165,100 +133,6 @@ impl Updater {
                 }
             }
         }
-    }
-
-    /// El botón: descarga e instala, reinicia o reintenta. Si la app no se puede
-    /// reemplazar desde aquí, abre la página de la versión para bajarla a mano.
-    pub fn activate(&mut self, cx: &mut Context<Self>) {
-        let Some(release) = self.release.clone() else { return };
-        if self.blocker.is_some() {
-            cx.open_url(&release.page);
-            return;
-        }
-        if self.is_live(cx) {
-            return;
-        }
-        match self.phase.clone() {
-            Phase::Available | Phase::Failed(_) => self.download(release, cx),
-            Phase::Ready(new_app) => self.install(new_app, cx),
-            Phase::Idle | Phase::Downloading(_) | Phase::Installing => {}
-        }
-    }
-
-    fn download(&mut self, release: Release, cx: &mut Context<Self>) {
-        let Some(app) = self.app.clone() else { return };
-        self.phase = Phase::Downloading(0.);
-        cx.notify();
-        let (tx, rx) = async_channel::unbounded();
-        let spawned = std::thread::Builder::new().name("update".into()).spawn(move || {
-            let mut shown = None;
-            let result = update::prepare(&release, &app, &mut |got, total| {
-                let Some(total) = total.filter(|&total| total > 0) else { return };
-                // Un aviso por punto porcentual, no uno por lectura.
-                let percent = got * 100 / total;
-                if shown != Some(percent) {
-                    shown = Some(percent);
-                    let _ = tx.send_blocking(Download::Progress(got as f32 / total as f32));
-                }
-            });
-            let _ = tx.send_blocking(Download::Done(result));
-        });
-        if let Err(error) = spawned {
-            return self.fail(anyhow::anyhow!(error), cx);
-        }
-        cx.spawn(async move |this, cx| {
-            while let Ok(message) = rx.recv().await {
-                let done = matches!(message, Download::Done(_));
-                if this.update(cx, |u, cx| u.downloaded(message, cx)).is_err() || done {
-                    break;
-                }
-            }
-        })
-        .detach();
-    }
-
-    fn downloaded(&mut self, message: Download, cx: &mut Context<Self>) {
-        match message {
-            Download::Progress(fraction) => {
-                if matches!(self.phase, Phase::Downloading(_)) {
-                    self.phase = Phase::Downloading(fraction);
-                    cx.notify();
-                }
-            }
-            Download::Done(Ok(new_app)) => self.install(new_app, cx),
-            Download::Done(Err(error)) => self.fail(error, cx),
-        }
-    }
-
-    /// Pone la versión nueva en su sitio y cierra la app, que se vuelve a abrir
-    /// sola. En directo, espera a que se pulse otra vez cuando acabe.
-    fn install(&mut self, new_app: PathBuf, cx: &mut Context<Self>) {
-        let (Some(app), Some(release)) = (self.app.clone(), self.release.clone()) else { return };
-        if self.is_live(cx) {
-            self.phase = Phase::Ready(new_app);
-            cx.notify();
-            return;
-        }
-        if let Err(error) = update::install_when_closed(&new_app, &app) {
-            return self.fail(error, cx);
-        }
-        log::info!("SignalFrame {} lista: se instala al cerrar la app", release.version);
-        self.phase = Phase::Installing;
-        cx.notify();
-        cx.defer(|cx| cx.dispatch_action(&super::Quit));
-    }
-
-    fn fail(&mut self, error: anyhow::Error, cx: &mut Context<Self>) {
-        log::warn!("No se pudo actualizar SignalFrame: {error:#}");
-        if let Some(app) = self.app.clone() {
-            cx.background_spawn(async move { update::clean_leftovers(&app) }).detach();
-        }
-        self.phase = Phase::Failed(format!("{error:#}").into());
-        cx.notify();
-        self.toast(
-            Notification::warning(format!("{error:#}")).title(tr("No se pudo actualizar", "Couldn't update")),
-            cx,
-        );
     }
 
     /// Si el perfil se usó por última vez con una versión anterior, enseña lo
@@ -551,90 +425,37 @@ fn capitalize(text: &str) -> String {
 }
 
 /// Botón de la barra superior, si hay una versión nueva.
-pub fn button(updater: &Entity<Updater>, live: bool, cx: &App) -> Option<AnyElement> {
-    let u = updater.read(cx);
-    let release = u.release.as_ref()?;
+pub fn button(updater: &Entity<Updater>, cx: &App) -> Option<AnyElement> {
+    let release = updater.read(cx).release.as_ref()?;
     let version = release.version.to_string();
+    let page = release.page.clone();
     let accent = palette::accent();
-    let wait_live = tr(
-        "Podrás actualizar cuando termine el directo o la grabación.",
-        "You can update when the stream or recording ends.",
-    );
-    let (label, hint, enabled): (SharedString, SharedString, bool) = match &u.phase {
-        Phase::Idle => return None,
-        Phase::Available | Phase::Failed(_) if u.blocker.is_some() => (
-            tr("Actualizar", "Update").into(),
-            format!("{} {}", u.blocker.unwrap_or_default(), tr("Se abrirá su página para descargarla.", "Its page will open so you can download it.")).into(),
-            true,
-        ),
-        Phase::Available if live => (tr("Actualizar", "Update").into(), wait_live.into(), false),
-        Phase::Available => (
-            tr("Actualizar", "Update").into(),
-            tr("Descarga la versión nueva y reinicia SignalFrame.", "Downloads the new version and restarts SignalFrame.").into(),
-            true,
-        ),
-        Phase::Downloading(fraction) => (
-            format!("{} %", (fraction * 100.).floor() as u32).into(),
-            trf!("Descargando SignalFrame {version}…", "Downloading SignalFrame {version}…").into(),
-            false,
-        ),
-        Phase::Ready(_) if live => (tr("Reiniciar", "Restart").into(), wait_live.into(), false),
-        Phase::Ready(_) => (
-            tr("Reiniciar", "Restart").into(),
-            trf!("Reinicia SignalFrame en la versión {version}.", "Restarts SignalFrame on version {version}.").into(),
-            true,
-        ),
-        Phase::Installing => (tr("Reiniciando…", "Restarting…").into(), SharedString::default(), false),
-        Phase::Failed(error) => (
-            tr("Reintentar", "Retry").into(),
-            trf!("No se pudo actualizar: {error}", "Couldn't update: {error}").into(),
-            !live,
-        ),
-    };
-    let progress = match u.phase {
-        Phase::Downloading(fraction) => Some(fraction.clamp(0., 1.)),
-        _ => None,
-    };
-    let failed = matches!(u.phase, Phase::Failed(_));
-    let color = if failed { palette::warn() } else { accent };
     let mut tip = vec![trf!("SignalFrame {version}", "SignalFrame {version}")];
     tip.extend(highlights(&release.notes));
-    if !hint.is_empty() {
-        tip.push(String::new());
-        tip.push(hint.to_string());
-    }
+    tip.push(String::new());
+    tip.push(tr("Se abrirá su página para descargarla.", "Its page will open so you can download it.").into());
     let tip: SharedString = tip.join("\n").into();
-    let updater = updater.clone();
     let pill = h_flex()
         .id("update-button")
         .debug_selector(|| "update-button".into())
-        .relative()
-        .overflow_hidden()
         .h(px(22.))
         .px_2p5()
         .gap_1p5()
         .rounded(px(11.))
         .border_1()
-        .border_color(color.opacity(0.45))
-        .bg(color.opacity(0.16))
-        .text_color(color)
+        .border_color(accent.opacity(0.45))
+        .bg(accent.opacity(0.16))
+        .text_color(accent)
         .text_xs()
         .font_semibold()
-        .when(enabled, |el| el.cursor_pointer().hover(|s| s.bg(color.opacity(0.26))))
-        .when(!enabled && progress.is_none(), |el| el.opacity(0.6))
-        // La descarga rellena el botón de izquierda a derecha.
-        .when_some(progress, |el, fraction| {
-            el.child(div().absolute().top_0().left_0().h_full().w(relative(fraction)).bg(color.opacity(0.3)))
-        })
-        .child(lucide(if failed { "refresh-cw" } else { "arrow-down" }).xsmall())
-        .child(div().relative().child(label))
+        .cursor_pointer()
+        .hover(|s| s.bg(accent.opacity(0.26)))
+        .child(lucide("arrow-down").xsmall())
+        .child(tr("Actualizar", "Update"))
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         // Que el clic no llegue a la barra (su doble clic maximiza la ventana).
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .when(enabled, |el| el.on_click(move |_, _, cx| updater.update(cx, |u, cx| u.activate(cx))));
-    if !enabled || failed {
-        return Some(pill.into_any_element());
-    }
+        .on_click(move |_, _, cx| cx.open_url(&page));
     // Al aparecer, entra y late unas cuantas veces; luego queda quieto (una
     // animación sin fin repintaría la ventana todo el rato).
     let pulses = 3.;
