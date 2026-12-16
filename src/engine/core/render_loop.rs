@@ -43,6 +43,7 @@ struct Frame<'a> {
     tick: Instant,
     index: u64,
     fps: u32,
+    preview_limit: u32,
     profile: bool,
 }
 
@@ -147,7 +148,7 @@ impl Canvases {
     ) -> [Submitted; 2] {
         let &Frame {
             video, vertical, live, preview_target, is_live, preview_size, scene, transition, slots, slots_changed,
-            settings_changed, transition_ended, feeds_changed, index: frame_index, fps, profile, ..
+            settings_changed, transition_ended, feeds_changed, index: frame_index, fps, preview_limit, profile, ..
         } = frame;
         let Timings { program, preview, .. } = timings;
         let mut submitted: [Submitted; 2] = [Submitted::None, Submitted::None];
@@ -202,7 +203,7 @@ impl Canvases {
         // No perder el último cambio si llegó entre dos ticks del
         // preview y la escena se queda quieta (también en vertical).
         self.preview_dirty[i] = wants_preview && (self.preview_dirty[i] || rerender || preview_changed);
-        let wants_preview = self.preview_dirty[i] && (preview_changed || !video.eco_preview || preview_tick(frame_index, fps));
+        let wants_preview = self.preview_dirty[i] && (preview_changed || !video.eco_preview || preview_tick(frame_index, fps, preview_limit));
         let variant = wants_preview && comp.needs_alert_variant(twitch_only);
         let rerender = rerender || variant;
         if (rerender && encoder.is_some()) || wants_preview {
@@ -497,7 +498,9 @@ pub(super) fn compositor_loop(weak: Weak<Inner>, adapt_tx: crossbeam_channel::Se
             continue;
         }
 
-        let fps = if any_live || !video.eco_preview { video.fps } else { video.fps.min(30) }.max(1);
+        let preview_limit =
+            if inner.preview_background.load(Ordering::Relaxed) { BACKGROUND_FPS } else { ECO_FPS };
+        let fps = if any_live || !video.eco_preview { video.fps } else { video.fps.min(preview_limit) }.max(1);
         let interval = Duration::from_nanos(1_000_000_000 / fps as u64);
         let now = Instant::now();
         if started.is_some() && started != last_started {
@@ -565,6 +568,7 @@ pub(super) fn compositor_loop(weak: Weak<Inner>, adapt_tx: crossbeam_channel::Se
 
         let frame = Frame {
             video: &video,
+            preview_limit,
             vertical,
             live,
             preview_target,

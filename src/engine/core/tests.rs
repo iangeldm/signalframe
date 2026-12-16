@@ -104,7 +104,7 @@ fn repeated_publications_release_native_sessions() {
 #[test]
 fn eco_preview_follows_the_program_grid() {
     for fps in crate::config::FRAME_RATES {
-        let ticks = (0..u64::from(fps)).filter(|&i| preview_tick(i, fps)).collect::<Vec<_>>();
+        let ticks = (0..u64::from(fps)).filter(|&i| preview_tick(i, fps, 30)).collect::<Vec<_>>();
         assert_eq!(ticks.len(), fps.min(30) as usize);
         assert!(ticks.windows(2).all(|pair| pair[1] - pair[0] <= 2));
     }

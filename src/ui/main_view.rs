@@ -1626,7 +1626,9 @@ impl Shell {
         ];
         // Al cambiar de app con Ctrl pulsado no llega la suelta de la tecla.
         cx.observe_window_activation(window, |this: &mut Self, window, cx| {
-            if !window.is_window_active() {
+            let active = window.is_window_active();
+            this.main.read(cx).engine.set_preview_background(!active);
+            if !active {
                 this.dock.update(cx, |dock, cx| dock.set_scene_hints(false, cx));
             }
         })

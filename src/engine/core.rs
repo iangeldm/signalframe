@@ -386,6 +386,8 @@ struct Inner {
     /// Última vez (ns) que la UI pintó el preview; si deja de pintarse (ventana
     /// oculta, pantalla bloqueada) el motor deja de renderizarlo.
     preview_seen_ns: AtomicU64,
+    /// La ventana no tiene el foco: en modo ahorro el preview va más despacio.
+    preview_background: std::sync::atomic::AtomicBool,
     preview_tx: async_channel::Sender<()>,
     native_sizes: Mutex<HashMap<u64, (f32, f32)>>,
     /// Dónde está el mensaje del chat en cada lienzo (ver `Compositor::chat_rect`).
@@ -633,6 +635,7 @@ impl Engine {
             twitch_alert: Mutex::new(None),
             chat_messages: Mutex::default(),
             preview_seen_ns: AtomicU64::new(super::sys::now_ns()),
+            preview_background: Default::default(),
             preview_tx,
             native_sizes: Mutex::new(HashMap::new()),
             chat_rects: Mutex::default(),
@@ -939,6 +942,11 @@ impl Engine {
         let size = (width.clamp(64, 3840), height.clamp(64, 3840));
         let mut current = self.inner.preview_size.lock();
         current[ix(canvas)] = size;
+    }
+
+    /// La ventana gana o pierde el foco.
+    pub fn set_preview_background(&self, background: bool) {
+        self.inner.preview_background.store(background, Ordering::Relaxed);
     }
 
     /// La UI lo llama cada vez que dibuja el preview.
@@ -1768,8 +1776,14 @@ fn requester_for(encoder: &Arc<VideoEncoder>) -> KeyframeRequester {
 }
 
 /// Reparte 30 actualizaciones en la rejilla del programa, también a 50 Hz.
-fn preview_tick(index: u64, fps: u32) -> bool {
-    fps <= 30 || (index % u64::from(fps)) * 30 % u64::from(fps) < 30
+/// ¿Toca dibujar el preview en este fotograma? Reparte `limit` por segundo.
+/// Fps del preview en modo ahorro: con la ventana en uso y en segundo plano.
+const ECO_FPS: u32 = 30;
+const BACKGROUND_FPS: u32 = 15;
+
+fn preview_tick(index: u64, fps: u32, limit: u32) -> bool {
+    let (fps, limit) = (u64::from(fps), u64::from(limit));
+    fps <= limit || (index % fps) * limit % fps < limit
 }
 
 fn lcm(a: u64, b: u64) -> u64 {
