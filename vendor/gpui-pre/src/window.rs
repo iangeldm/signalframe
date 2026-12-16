@@ -1139,6 +1139,7 @@ impl FrameIndex for PaintIndex {
     fn counts(&self) -> Vec<usize> {
         vec![
             self.scene_index,
+            self.window_control_hitboxes_index,
             #[cfg(any(test, feature = "test-support"))]
             self.debug_bounds_index,
             self.mouse_listeners_index,
@@ -1157,6 +1158,11 @@ impl FrameIndex for PaintIndex {
         let at = |i: usize, o: usize, n: usize| i - o + n;
         Self {
             scene_index: at(self.scene_index, old.scene_index, new.scene_index),
+            window_control_hitboxes_index: at(
+                self.window_control_hitboxes_index,
+                old.window_control_hitboxes_index,
+                new.window_control_hitboxes_index,
+            ),
             #[cfg(any(test, feature = "test-support"))]
             debug_bounds_index: at(self.debug_bounds_index, old.debug_bounds_index, new.debug_bounds_index),
             mouse_listeners_index: at(self.mouse_listeners_index, old.mouse_listeners_index, new.mouse_listeners_index),
@@ -1176,6 +1182,7 @@ impl FrameIndex for PaintIndex {
 #[derive(Clone, Default)]
 pub(crate) struct PaintIndex {
     scene_index: usize,
+    window_control_hitboxes_index: usize,
     #[cfg(any(test, feature = "test-support"))]
     debug_bounds_index: usize,
     mouse_listeners_index: usize,
@@ -4461,6 +4468,7 @@ impl Window {
     pub(crate) fn paint_index(&self) -> PaintIndex {
         PaintIndex {
             scene_index: self.next_frame.scene.len(),
+            window_control_hitboxes_index: self.next_frame.window_control_hitboxes.len(),
             #[cfg(any(test, feature = "test-support"))]
             debug_bounds_index: self.next_frame.debug_bounds_records.len(),
             mouse_listeners_index: self.next_frame.mouse_listeners.len(),
@@ -4482,6 +4490,14 @@ impl Window {
             self.next_frame
                 .record_debug_bounds(selector.clone(), *bounds);
         }
+        // Midulive: sin esto, una vista cacheada con zonas de arrastre o botones de
+        // ventana las pierde en cuanto se reutiliza.
+        self.next_frame.window_control_hitboxes.extend(
+            self.rendered_frame.window_control_hitboxes
+                [range.start.window_control_hitboxes_index..range.end.window_control_hitboxes_index]
+                .iter()
+                .cloned(),
+        );
         self.next_frame.cursor_styles.extend(
             self.rendered_frame.cursor_styles
                 [range.start.cursor_styles_index..range.end.cursor_styles_index]
