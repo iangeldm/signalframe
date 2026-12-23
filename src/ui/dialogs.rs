@@ -1,12 +1,13 @@
 //! Diálogos: añadir fuente, selector de pantalla/ventana/cámara, propiedades y renombrar.
 
 use super::main_view::{Devices, MainView};
-use super::{AppIcon, dropdown, palette, parse_hex_color, pick_path};
+use super::{AppIcon, dropdown, format_bytes, palette, parse_hex_color, pick_path};
 use crate::config::{
     BROWSER_FPS, BrowserSource, COUNTDOWN_MAX_SECS, ChatBackground, ChatFeed, ChatPlatforms, ChatPreset, Countdown,
-    CountdownFont, CountdownFormat, CountdownState, CountdownWeight, Crop, Effects, Mask, Platform, Source, SourceKind,
-    TwitchAlertStyle, now_ms,
+    CountdownFont, CountdownFormat, CountdownState, CountdownWeight, Config, Crop, Effects, Mask, Platform, REPLAY_RANGE, Source, SourceKind, TwitchAlertStyle,
+    duration_label, now_ms, parse_replay_seconds,
 };
+use crate::engine::replay::MAX_BYTES;
 use crate::engine::devices::{self, CameraModes, DeviceInfo, DisplayInfo};
 use crate::i18n::tr;
 use super::White as _;
@@ -353,6 +354,69 @@ pub fn rename_scene(m: &mut MainView, window: &mut Window, cx: &mut Context<Main
                 true
             })
     });
+}
+
+/// Duración libre de la repetición instantánea, con la memoria que ocupará.
+pub fn replay_length(m: &mut MainView, window: &mut Window, cx: &mut Context<MainView>) {
+    let current = m.config.replay.seconds.to_string();
+    let input = cx.new(|cx| InputState::new(window, cx).default_value(current).placeholder("30"));
+    let main = cx.entity().downgrade();
+    let field = input.clone();
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let (input2, main2) = (input.clone(), main.clone());
+        let seconds = parse_replay_seconds(&input.read(cx).value());
+        let note = match (seconds, main.upgrade()) {
+            (Some(seconds), Some(main)) => replay_memory(&main.read(cx).config, seconds),
+            _ => trf!(
+                "Escribe de {} a {} segundos",
+                "Enter {} to {} seconds",
+                REPLAY_RANGE.start(),
+                REPLAY_RANGE.end()
+            ),
+        };
+        let color = if seconds.is_some() { cx.theme().muted_foreground } else { palette::warn() };
+        dialog
+            .title(tr("Duración de la repetición", "Replay length"))
+            .w(px(420.))
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(div().text_sm().child(tr(
+                        "Segundos que se guardan. También vale en minutos: 1:30.",
+                        "Seconds to keep. Minutes work too: 1:30.",
+                    )))
+                    .child(Input::new(&input))
+                    .child(div().text_xs().text_color(color).child(note)),
+            )
+            .footer(
+                DialogFooter::new()
+                    .child(DialogClose::new().trigger(|b: Button| b.label(tr("Cancelar", "Cancel"))))
+                    .child(DialogAction::new().child(Button::new("replay-ok").primary().label(tr("Guardar", "Save")))),
+            )
+            .on_ok(move |_, _, cx| {
+                let Some(seconds) = parse_replay_seconds(&input2.read(cx).value()) else { return false };
+                main2.update(cx, |m, cx| m.set_replay_seconds(seconds, cx)).ok();
+                true
+            })
+    });
+    // Después de abrir: el diálogo se queda el foco al aparecer.
+    field.update(cx, |state, cx| state.focus(window, cx));
+}
+
+/// «Ocupará unos 22 MB de memoria», o cuánto cabe si se pasa del tope.
+pub fn replay_memory(config: &Config, seconds: u32) -> String {
+    let bytes = config.replay_bytes(seconds);
+    let max = MAX_BYTES as u64;
+    if bytes <= max {
+        return trf!("Ocupará unos {} de memoria.", "It will use about {} of memory.", format_bytes(bytes));
+    }
+    let fits = duration_label((max / config.replay_bytes(1).max(1)) as u32);
+    trf!(
+        "Con tu bitrate caben unos {} en los {} de memoria reservados: se guardará eso.",
+        "At your bitrate about {} fit in the {} of memory set aside: that is what will be saved.",
+        fits,
+        format_bytes(max)
+    )
 }
 
 // ---------- Propiedades de una fuente ----------

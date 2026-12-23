@@ -1857,7 +1857,32 @@ pub struct ReplaySettings {
     pub seconds: u32,
 }
 
+/// Duraciones que se ofrecen; se puede escribir cualquier otra de `REPLAY_RANGE`.
 pub const REPLAY_SECONDS: [u32; 6] = [15, 30, 60, 120, 300, 600];
+pub const REPLAY_RANGE: std::ops::RangeInclusive<u32> = 5..=900;
+
+/// «45 s», «2 min», «1 min 30 s».
+pub fn duration_label(seconds: u32) -> String {
+    match (seconds / 60, seconds % 60) {
+        (0, s) => format!("{s} s"),
+        (m, 0) => format!("{m} min"),
+        (m, s) => format!("{m} min {s} s"),
+    }
+}
+
+/// Lee una duración escrita en segundos («90») o en minutos («1:30»).
+/// `None` si no se entiende o se sale de `REPLAY_RANGE`.
+pub fn parse_replay_seconds(text: &str) -> Option<u32> {
+    let text = text.trim();
+    let seconds = match text.split_once(':') {
+        Some((m, s)) => {
+            let s: u32 = s.parse().ok().filter(|s| *s < 60)?;
+            m.parse::<u32>().ok()?.checked_mul(60)?.checked_add(s)?
+        }
+        None => text.parse().ok()?,
+    };
+    REPLAY_RANGE.contains(&seconds).then_some(seconds)
+}
 
 impl Default for ReplaySettings {
     fn default() -> Self {
@@ -2151,7 +2176,7 @@ impl Config {
         self.audio.mic_volume = finite_clamp(self.audio.mic_volume, 1.0, 0.0, 2.0);
         self.audio.system_volume = finite_clamp(self.audio.system_volume, 1.0, 0.0, 2.0);
         self.audio.sanitize_filters();
-        self.replay.seconds = self.replay.seconds.clamp(5, 900);
+        self.replay.seconds = self.replay.seconds.clamp(*REPLAY_RANGE.start(), *REPLAY_RANGE.end());
         self.ui.dock_height = if self.ui.dock_height.is_finite() && self.ui.dock_height > 0.0 {
             self.ui.dock_height.clamp(100.0, 2000.0)
         } else {
@@ -2405,6 +2430,12 @@ impl Config {
                 source.vertical = Some(source.layout(Canvas::Main).mapped(main, vertical));
             }
         }
+    }
+
+    /// Memoria aproximada (bytes) que ocupa una repetición de `seconds`.
+    pub fn replay_bytes(&self, seconds: u32) -> u64 {
+        let kbps = self.output.video_bitrate_kbps + self.output.audio_bitrate_kbps;
+        u64::from(kbps) * 1000 / 8 * u64::from(seconds)
     }
 
     /// Alguna escena tiene fuentes que sólo salen en Twitch.

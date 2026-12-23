@@ -1,7 +1,8 @@
 //! Ajustes → Escenas y juego, y Ajustes → Atajos.
 
 use super::*;
-use crate::ui::main_view::combo_name;
+use crate::config::{REPLAY_SECONDS, duration_label};
+use crate::ui::{dialogs, main_view::combo_name};
 
 type Main = Entity<MainView>;
 
@@ -223,11 +224,11 @@ impl SettingsView {
 
     pub(super) fn replay_group(&self, cx: &App) -> Div {
         let main: &Main = &self.main;
-        let replay = main.read(cx).config.replay;
-        let seconds = crate::config::REPLAY_SECONDS.map(|s| {
-            let label = if s < 60 { format!("{s} s") } else { format!("{} min", s / 60) };
-            (label, s)
-        });
+        let config = &main.read(cx).config;
+        let replay = config.replay;
+        let memory = dialogs::replay_memory(config, replay.seconds);
+        let custom = (!REPLAY_SECONDS.contains(&replay.seconds)).then_some(replay.seconds);
+        let seconds = REPLAY_SECONDS.into_iter().chain(custom).map(|s| (duration_label(s), s)).collect();
         group(
             tr("Repetición instantánea", "Instant replay"),
             [
@@ -237,7 +238,15 @@ impl SettingsView {
                         "Lo último que ha pasado se guarda en memoria, ya codificado, hasta que pulses Guardar.",
                         "The last moments stay in memory, already encoded, until you press Save.",
                     )),
-                    choice("replay-seconds", main, seconds.to_vec(), replay.seconds, false, |m, s, cx| m.set_replay_seconds(s, cx)),
+                    h_flex()
+                        .gap_2()
+                        .child(choice("replay-seconds", main, seconds, replay.seconds, false, |m, s, cx| m.set_replay_seconds(s, cx)))
+                        .child(
+                            Button::new("replay-other").small().outline().label(tr("Otra…", "Other…")).on_click(on(
+                                main,
+                                |m, _: &ClickEvent, window, cx| dialogs::replay_length(m, window, cx),
+                            )),
+                        ),
                     cx,
                 ),
                 row(
@@ -255,6 +264,7 @@ impl SettingsView {
             ],
             cx,
         )
+        .child(footnote(memory, cx))
     }
 
     pub(super) fn ducking_group(&self, cx: &App) -> Div {

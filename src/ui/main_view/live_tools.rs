@@ -253,10 +253,7 @@ impl MainView {
 
     pub fn set_replay_seconds(&mut self, seconds: u32, cx: &mut Context<Self>) {
         self.config.replay.seconds = seconds;
-        if self.engine.is_replaying() {
-            self.engine.stop_replay();
-            self.start_replay(cx);
-        }
+        self.engine.set_replay_seconds(seconds);
         self.settings_changed(cx);
     }
 

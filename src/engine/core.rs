@@ -1534,6 +1534,15 @@ impl Engine {
         self.inner.sync_captures();
     }
 
+    /// Cambia la duración de la repetición en marcha, sin perder lo guardado.
+    pub fn set_replay_seconds(&self, seconds: u32) {
+        for hub in self.all_hubs() {
+            if let Some(replay) = hub.replay.read().as_ref() {
+                replay.set_seconds(seconds);
+            }
+        }
+    }
+
     pub fn is_replaying(&self) -> bool {
         self.replay_seconds().is_some()
     }

@@ -4,6 +4,7 @@
 //! Panel inferior: escenas, fuentes, mezclador, destinos y barra de estado.
 
 use super::*;
+use crate::config::{REPLAY_SECONDS, duration_label};
 
 pub(super) struct Dock {
     pub(super) main: Entity<MainView>,
@@ -1343,6 +1344,9 @@ impl Dock {
             TransitionKind::Cut => transition.kind.label().to_string(),
             kind => format!("{} · {} ms", kind.label(), transition.duration_ms),
         };
+        let replay_seconds = m.config.replay.seconds;
+        let replay_length = duration_label(replay_seconds);
+        let replay_menu = main.downgrade();
         let weak = main.downgrade();
         let transition_menu = Button::new("transition")
             .ghost()
@@ -1442,15 +1446,35 @@ impl Dock {
                             .icon(AppIcon::RotateCcw.icon())
                             .label(if m.tools.replaying { tr("Guardar", "Save") } else { tr("Repetición", "Replay") })
                             .tooltip(if m.tools.replaying {
-                                trf!("Guarda los últimos {} s", "Saves the last {} s", m.config.replay.seconds)
+                                trf!("Guarda los últimos {}", "Saves the last {}", replay_length)
                             } else {
                                 trf!(
-                                    "Activa la repetición instantánea de {} s (guarda en memoria lo ya codificado)",
-                                    "Turns on the {} s instant replay (keeps what's already encoded in memory)",
-                                    m.config.replay.seconds
+                                    "Activa la repetición instantánea de {} (guarda en memoria lo ya codificado)",
+                                    "Turns on the {} instant replay (keeps what's already encoded in memory)",
+                                    replay_length
                                 )
                             })
                             .on_click(on(main, |m, _: &ClickEvent, _, cx| m.save_replay(cx))),
+                    )
+                    .child(
+                        tool("replay-length", IconName::ChevronDown, tr("Duración de la repetición", "Replay length"))
+                            .debug_selector(|| "replay-length".into())
+                            .dropdown_menu(move |mut menu, _, _| {
+                                menu = menu.label(tr("Guardar los últimos", "Save the last"));
+                                let custom = (!REPLAY_SECONDS.contains(&replay_seconds)).then_some(replay_seconds);
+                                for seconds in REPLAY_SECONDS.into_iter().chain(custom) {
+                                    let weak = replay_menu.clone();
+                                    let item = PopupMenuItem::new(duration_label(seconds)).checked(seconds == replay_seconds);
+                                    menu = menu.item(item.on_click(move |_, _, cx| {
+                                        weak.update(cx, |m, cx| m.set_replay_seconds(seconds, cx)).ok();
+                                    }));
+                                }
+                                menu.separator().item(menu_item(
+                                    &replay_menu,
+                                    tr("Otra duración…", "Other length…"),
+                                    dialogs::replay_length,
+                                ))
+                            }),
                     )
                     .when(m.tools.replaying, |el| {
                         el.child(

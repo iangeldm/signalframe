@@ -262,3 +262,18 @@ fn old_configs_load_without_crop() {
     let loaded: Source = serde_json::from_value(json).unwrap();
     assert!(loaded.crop.is_empty());
 }
+
+#[test]
+fn replay_length_is_free_within_its_range() {
+    use super::{REPLAY_SECONDS, duration_label, parse_replay_seconds};
+    let parsed = ["30", " 95 ", "1:30", "15:00", "4", "901", "1:75", "", "abc", "-30"].map(parse_replay_seconds);
+    assert_eq!(parsed, [Some(30), Some(95), Some(90), Some(900), None, None, None, None, None, None]);
+    assert!(REPLAY_SECONDS.iter().all(|s| parse_replay_seconds(&s.to_string()) == Some(*s)));
+    assert_eq!([45, 120, 90].map(duration_label), ["45 s", "2 min", "1 min 30 s"]);
+
+    let mut config = Config::default();
+    assert_eq!(config.replay.seconds, 30);
+    config.output.video_bitrate_kbps = 7_840;
+    config.output.audio_bitrate_kbps = 160;
+    assert_eq!(config.replay_bytes(30), 30_000_000);
+}

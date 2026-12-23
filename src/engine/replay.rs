@@ -7,9 +7,10 @@
 use super::flv::{MediaPacket, PacketKind, StreamInfo};
 use parking_lot::Mutex;
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Tope de memoria: con mucho bitrate y muchos minutos se guarda menos tiempo.
-const MAX_BYTES: usize = 768 * 1024 * 1024;
+pub const MAX_BYTES: usize = 768 * 1024 * 1024;
 
 #[derive(Default)]
 struct Queue {
@@ -19,7 +20,7 @@ struct Queue {
 
 pub struct ReplayBuffer {
     pub info: StreamInfo,
-    span_ms: u32,
+    span_ms: AtomicU32,
     max_bytes: usize,
     queue: Mutex<Queue>,
 }
@@ -30,7 +31,14 @@ fn is_keyframe(pkt: &MediaPacket) -> bool {
 
 impl ReplayBuffer {
     pub fn new(info: StreamInfo, seconds: u32) -> Self {
-        Self { info, span_ms: seconds.saturating_mul(1000), max_bytes: MAX_BYTES, queue: Mutex::default() }
+        let span_ms = AtomicU32::new(seconds.saturating_mul(1000));
+        Self { info, span_ms, max_bytes: MAX_BYTES, queue: Mutex::default() }
+    }
+
+    /// Cambia la duración sin perder lo guardado: lo que sobre se suelta en el
+    /// siguiente keyframe.
+    pub fn set_seconds(&self, seconds: u32) {
+        self.span_ms.store(seconds.saturating_mul(1000), Ordering::Relaxed);
     }
 
     pub fn push(&self, pkt: &MediaPacket) {
@@ -42,7 +50,7 @@ impl ReplayBuffer {
         queue.packets.push_back(pkt.clone());
         // Sólo se recorta por keyframes: lo guardado siempre se puede abrir.
         if is_keyframe(pkt) {
-            queue.trim(pkt.ts_ms, self.span_ms, self.max_bytes);
+            queue.trim(pkt.ts_ms, self.span_ms.load(Ordering::Relaxed), self.max_bytes);
         }
     }
 
@@ -104,6 +112,18 @@ mod tests {
         assert!(is_keyframe(&packets[0]));
         assert!((15..=18).contains(&buffer.seconds()), "{} s", buffer.seconds());
         assert_eq!(buffer.queue.lock().bytes, packets.len() * 100, "la cuenta de memoria cuadra");
+    }
+
+    #[test]
+    fn changing_the_length_keeps_what_was_stored() {
+        let buffer = ReplayBuffer::new(info(), 30);
+        filled(&buffer);
+        let before = buffer.seconds();
+        buffer.set_seconds(60);
+        assert_eq!(buffer.seconds(), before);
+        buffer.set_seconds(10);
+        buffer.push(&video(60_000, true));
+        assert!((10..=13).contains(&buffer.seconds()), "{} s", buffer.seconds());
     }
 
     #[test]

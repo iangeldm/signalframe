@@ -121,6 +121,29 @@ fn the_mixer_shows_extra_inputs_and_their_filters(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_replay_length_can_be_typed(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, test_config());
+    let main = shell.read_with(cx, |shell, _| shell.main().clone());
+    cx.update_window(handle, |_, window, cx| {
+        main.update(cx, |m, cx| {
+            m.set_replay_seconds(95, cx);
+            crate::ui::dialogs::replay_length(m, window, cx);
+        });
+        frame(window, cx);
+        assert!(window.has_active_dialog(cx));
+    })
+    .unwrap();
+    cx.simulate_keystrokes(handle, "ctrl-a 4 enter");
+    cx.update_window(handle, |_, window, cx| assert!(window.has_active_dialog(cx), "4 s no vale: sigue abierto")).unwrap();
+    cx.simulate_keystrokes(handle, "ctrl-a 7 5 enter");
+    cx.update_window(handle, |_, window, cx| assert!(!window.has_active_dialog(cx))).unwrap();
+    main.update(cx, |m, _| {
+        assert_eq!(m.config.replay.seconds, 75);
+        m.engine.shutdown();
+    });
+}
+
+#[gpui_kit::test]
 fn templates_fill_both_canvases(cx: &mut TestAppContext) {
     let mut config = test_config();
     config.vertical.enabled = true;
