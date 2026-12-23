@@ -372,10 +372,25 @@ impl SettingsView {
                 this.load_config(async move { Some(import.await.map(|i| (i.config, i.notes))) }, window, cx);
             }),
         );
+        let pack = Button::new("package-save").white().small().label(tr("Exportar…", "Export…")).on_click(
+            cx.listener(|this, _: &ClickEvent, window, cx| crate::ui::package::export(this.main.clone(), window, cx)),
+        );
+        let unpack = Button::new("package-load").white().small().disabled(live).label(tr("Importar…", "Import…")).on_click(
+            cx.listener(|this, _: &ClickEvent, window, cx| crate::ui::package::import(this.main.clone(), window, cx)),
+        );
         let cx: &App = cx;
         group(
             tr("Configuración", "Configuration"),
             [
+                row(
+                    tr("Llevar todo a otro PC", "Move everything to another PC"),
+                    Some(tr(
+                        "Un solo archivo con los ajustes, las escenas y sus imágenes, vídeos y sonidos. Las claves, sólo con contraseña.",
+                        "A single file with your settings, scenes and their images, videos and sounds. Keys only with a password.",
+                    )),
+                    h_flex().gap_2().child(pack).child(unpack),
+                    cx,
+                ),
                 row(
                     tr("Copia de seguridad", "Backup"),
                     Some(tr(
@@ -411,20 +426,7 @@ impl SettingsView {
             let Some(loaded) = load.await else { return };
             cx.update(|window, cx| {
                 let applied = loaded.and_then(|(config, notes)| {
-                    main.update(cx, |m, cx| {
-                        if m.is_live() {
-                            anyhow::bail!(tr(
-                                "Detén la emisión, la grabación y la repetición antes.",
-                                "Stop streaming, recording and the replay first.",
-                            ));
-                        }
-                        m.config.save()?;
-                        let path = Config::path();
-                        let backup = path.with_extension(format!("json.backup-{}", crate::config::now_ms() / 1000));
-                        std::fs::copy(&path, &backup)?;
-                        m.replace_config(config, window, cx);
-                        Ok(())
-                    })?;
+                    main.update(cx, |m, cx| m.swap_config(config, false, window, cx))?;
                     Ok(notes)
                 });
                 match applied {

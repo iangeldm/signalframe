@@ -14,6 +14,7 @@ mod config;
 mod engine;
 mod logging;
 mod oauth;
+mod package;
 mod obs_import;
 mod selftest;
 mod twitch;

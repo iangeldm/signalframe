@@ -65,7 +65,7 @@ Ya existe y se amplía, no se rehace: chat Twitch + YouTube, espectadores en la 
 
 ## Tanda 4: llevarse todo a otro PC
 
-- [ ] **28 · Paquete `.sfpack` (ZIP).** En Ajustes → General: exportar e importar.
+- [x] **28 · Paquete `.sfpack` (ZIP).** En Ajustes → General: exportar e importar.
   - Contiene ajustes, escenas, orden, atajos, filtros, imágenes, vídeos, sonidos y páginas locales. Las rutas se reescriben al importar.
   - Claves y sesiones: sólo con contraseña (Argon2id + ChaCha20-Poly1305), y al importar se vuelven a cifrar para el nuevo usuario de Windows.
   - Las URL de navegador pueden llevar tokens de alertas: el diálogo lo advierte si exportas sin contraseña.

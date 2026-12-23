@@ -283,3 +283,35 @@ fn a_channel_shows_its_chat_without_an_account(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| frame(window, cx)).unwrap();
     main.update(cx, |m, _| m.engine.shutdown());
 }
+
+/// Al importar un paquete, sus cuentas sólo entran si aquí no hay ninguna.
+#[gpui_kit::test]
+fn an_imported_package_never_replaces_a_connected_account(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, test_config());
+    let main = shell.read_with(cx, |shell, _| shell.main().clone());
+    let package = |login: &str| {
+        let mut config = test_config();
+        config.scenes[0].name = login.into();
+        config.twitch = Some(crate::config::TwitchAccount {
+            user_id: login.into(),
+            login: login.into(),
+            display_name: login.into(),
+            access_token: "a".into(),
+            refresh_token: "r".into(),
+        });
+        config
+    };
+    for (login, accounts, expected) in [("copia", false, None), ("ana", true, Some("ana")), ("luis", true, Some("ana"))] {
+        cx.update_window(handle, |_, window, cx| {
+            main.update(cx, |m, cx| m.swap_config(package(login), accounts, window, cx)).unwrap();
+        })
+        .unwrap();
+        cx.run_until_parked();
+        main.read_with(cx, |m, cx| {
+            assert_eq!(m.config.scenes[0].name, login);
+            assert_eq!(m.config.twitch.as_ref().map(|t| t.login.as_str()), expected, "{login}");
+            assert_eq!(m.twitch.read(cx).user.as_ref().map(|u| u.login.as_str()), expected, "{login}");
+        });
+    }
+    main.update(cx, |m, _| m.engine.shutdown());
+}

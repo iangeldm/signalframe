@@ -881,6 +881,45 @@ impl MainView {
         cx.notify();
     }
 
+    /// `replace_config` con una copia antes de la actual. Con `accounts`, si no hay
+    /// una cuenta conectada se abre la que traiga `config`.
+    pub fn swap_config(&mut self, config: Config, accounts: bool, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<()> {
+        if self.is_live() {
+            anyhow::bail!(tr(
+                "Detén la emisión, la grabación y la repetición antes.",
+                "Stop streaming, recording and the replay first.",
+            ));
+        }
+        self.config.save()?;
+        let path = Config::path();
+        std::fs::copy(&path, path.with_extension(format!("json.backup-{}", crate::config::now_ms() / 1000)))?;
+        let (twitch, youtube) = (config.twitch.clone().filter(|_| accounts), config.youtube.clone().filter(|_| accounts));
+        self.replace_config(config, window, cx);
+        let new_twitch = self.config.twitch.is_none();
+        let new_youtube = self.config.youtube.is_none() && youtube.is_some();
+        if new_twitch {
+            self.config.twitch = twitch;
+        }
+        if new_youtube {
+            self.config.youtube = youtube;
+        }
+        // Las sesiones leen esta vista: se abren al acabar.
+        let (main, handle) = (cx.entity(), window.window_handle());
+        cx.defer(move |cx| {
+            let m = main.read(cx);
+            let (twitch, youtube, kick) = (m.twitch.clone(), m.youtube.clone(), m.kick.clone());
+            let (user, channel, slug) = (m.config.twitch.clone(), m.config.youtube.clone(), m.config.kick_chat_channel.clone());
+            if new_twitch {
+                twitch.update(cx, |t, cx| t.start(user, handle, cx));
+            }
+            if new_youtube {
+                youtube.update(cx, |y, cx| y.start(channel, handle, cx));
+            }
+            kick.update(cx, |k, cx| k.read_channel(&slug, cx));
+        });
+        Ok(())
+    }
+
     /// Sustituye toda la configuración (copia restaurada, importada de OBS). Las
     /// cuentas conectadas siguen siendo las de ahora. No en directo.
     pub fn replace_config(&mut self, mut config: Config, window: &mut Window, cx: &mut Context<Self>) {

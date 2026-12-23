@@ -11,6 +11,7 @@ mod kick;
 mod main_view;
 mod measured;
 mod meters;
+mod package;
 mod preview_image;
 mod settings;
 mod sounds;

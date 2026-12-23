@@ -7,9 +7,11 @@ publish = false
 
 [dependencies]
 anyhow = "1.0.104"
+argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
 arrayvec = "0.7.8"
 async-channel = "2.5.0"
 bytes = "1.12.1"
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 crossbeam-channel = "0.5.17"
 dirs = "7.0.0"
@@ -27,6 +29,7 @@ serde_json = "1.0.154"
 sha2 = "0.11"
 tempfile = "3.27.0"
 webpki-roots = "1.0.12"
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 
 [workspace]
 members = ["crates/platform"]
