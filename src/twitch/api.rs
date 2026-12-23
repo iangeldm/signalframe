@@ -398,6 +398,10 @@ impl Client {
                 self.helix("DELETE", &format!("/moderation/chat?{ids}"), None)?;
                 Ok(tr("Chat vaciado", "Chat cleared").into())
             }
+            Command::Delete(id) => {
+                self.helix("DELETE", &format!("/moderation/chat?{ids}&message_id={}", http::encode(id)), None)?;
+                Ok(tr("Mensaje borrado", "Message deleted").into())
+            }
             Command::Slow(Some(secs)) => {
                 settings(json!({ "slow_mode": true, "slow_mode_wait_time": secs }), &trf!("Modo lento: {secs} s", "Slow mode: {secs} s"))
             }

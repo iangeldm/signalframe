@@ -19,8 +19,7 @@ pub fn channel_name(text: &str) -> String {
     let name = text.rsplit('/').next().unwrap_or(text).trim_start_matches('@');
     // Va tal cual en una dirección: sólo lo que Kick admite.
     let valid = !name.is_empty() && name.len() <= 50 && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'));
-    // En las direcciones, Kick escribe los guiones bajos como guiones.
-    if valid { name.to_lowercase().replace('_', "-") } else { String::new() }
+    if valid { name.to_lowercase() } else { String::new() }
 }
 
 /// Lo que se necesita de un canal.
@@ -45,6 +44,14 @@ fn parse_channel(value: &Value) -> Option<Channel> {
 
 /// Datos públicos de un canal. `Ok(None)` si no existe.
 pub fn channel(name: &str) -> Result<Option<Channel>> {
+    // La dirección de «Ana_Dev» puede ser «ana_dev» o «ana-dev», según el canal.
+    match find_channel(name)? {
+        None if name.contains('_') => find_channel(&name.replace('_', "-")),
+        found => Ok(found),
+    }
+}
+
+fn find_channel(name: &str) -> Result<Option<Channel>> {
     let resp = http::request("GET", &format!("https://kick.com/api/v2/channels/{name}"), &[], Body::None)?;
     match resp.status {
         404 => return Ok(None),
@@ -90,9 +97,10 @@ mod tests {
 
     #[test]
     fn channel_names_come_from_names_handles_and_urls() {
-        for text in ["ana-dev", " @Ana_Dev ", "https://kick.com/ana-dev", "kick.com/ana-dev/"] {
-            assert_eq!(channel_name(text), "ana-dev");
+        for text in ["ana_dev", " @Ana_Dev ", "https://kick.com/ana_dev", "kick.com/ana_dev/"] {
+            assert_eq!(channel_name(text), "ana_dev");
         }
+        assert_eq!(channel_name("kick.com/ana-dev"), "ana-dev");
         for text in ["", "dos palabras", "a?b=1", "../x y"] {
             assert_eq!(channel_name(text), "");
         }

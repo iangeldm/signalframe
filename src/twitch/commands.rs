@@ -115,6 +115,8 @@ pub enum Command {
     Unban(String),
     Timeout { user: String, seconds: u32, reason: String },
     Clear,
+    /// Borra un mensaje. Sólo desde su menú: nadie escribe su identificador.
+    Delete(String),
     /// `None` desactiva el modo.
     Slow(Option<u32>),
     Followers(Option<u32>),

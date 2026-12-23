@@ -37,7 +37,7 @@ fn caption_font() -> &'static str {
 /// Minimizar, maximizar/restaurar y cerrar, con las medidas de Windows (46 px de
 /// ancho, toda la altura de la barra). No llevan `on_click`: al marcar su zona,
 /// Windows los trata como los suyos (incluido el menú de acoplar de Windows 11).
-fn caption_buttons(maximized: bool, foreground: Hsla) -> Div {
+pub fn caption_buttons(maximized: bool, foreground: Hsla) -> Div {
     let button = |id: &'static str, glyph: &'static str, area: WindowControlArea| {
         let close = area == WindowControlArea::Close;
         h_flex()

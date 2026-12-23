@@ -19,7 +19,7 @@ use super::youtube::YouTube;
 use super::{CopyItem, PasteItem, Redo, Undo};
 use super::{
     AppIcon, DeleteSelected, NudgeDown, NudgeLeft, NudgeRight, NudgeUp, OpenSettings, ShowAbout, ToggleRecord,
-    ToggleStream, ToggleChatPanel, ChatZoomIn, ChatZoomOut, format_bytes, format_clock, steady,
+    ToggleStream, ToggleChatPanel, ChatZoomIn, ChatZoomOut, ChatZoomReset, format_bytes, format_clock, steady,
 };
 use super::{Scene1, Scene2, Scene3, Scene4, Scene5, Scene6, Scene7, Scene8, Scene9};
 use crate::config::{
@@ -69,6 +69,7 @@ pub use dock::format_count;
 pub use dock::HOLD_TO_TOGGLE;
 use preview::*;
 use top_bar::*;
+pub use top_bar::caption_buttons;
 
 /// `SIGNALFRAME_DEBUG_UI`: traza ticks y repintados del preview. Se lee una vez
 /// (consultar el entorno en cada frame toma un cerrojo global y reserva memoria).
@@ -83,6 +84,8 @@ const DOCK_MIN_HEIGHT: f32 = 160.;
 /// Lo mínimo que se deja al preview al agrandar el panel inferior.
 const PREVIEW_MIN_HEIGHT: f32 = 140.;
 const STATUS_HEIGHT: f32 = 28.;
+/// Pasos del 10 % que puede cambiar la letra del chat.
+const CHAT_ZOOM: (i32, i32) = (-3, 10);
 pub(crate) const TOP_HEIGHT: f32 = 40.;
 const STAGE_PADDING: f32 = 18.;
 const HANDLE: f32 = 9.;
@@ -193,6 +196,8 @@ pub struct MainView {
     pub updater: Entity<Updater>,
     /// Mensaje del chat que se muestra ahora en el directo.
     pub chat_highlight: Option<crate::config::ChatHighlight>,
+    /// La ventana del chat, si está abierta (ver `chat_window`).
+    pub chat_window: Option<AnyWindowHandle>,
     /// Lienzo que se edita en el preview (ver `editing_canvas`).
     pub editing: Canvas,
     /// Se ve el lienzo vertical aunque esté apagado (ver `toggle_vertical_preview`).
@@ -326,6 +331,7 @@ impl MainView {
             kick,
             updater,
             chat_highlight: None,
+            chat_window: None,
             editing: Canvas::Main,
             vertical_preview: false,
             viewers: Viewers::default(),
@@ -651,7 +657,10 @@ impl MainView {
     }
 
     pub fn toggle_chat_panel(&mut self, cx: &mut Context<Self>) {
-        if self.has_chat_accounts() {
+        // Con el chat en su ventana, el botón la trae delante.
+        if self.chat_window.is_some() {
+            self.open_chat_window(cx);
+        } else if self.has_chat_accounts() {
             self.config.ui.twitch_panel = !self.config.ui.twitch_panel;
             self.settings_changed(cx);
         }
@@ -665,7 +674,7 @@ impl MainView {
 
     /// Agranda (o reduce) la letra del chat.
     pub fn zoom_chat(&mut self, steps: i32, cx: &mut Context<Self>) {
-        self.config.ui.chat_zoom = (self.config.ui.chat_zoom + steps).clamp(-3, 10);
+        self.config.ui.chat_zoom = (self.config.ui.chat_zoom + steps).clamp(CHAT_ZOOM.0, CHAT_ZOOM.1);
         self.chat_look_changed(cx);
     }
 
@@ -1486,6 +1495,26 @@ impl MainView {
         }
     }
 
+    pub fn open_chat_window(&self, cx: &mut Context<Self>) {
+        let main = cx.entity();
+        cx.defer(move |cx| super::chat_window::open(&main, cx));
+    }
+
+    /// Se llama con cada paso al mover la ventana: se guarda luego, con lo demás.
+    pub fn remember_chat_window(&mut self, bounds: [f32; 4]) {
+        if self.config.ui.chat_window.bounds != Some(bounds) {
+            self.config.ui.chat_window.bounds = Some(bounds);
+            self.dirty = true;
+        }
+    }
+
+    /// Letra de la ventana del chat; sin `steps`, la normal.
+    pub fn zoom_chat_window(&mut self, steps: Option<i32>, cx: &mut Context<Self>) {
+        let zoom = &mut self.config.ui.chat_window.zoom;
+        *zoom = steps.map_or(0, |steps| (*zoom + steps).clamp(CHAT_ZOOM.0, CHAT_ZOOM.1));
+        self.settings_changed(cx);
+    }
+
     // ----- emisión y grabación -----
 
     /// Botón y atajo de emisión: al iniciar, antes revisa que todo esté en
@@ -1687,7 +1716,7 @@ pub struct Shell {
 
 fn chat_panel_visible(main: &Entity<MainView>, cx: &App) -> bool {
     let m = main.read(cx);
-    m.config.ui.twitch_panel && m.has_chat_accounts()
+    m.config.ui.twitch_panel && m.has_chat_accounts() && m.chat_window.is_none()
 }
 
 impl Shell {
@@ -1705,9 +1734,9 @@ impl Shell {
         focus.focus(window, cx);
 
         // Twitch y YouTube: retoman las sesiones guardadas y se prepara el panel de chat.
-        let (chat, twitch, youtube) = {
+        let (twitch, youtube) = {
             let m = main.read(cx);
-            (m.chat.clone(), m.twitch.clone(), m.youtube.clone())
+            (m.twitch.clone(), m.youtube.clone())
         };
         let (twitch_account, youtube_account) = {
             let config = &main.read(cx).config;
@@ -1723,7 +1752,7 @@ impl Shell {
         updater.update(cx, |u, cx| u.start(handle, cx));
         // Desde el menú, también con el foco en un diálogo.
         App::on_action(cx, move |_: &super::CheckForUpdates, cx| updater.update(cx, |u, cx| u.check(true, cx)));
-        let chat_panel = cx.new(|cx| LivePanel::new(main.clone(), chat, twitch, youtube, kick, window, cx));
+        let chat_panel = cx.new(|cx| LivePanel::new(main.clone(), window, cx));
         let show_chat = chat_panel_visible(&main, cx);
         let _subs = vec![
             cx.observe(&main, |this: &mut Self, main, cx| {
@@ -1767,6 +1796,13 @@ impl Shell {
             cx.background_spawn(async move { engine.wait_for_outputs() })
         })
         .detach();
+
+        // El chat estaba en su ventana al salir.
+        main.update(cx, |m, cx| {
+            if m.config.ui.chat_window.open && m.has_chat_accounts() {
+                m.open_chat_window(cx);
+            }
+        });
 
         // Flags de depuración: --settings[=N], --stream, --record (se ejecutan tras abrir la ventana).
         let args: Vec<String> = std::env::args().collect();
@@ -1863,6 +1899,10 @@ impl Shell {
     fn finish_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let engine = self.shutdown(cx);
         window.close_all_dialogs(cx);
+        // La app termina al cerrarse la última ventana.
+        if let Some(chat) = self.main.read(cx).chat_window {
+            cx.defer(move |cx| _ = chat.update(cx, |_, window, _| window.remove_window()));
+        }
         cx.notify();
         let stopped = cx.background_spawn(async move { engine.wait_for_outputs() });
         window
@@ -1988,6 +2028,10 @@ impl Render for Shell {
             .on_action(on(main, |m, _: &ToggleChatPanel, _, cx| m.toggle_chat_panel(cx)))
             .on_action(on(main, |m, _: &ChatZoomIn, _, cx| m.zoom_chat(1, cx)))
             .on_action(on(main, |m, _: &ChatZoomOut, _, cx| m.zoom_chat(-1, cx)))
+            .on_action(on(main, |m, _: &ChatZoomReset, _, cx| {
+                let zoom = m.config.ui.chat_zoom;
+                m.zoom_chat(-zoom, cx);
+            }))
             .on_action(on(main, |m, _: &NudgeLeft, _, cx| m.nudge(-1., 0., cx)))
             .on_action(on(main, |m, _: &NudgeRight, _, cx| m.nudge(1., 0., cx)))
             .on_action(on(main, |m, _: &NudgeUp, _, cx| m.nudge(0., -1., cx)))

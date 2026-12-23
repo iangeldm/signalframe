@@ -15,6 +15,7 @@ mod preview_image;
 mod settings;
 mod sounds;
 mod chat;
+mod chat_window;
 mod live_panel;
 mod twitch;
 mod update;
@@ -42,7 +43,7 @@ actions!(
     [
         Quit, ShowAbout, OpenSettings, ToggleStream, ToggleRecord, DeleteSelected, NudgeLeft, NudgeRight, NudgeUp, NudgeDown,
         Scene1, Scene2, Scene3, Scene4, Scene5, Scene6, Scene7, Scene8, Scene9, Undo, Redo, CopyItem, PasteItem,
-        ToggleChatPanel, ChatZoomIn, ChatZoomOut, CheckForUpdates
+        ToggleChatPanel, ChatZoomIn, ChatZoomOut, ChatZoomReset, CloseChatWindow, CheckForUpdates
     ]
 );
 
@@ -205,7 +206,7 @@ struct AppAssets;
 
 // Los de Lucide que gpui-kit no incluye de serie: uno que falte aquí no se ve
 // (lo comprueba `every_icon_is_bundled`).
-gpui_kit::assets::icon_assets!(ExtraIcons, [CircleStop, Funnel, Gamepad2, Headphones, Keyboard, Music, Volume2]);
+gpui_kit::assets::icon_assets!(ExtraIcons, [ALargeSmall, CircleStop, Funnel, Gamepad2, Headphones, Keyboard, Music, Pin, SquareArrowOutUpRight, Volume2]);
 
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
@@ -383,6 +384,9 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-+", ChatZoomIn, None),
         KeyBinding::new("ctrl-=", ChatZoomIn, None),
         KeyBinding::new("ctrl--", ChatZoomOut, None),
+        KeyBinding::new("ctrl-0", ChatZoomReset, None),
+        // En la ventana del chat cierra esa ventana, no la app.
+        KeyBinding::new("alt-f4", CloseChatWindow, Some("ChatWindow")),
         KeyBinding::new("backspace", DeleteSelected, Some("SignalFrame")),
         KeyBinding::new("delete", DeleteSelected, Some("SignalFrame")),
         KeyBinding::new("left", NudgeLeft, Some("SignalFrame")),

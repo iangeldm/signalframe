@@ -225,8 +225,7 @@ pub struct Chat {
     refresh_pending: bool,
     /// Avisos del moderador sin descartar, con la clave de su línea.
     alerts: Vec<(u64, Message)>,
-    /// Ver `UiSettings::chat_zoom` y `UiSettings::twitch_badges`.
-    zoom: i32,
+    /// Ver `UiSettings::twitch_badges`.
     twitch_badges: bool,
     /// Alertas para las fuentes «Alertas de Twitch».
     twitch_alerts: twitch_alerts::AlertQueue,
@@ -249,22 +248,15 @@ impl Chat {
             dirty_emotes: HashSet::new(),
             refresh_pending: false,
             alerts: Vec::new(),
-            zoom: ui.chat_zoom,
             twitch_badges: ui.twitch_badges,
             twitch_alerts: Default::default(),
         }
     }
 
     pub fn set_look(&mut self, ui: &UiSettings, cx: &mut Context<Self>) {
-        self.zoom = ui.chat_zoom;
         self.twitch_badges = ui.twitch_badges;
         cx.emit(Change::Sizes);
         cx.notify();
-    }
-
-    /// Por cuánto se multiplican los tamaños del chat.
-    pub fn scale(&self) -> f32 {
-        1. + self.zoom as f32 * 0.1
     }
 
     pub fn alerts(&self) -> &[(u64, Message)] {

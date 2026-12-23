@@ -24,6 +24,7 @@
 
 - **Se usa la conexión de la web de Kick.** No es oficial y puede cambiar sin aviso; los ajustes lo dicen.
 - **La clave de la conexión se pide cada vez.** La que circula por internet ya no funciona.
+- **El nombre se busca tal cual y, si no existe, con guion:** la dirección de `Ana_Dev` puede ser `ana_dev` o `ana-dev`.
 - **Un fallo de Kick se queda en Kick.** Se ve en el panel y se reintenta con esperas de hasta un minuto.
 - **WebSocket propio y mínimo** sobre el TLS que ya usa la app, sin dependencias nuevas. Mensajes de 1 MB como máximo.
 - **Los filtros sólo cambian lo que ve quien emite.** El directo y las fuentes «Chat» no se enteran.

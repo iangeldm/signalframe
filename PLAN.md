@@ -57,7 +57,7 @@ Ya existe y se amplía, no se rehace: chat Twitch + YouTube, espectadores en la 
   - `ChatPlatforms` y `Viewers` admiten Kick sin romper perfiles guardados.
   - Filtros en el panel: plataforma, moderadores y suscriptores, menciones y búsqueda. Sólo cambian lo que ves. El icono de plataforma ya se pinta en cada mensaje.
 - [x] **25 · Espectadores visibles.** Total y desglose por plataforma en la barra superior y en el panel de chat. «—» si una plataforma no responde.
-- [ ] **26 · Chat en ventana aparte.** Botón «Sacar chat»: abre otra ventana con el mismo `Chat` y su propio desplazamiento, que hoy vive en `Chat::scroller`.
+- [x] **26 · Chat en ventana aparte.** Botón «Sacar chat»: abre otra ventana con el mismo `Chat` y su propio desplazamiento, que hoy vive en `Chat::scroller`.
   - Ctrl + `+` y Ctrl + `=` agrandan, Ctrl + `-` reduce y Ctrl + `0` restablece. Zoom, tamaño y posición propios y guardados.
   - Opción de siempre encima. Menú por mensaje: copiar, responder, destacar y, en Twitch, borrar o expulsar temporalmente.
   - Al cerrarla vuelve al panel. Al salir de la app se cierra también.

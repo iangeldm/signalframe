@@ -6524,6 +6524,7 @@ dependencies = [
  "log",
  "nnnoiseless",
  "parking_lot 0.13.0",
+ "raw-window-handle",
  "rustls",
  "serde",
  "serde_json",

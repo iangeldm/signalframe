@@ -2028,6 +2028,19 @@ impl TwitchAccount {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChatWindowSettings {
+    /// Estaba abierta: se vuelve a abrir al arrancar.
+    pub open: bool,
+    /// Siempre por encima de las demás ventanas.
+    pub on_top: bool,
+    /// Pasos del 10 % de su letra, aparte de la del panel.
+    pub zoom: i32,
+    /// Dónde está y cuánto ocupa: x, y, ancho y alto.
+    pub bounds: Option<[f32; 4]>,
+}
+
 /// Preferencias de la ventana que se recuerdan entre sesiones.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -2043,6 +2056,8 @@ pub struct UiSettings {
     pub chat_left: bool,
     /// Pasos del 10 % que se ha agrandado (o reducido) la letra del chat.
     pub chat_zoom: i32,
+    /// El chat en su propia ventana.
+    pub chat_window: ChatWindowSettings,
     /// Insignias de Twitch (suscriptor, moderador…) junto a cada mensaje del chat.
     pub twitch_badges: bool,
     /// Lienzos ocultos en el preview cuando hay lienzo vertical (siempre se ve alguno).

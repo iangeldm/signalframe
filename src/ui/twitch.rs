@@ -654,7 +654,7 @@ impl Twitch {
         true
     }
 
-    fn run_command(&mut self, command: Command, cx: &mut Context<Self>) {
+    pub fn run_command(&mut self, command: Command, cx: &mut Context<Self>) {
         let (Some(client), Some(user)) = (self.client.clone(), self.user.clone()) else {
             self.push(Line::Error(tr("Vuelve a conectar Twitch para usar los comandos", "Reconnect Twitch to use commands").into()), cx);
             cx.notify();

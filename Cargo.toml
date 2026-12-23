@@ -20,6 +20,7 @@ log = "0.4.35"
 nnnoiseless = { version = "0.5.2", default-features = false }
 parking_lot = "0.13.0"
 platform = { package = "signalframe-platform", path = "crates/platform" }
+raw-window-handle = "0.6"
 rustls = "0.23"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
