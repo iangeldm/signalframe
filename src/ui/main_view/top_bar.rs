@@ -147,7 +147,12 @@ impl Render for TopBar {
                         el.child(badge(trf!("EN VIVO  {}", "LIVE  {}", format_clock(stats.stream_secs)), palette::live()))
                     })
                     .when(stats.recording, |el| {
-                        el.child(badge(format!("REC  {}", format_clock(stats.record_secs)), palette::live()))
+                        let time = format_clock(stats.record_secs);
+                        el.child(if stats.record_paused {
+                            badge(trf!("REC EN PAUSA  {}", "REC PAUSED  {}", time), palette::warn())
+                        } else {
+                            badge(format!("REC  {time}"), palette::live())
+                        })
                     })
                     .map(|el| {
                         if !m.has_vertical() {

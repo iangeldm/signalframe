@@ -121,6 +121,29 @@ fn the_mixer_shows_extra_inputs_and_their_filters(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+#[cfg_attr(no_hw_encoder, ignore = "necesita un codificador por hardware")]
+fn pausing_the_recording_keeps_the_same_file(cx: &mut TestAppContext) {
+    let mut config = test_config();
+    config.output.record_dir = crate::config::Config::path().parent().unwrap().to_string_lossy().into_owned();
+    let (handle, shell) = open_shell(cx, config);
+    let main = shell.read_with(cx, |shell, _| shell.main().clone());
+    main.update(cx, |m, cx| {
+        m.toggle_record_pause(cx);
+        assert!(!m.stats.record_paused, "sin grabar no hay nada que pausar");
+        let path = m.engine.start_record(&m.config).unwrap();
+        m.run_mouse_action(MouseAction::ToggleRecordPause, cx);
+        assert!(m.stats.recording && m.stats.record_paused);
+        assert!(!m.config.audio.mic_muted && m.tools.on_break.is_none(), "el directo no cambia");
+        m.toggle_record_pause(cx);
+        assert!(m.stats.recording && !m.stats.record_paused);
+        assert_eq!(m.engine.stop_record(), Some(path));
+        assert!(!m.engine.stats().record_paused);
+    });
+    cx.update_window(handle, |_, window, cx| frame(window, cx)).unwrap();
+    main.update(cx, |m, _| m.engine.shutdown());
+}
+
+#[gpui_kit::test]
 fn the_replay_length_can_be_typed(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, test_config());
     let main = shell.read_with(cx, |shell, _| shell.main().clone());

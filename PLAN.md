@@ -35,7 +35,7 @@ Ya existe y se amplía, no se rehace: chat Twitch + YouTube, espectadores en la 
 
 ## Tanda 2: grabación y audio
 
-- [ ] **21 · Dos pausas.** En `controls_panel` (`dock.rs`):
+- [x] **21 · Dos pausas.** En `controls_panel` (`dock.rs`):
   - La pausa actual (escena de descanso y micro silenciado) pasa debajo de «Iniciar transmisión».
   - Su sitio lo ocupa «Pausar grabación», activo sólo al grabar.
   - Al reanudar se pide un keyframe y `Rebase` (`recorder.rs`) resta el hueco: sale **un solo MP4** continuo, sin recodificar. El directo no se entera.

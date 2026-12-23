@@ -1399,6 +1399,24 @@ impl Dock {
                         n => trf!("Emitirás a {n} destinos a la vez", "You'll stream to {n} destinations at once"),
                     }),
             )
+            .child(
+                Button::new("break")
+                    .debug_selector(|| "break".into())
+                    .w_full()
+                    .small()
+                    .icon(if m.tools.on_break.is_some() { AppIcon::Play.icon() } else { AppIcon::Pause.icon() })
+                    .label(if m.tools.on_break.is_some() {
+                        tr("Volver de la pausa", "Come back")
+                    } else {
+                        tr("Pausar directo", "Take a break")
+                    })
+                    .map(|b| if m.tools.on_break.is_some() { b.danger() } else { b.secondary() })
+                    .tooltip(tr(
+                        "Pasa a la escena de descanso y silencia el micro; al volver lo deja todo como estaba",
+                        "Switches to the break scene and mutes the mic; coming back puts everything as it was",
+                    ))
+                    .on_click(on(main, |m, _: &ClickEvent, _, cx| m.toggle_break(cx))),
+            )
             .when(streaming, |body| {
                 let resync = Button::new("resync-stream")
                     .w_full()
@@ -1426,17 +1444,23 @@ impl Dock {
                     .w_full()
                     .gap_2()
                     .child(
-                        Button::new("break")
+                        Button::new("record-pause")
+                            .debug_selector(|| "record-pause".into())
                             .flex_1()
                             .small()
-                            .icon(AppIcon::Pause.icon())
-                            .label(if m.tools.on_break.is_some() { tr("Volver", "I'm back") } else { tr("Pausa", "Break") })
-                            .map(|b| if m.tools.on_break.is_some() { b.danger() } else { b.secondary() })
-                            .tooltip(tr(
-                                "Pasa a la escena de descanso y silencia el micro; al volver lo deja todo como estaba",
-                                "Switches to the break scene and mutes the mic; coming back puts everything as it was",
-                            ))
-                            .on_click(on(main, |m, _: &ClickEvent, _, cx| m.toggle_break(cx))),
+                            .icon(if m.stats.record_paused { AppIcon::Play.icon() } else { AppIcon::Pause.icon() })
+                            .label(if m.stats.record_paused { tr("Reanudar", "Resume") } else { tr("Pausar", "Pause") })
+                            .map(|b| if m.stats.record_paused { b.danger() } else { b.secondary() })
+                            .disabled(!recording)
+                            .tooltip(if m.stats.record_paused {
+                                tr("Seguir grabando en el mismo vídeo", "Keep recording to the same video")
+                            } else {
+                                tr(
+                                    "Pausar la grabación: al reanudar sigue en el mismo vídeo, sin el corte",
+                                    "Pause recording: it resumes in the same video, without the gap",
+                                )
+                            })
+                            .on_click(on(main, |m, _: &ClickEvent, _, cx| m.toggle_record_pause(cx))),
                     )
                     .child(
                         Button::new("replay")
@@ -1619,13 +1643,18 @@ pub(super) fn status_bar(main: &Entity<MainView>, cx: &App) -> Div {
             item(Some(AppIcon::Radio.icon()), tr("Sin emisión", "Not streaming"), muted)
         })
         .when(s.recording, |el| {
+            let (icon, label, color) = if s.record_paused {
+                (AppIcon::Pause, tr("PAUSA", "PAUSED"), palette::warn())
+            } else {
+                (AppIcon::Record, "REC", palette::live())
+            };
             el.child(item(
-                Some(AppIcon::Record.icon()),
+                Some(icon.icon()),
                 steady(
-                    format!("REC {} · {}", format_clock(s.record_secs), format_bytes(s.record_bytes)),
-                    "REC 00:00:00 · 000.0 MB",
+                    format!("{label} {} · {}", format_clock(s.record_secs), format_bytes(s.record_bytes)),
+                    "PAUSED 00:00:00 · 000.0 MB",
                 ),
-                palette::live(),
+                color,
             ))
         })
         .when(m.tools.gaming, |el| {

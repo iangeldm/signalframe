@@ -371,6 +371,7 @@ impl MainView {
         let changed = tools_changed
             || stats.streaming != self.stats.streaming
             || stats.recording != self.stats.recording
+            || stats.record_paused != self.stats.record_paused
             || stats.frames_failed != self.stats.frames_failed
             || mics != self.mics
             || default_mic != self.default_mic
@@ -999,6 +1000,7 @@ impl MainView {
             }
             MouseAction::ToggleStream => self.in_window(cx, |m, window, cx| m.toggle_stream(window, cx)),
             MouseAction::ToggleRecord => self.in_window(cx, |m, window, cx| m.toggle_record(window, cx)),
+            MouseAction::ToggleRecordPause => self.toggle_record_pause(cx),
             MouseAction::SaveReplay => self.save_replay(cx),
             MouseAction::ToggleBreak => self.toggle_break(cx),
             MouseAction::StreamMarker => {
@@ -1600,6 +1602,14 @@ impl MainView {
         }
         self.stats = self.engine.stats();
         cx.notify();
+    }
+
+    /// Pausa la grabación o la reanuda, en el mismo archivo.
+    pub fn toggle_record_pause(&mut self, cx: &mut Context<Self>) {
+        if self.engine.set_record_paused(!self.engine.stats().record_paused) {
+            self.stats = self.engine.stats();
+            cx.notify();
+        }
     }
 
     /// Simula un arrastre completo en el preview (coordenadas de lienzo).

@@ -3,6 +3,7 @@
 //! (con --vertical y --late-vertical, el destino vertical entra y sale en pleno directo)
 //! [--resync] resincroniza dos veces durante la emisión de prueba.
 //! [--chat MS] añade la fuente «Chat» con un mensaje cada MS milisegundos (0 = sin mensajes).
+//! [--pause-record] pausa la grabación a un tercio de la prueba y la reanuda a dos tercios.
 //! [--browser URL] [--effects] [--remove-bg] [--vertical] [--transition] [--snapshot RUTA.png]
 //! [--measure-metal] tiempo GPU acumulado en ns y número de previews escalados.
 //! [--image RUTA] añade un logo, [--cover] tapa el vídeo, [--reveal] quita la cartela a mitad, [--browser-adaptive] espacia capturas.
@@ -341,6 +342,10 @@ pub fn run(args: &[String]) -> i32 {
             } else {
                 engine.set_scene(&scene);
             }
+        }
+        if flag(args, "--pause-record") && (i == secs / 3 || i == secs * 2 / 3) {
+            engine.set_record_paused(i == secs / 3);
+            println!("t={}s grabación en pausa: {}", i + 1, engine.stats().record_paused);
         }
         if let Some(dest) = &late_dest {
             if i == secs / 3 {

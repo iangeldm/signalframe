@@ -39,6 +39,35 @@ use render_loop::compositor_loop;
 #[cfg(test)]
 pub(crate) use enhanced_session::tests::fake_server;
 
+/// Tiempo grabado, sin las pausas.
+#[derive(Clone, Copy)]
+struct RecordClock {
+    started: Instant,
+    paused_at: Option<Instant>,
+    paused: Duration,
+}
+
+impl RecordClock {
+    fn start() -> Self {
+        Self { started: Instant::now(), paused_at: None, paused: Duration::ZERO }
+    }
+
+    fn set_paused(&mut self, paused: bool) {
+        match (paused, self.paused_at) {
+            (true, None) => self.paused_at = Some(Instant::now()),
+            (false, Some(at)) => {
+                self.paused += at.elapsed();
+                self.paused_at = None;
+            }
+            _ => {}
+        }
+    }
+
+    fn elapsed(&self) -> Duration {
+        self.paused_at.unwrap_or_else(Instant::now).saturating_duration_since(self.started).saturating_sub(self.paused)
+    }
+}
+
 /// Recibe los paquetes codificados de un lienzo y los reparte a directo y grabación.
 #[derive(Default)]
 struct Hub {
@@ -319,7 +348,9 @@ pub struct Stats {
     pub streaming: bool,
     pub recording: bool,
     pub stream_secs: u64,
+    /// Sin contar las pausas.
     pub record_secs: u64,
+    pub record_paused: bool,
     pub frames_encoded: u64,
     pub frames_lagged: u64,
     /// Frames que el codificador no pudo procesar.
@@ -430,7 +461,7 @@ struct Inner {
     render_session: Mutex<Option<Arc<RenderSession>>>,
     output_workers: OutputWorkers,
     stream_started: Mutex<Option<Instant>>,
-    record_started: Mutex<Option<Instant>>,
+    record_started: Mutex<Option<RecordClock>>,
     last_record_path: Mutex<Option<PathBuf>>,
     last_record_error: Mutex<Arc<Mutex<Option<String>>>>,
     render_fps_x100: AtomicU32,
@@ -1464,7 +1495,7 @@ impl Engine {
                 *hub.recorder.write() = Some(recorder);
                 hub.sync_headers();
                 requester(None, KeyframeNeed::Now);
-                *self.inner.record_started.lock() = Some(Instant::now());
+                *self.inner.record_started.lock() = Some(RecordClock::start());
                 *self.inner.last_record_path.lock() = Some(path.clone());
                 self.inner.sync_captures();
                 Ok(path)
@@ -1474,6 +1505,24 @@ impl Engine {
                 Err(e)
             }
         }
+    }
+
+    /// Pausa o reanuda la grabación, que sigue en el mismo archivo. El directo
+    /// no lo nota. `false` si no se está grabando.
+    pub fn set_record_paused(&self, paused: bool) -> bool {
+        let hubs = self.all_hubs();
+        let mut clock = self.inner.record_started.lock();
+        let Some(clock) = clock.as_mut() else { return false };
+        clock.set_paused(paused);
+        for hub in hubs {
+            if let Some(recorder) = hub.recorder.read().as_ref() {
+                // Un keyframe forzado lo pagarían en calidad los espectadores:
+                // si se comparte codificador con el directo, vale el siguiente.
+                let live = hub.broadcaster.read().is_some();
+                recorder.set_paused(paused, if live { KeyframeNeed::Recovery } else { KeyframeNeed::Now });
+            }
+        }
+        true
     }
 
     pub fn stop_record(&self) -> Option<PathBuf> {
@@ -1596,6 +1645,7 @@ impl Engine {
             frames_lagged: inner.frames_lagged.load(Ordering::Relaxed),
             stream_secs: stream_started.map(|t| t.elapsed().as_secs()).unwrap_or(0),
             record_secs: record_started.map(|t| t.elapsed().as_secs()).unwrap_or(0),
+            record_paused: record_started.is_some_and(|t| t.paused_at.is_some()),
             streaming: stream_started.is_some(),
             recording: record_started.is_some(),
             ..Stats::default()

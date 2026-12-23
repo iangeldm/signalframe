@@ -1936,6 +1936,8 @@ pub enum MouseAction {
     ClearChatHighlight,
     ToggleStream,
     ToggleRecord,
+    /// Pausa la grabación o la reanuda en el mismo archivo.
+    ToggleRecordPause,
     /// Guarda la repetición instantánea.
     SaveReplay,
     /// Entra o sale del modo pausa: escena de descanso y micro silenciado.

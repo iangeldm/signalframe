@@ -18,9 +18,54 @@ use std::sync::atomic::{AtomicU64, Ordering};
 const RECORD_QUEUE_CAPACITY: usize = 4096;
 const RECORD_VIDEO_HEADROOM: usize = 32;
 
+/// Pausas de la grabación. Lo que llega en pausa se descarta y lo siguiente se
+/// adelanta en el tiempo: el archivo queda seguido, sin huecos ni recodificar.
+#[derive(Default)]
+struct Pauses {
+    paused: bool,
+    /// Se ha reanudado, pero hasta un keyframe no hay por dónde seguir.
+    resuming: bool,
+    /// Lo que se resta a los tiempos que llegan.
+    offset_ms: u32,
+    /// Tiempo original del keyframe con el que se reanudó: el audio anterior sobra.
+    resumed_at: Option<u32>,
+    /// Dónde acaba lo ya entregado (en tiempos del archivo, sin rebasar).
+    end_ms: Option<u32>,
+}
+
+/// Lo que dura una trama AAC (1024 muestras a 48 kHz), por exceso.
+const AUDIO_FRAME_MS: u32 = 22;
+
+impl Pauses {
+    /// Desplazamiento con el que va `pkt`, o `None` si no se graba.
+    fn offset_for(&self, pkt: &MediaPacket) -> Option<u32> {
+        if self.paused {
+            return None;
+        }
+        let video = pkt.kind == PacketKind::Video;
+        if self.resuming {
+            return (video && pkt.keyframe).then(|| self.end_ms.map_or(self.offset_ms, |end| pkt.ts_ms.wrapping_sub(end)));
+        }
+        let old = !video && self.resumed_at.is_some_and(|at| (pkt.ts_ms.wrapping_sub(at) as i32) < 0);
+        (!old).then_some(self.offset_ms)
+    }
+
+    /// `pkt` (con sus tiempos originales) se ha entregado con `offset`.
+    fn delivered(&mut self, pkt: &MediaPacket, offset: u32, frame_ms: u32) {
+        let video = pkt.kind == PacketKind::Video;
+        if std::mem::take(&mut self.resuming) {
+            self.resumed_at = Some(pkt.ts_ms);
+        }
+        self.offset_ms = offset;
+        let end = pkt.ts_ms.wrapping_sub(offset).wrapping_add(if video { frame_ms } else { AUDIO_FRAME_MS });
+        self.end_ms = Some(self.end_ms.map_or(end, |old| old.max(end)));
+    }
+}
+
 #[derive(Default)]
 struct RecorderDelivery {
     pending_headers: PendingHeaders,
+    pauses: Pauses,
     /// Se perdió vídeo con la cola llena (disco atascado): los frames que
     /// dependen de él se descartan hasta el siguiente keyframe.
     awaiting_keyframe: bool,
@@ -40,6 +85,8 @@ pub struct Recorder {
     pub error: Arc<Mutex<Option<String>>>,
     pub dropped: AtomicU64,
     delivery: Arc<Mutex<RecorderDelivery>>,
+    frame_ms: u32,
+    request_keyframe: super::video_encoder::KeyframeRequester,
 }
 
 impl Recorder {
@@ -61,6 +108,8 @@ impl Recorder {
         let bytes = Arc::new(AtomicU64::new(0));
         let error = Arc::new(Mutex::new(None));
         let delivery = Arc::new(Mutex::new(RecorderDelivery::default()));
+        let frame_ms = 1000u32.div_ceil(info.fps.max(1));
+        let requester = request_keyframe.clone();
         let (bytes2, error2, delivery2) = (bytes.clone(), error.clone(), delivery.clone());
         let space_dir = PathBuf::from(dir);
         let worker = std::thread::Builder::new()
@@ -118,7 +167,22 @@ impl Recorder {
             })
             .context(tr("No se pudo iniciar el hilo de grabación", "Could not start the recording thread"))?;
         workers.track(worker);
-        Ok(Self { tx, path, bytes, error, dropped: AtomicU64::new(0), delivery })
+        Ok(Self { tx, path, bytes, error, dropped: AtomicU64::new(0), delivery, frame_ms, request_keyframe: requester })
+    }
+
+    /// Pausa o reanuda. Al reanudar se pide un keyframe (con la urgencia `need`)
+    /// y se sigue grabando a partir de él.
+    pub fn set_paused(&self, paused: bool, need: super::video_encoder::KeyframeNeed) {
+        let resuming = {
+            let pauses = &mut self.delivery.lock().pauses;
+            let resuming = pauses.paused && !paused;
+            pauses.resuming |= resuming;
+            pauses.paused = paused;
+            resuming
+        };
+        if resuming {
+            (self.request_keyframe)(None, need);
+        }
     }
 
     pub fn push(&self, pkt: &MediaPacket) {
@@ -132,6 +196,7 @@ impl Recorder {
             }
             return;
         }
+        let Some(offset) = delivery.pauses.offset_for(pkt) else { return };
         let video_frame = pkt.kind == PacketKind::Video;
         if video_frame && !pkt.keyframe && delivery.awaiting_keyframe {
             self.dropped.fetch_add(1, Ordering::Relaxed);
@@ -152,12 +217,14 @@ impl Recorder {
             delivery.awaiting_keyframe = true;
             return;
         }
-        match self.tx.try_send(pkt.clone()) {
-            Ok(()) if video_frame && pkt.keyframe => {
-                delivery.awaiting_keyframe = false;
-                delivery.last_keyframe_req = None;
+        match self.tx.try_send(MediaPacket { ts_ms: pkt.ts_ms.wrapping_sub(offset), ..pkt.clone() }) {
+            Ok(()) => {
+                delivery.pauses.delivered(pkt, offset, self.frame_ms);
+                if video_frame && pkt.keyframe {
+                    delivery.awaiting_keyframe = false;
+                    delivery.last_keyframe_req = None;
+                }
             }
-            Ok(()) => {}
             Err(_) => {
                 self.dropped.fetch_add(1, Ordering::Relaxed);
                 if video_frame {
@@ -945,6 +1012,58 @@ mod tests {
     }
 
     #[test]
+    fn pauses_leave_a_single_continuous_timeline() {
+        // 30 fps con keyframe cada segundo y audio cada 21 ms, como llegan del directo.
+        let mut packets = Vec::new();
+        for ms in 0..9_000u32 {
+            if ms % 33 == 0 {
+                packets.push(flv::video_frame(&[1], ms % 990 == 0, ms, 0, false));
+            }
+            if ms % 21 == 5 {
+                packets.push(flv::audio_frame(&[1], ms));
+            }
+        }
+        let mut pauses = Pauses::default();
+        let (mut video, mut audio, mut keys) = (Vec::new(), Vec::new(), 0);
+        for pkt in &packets {
+            // Dos pausas: de 2 a 4 s y de 6 a 7 s.
+            let paused = (2_000..4_000).contains(&pkt.ts_ms) || (6_000..7_000).contains(&pkt.ts_ms);
+            pauses.resuming |= pauses.paused && !paused;
+            pauses.paused = paused;
+            let resuming = pauses.resuming;
+            let Some(offset) = pauses.offset_for(pkt) else { continue };
+            pauses.delivered(pkt, offset, 34);
+            let is_video = pkt.kind == PacketKind::Video;
+            assert!(!resuming || (is_video && pkt.keyframe), "se reanuda en un keyframe");
+            keys += u32::from(resuming);
+            if is_video { &mut video } else { &mut audio }.push((pkt.ts_ms - offset, pkt.ts_ms));
+        }
+        assert_eq!(keys, 2);
+        for (track, longest) in [(&video, 33 + 22), (&audio, 21 + 34)] {
+            for pair in track.windows(2) {
+                let step = pair[1].0.checked_sub(pair[0].0).expect("los tiempos no retroceden");
+                assert!((1..=longest).contains(&step), "sin huecos: {pair:?}");
+            }
+        }
+        // Imagen y sonido de un mismo instante conservan su distancia tras cada pausa.
+        let shift = |track: &[(u32, u32)], after: u32| track.iter().find(|(_, ts)| *ts >= after).map(|(out, ts)| ts - out);
+        for after in [0, 5_000, 8_000] {
+            assert_eq!(shift(&video, after), shift(&audio, after), "sincronía tras {after} ms");
+        }
+        let total = video.last().unwrap().0;
+        assert!((4_000..6_100).contains(&total), "9 s menos las pausas y la espera al keyframe: {total}");
+    }
+
+    #[test]
+    fn pausing_before_the_first_frame_is_harmless() {
+        let mut pauses = Pauses { resuming: true, ..Default::default() };
+        let key = flv::video_frame(&[1], true, 5_000, 0, false);
+        assert_eq!(pauses.offset_for(&key), Some(0));
+        pauses.delivered(&key, 0, 34);
+        assert_eq!(pauses.offset_for(&flv::audio_frame(&[1], 4_990)), None, "audio de antes del keyframe");
+    }
+
+    #[test]
     fn box_sizes_are_patched() {
         let mut b = Boxes::default();
         mp4_box(&mut b, b"moov", |b| full_box(b, b"mvhd", 0, 0, |b| put32(b, 7)));
@@ -1170,6 +1289,8 @@ mod tests {
     fn after_a_full_queue_video_waits_for_the_next_keyframe() {
         let (tx, rx) = bounded(1);
         let recorder = Recorder {
+            frame_ms: 34,
+            request_keyframe: Arc::new(|_, _| {}),
             tx, path: PathBuf::new(), bytes: Arc::default(), error: Arc::default(),
             dropped: AtomicU64::new(0), delivery: Arc::default(),
         };

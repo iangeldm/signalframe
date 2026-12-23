@@ -14,6 +14,7 @@ fn hotkey_actions(scenes: &[(u64, String)]) -> Vec<(String, MouseAction)> {
     out.extend([
         (tr("Iniciar o detener la transmisión", "Start or stop streaming").into(), MouseAction::ToggleStream),
         (tr("Iniciar o detener la grabación", "Start or stop recording").into(), MouseAction::ToggleRecord),
+        (tr("Pausar o reanudar la grabación", "Pause or resume recording").into(), MouseAction::ToggleRecordPause),
     ]);
     out
 }

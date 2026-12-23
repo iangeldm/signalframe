@@ -50,6 +50,7 @@ Lista de specs del proyecto: los ya implementados y los `/spec` que quedan por l
 | [18](../specs/18-chat-a-izquierda-o-derecha.md) | Chat a la izquierda o a la derecha |
 | [19](../specs/19-duracion-de-la-repeticion.md) | Duración libre de la repetición |
 | [20](../specs/20-ver-en-vertical.md) | Ver en vertical sin activarlo |
+| [21](../specs/21-dos-pausas.md) | Pausa del directo y pausa de la grabación |
 
 El punto del fork es el commit `36a3769`. Lo anterior es de Midulive y no tiene spec. Los documentos originales del port se pueden leer con `git show 80b2cd5^:docs/ROADMAP-WINDOWS.md`.
 
