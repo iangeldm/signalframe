@@ -127,6 +127,101 @@ fn camera_properties_can_replace_a_disconnected_capture_device(cx: &mut TestAppC
     });
 }
 
+/// Pulsa el botón de archivo de las propiedades y responde al selector con `path`.
+#[cfg(debug_assertions)]
+fn choose_file(cx: &mut gpui_kit::VisualTestContext, path: &std::path::Path) {
+    cx.update(|window, cx| frame(window, cx));
+    let button = cx.debug_bounds("source-file").expect("botón de archivo en propiedades");
+    cx.simulate_click(button.center(), gpui_kit::Modifiers::none());
+    assert!(cx.did_prompt_for_paths());
+    let path = path.to_path_buf();
+    cx.simulate_path_prompt_response(move |_| Some(vec![path]));
+    cx.run_until_parked();
+    cx.update(|window, cx| frame(window, cx));
+}
+
+/// Otra imagen en la misma fuente: conserva lo demás, y su nombre sólo sigue
+/// al archivo si era el del anterior. Un archivo que no es una imagen no entra.
+#[gpui_kit::test]
+#[cfg(debug_assertions)]
+fn the_image_of_a_source_can_be_replaced(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let image = |name: &str| {
+        let path = dir.path().join(name);
+        std::fs::copy("docs/icon.png", &path).unwrap();
+        path
+    };
+    let (first, second, third) = (image("uno.png"), image("dos.png"), image("tres.png"));
+    let broken = dir.path().join("nota.png");
+    std::fs::write(&broken, "no es una imagen").unwrap();
+
+    let mut config = test_config();
+    let mut source = config.new_source("uno", SourceKind::Image { path: first.to_string_lossy().into() });
+    (source.x, source.y, source.w, source.h, source.opacity) = (10., 20., 300., 200., 0.5);
+    source.effects.shadow = true;
+    let mut expected = source.clone();
+    let id = source.id;
+    config.scenes[0].sources.push(source);
+    let (handle, shell) = open_shell(cx, config);
+    let main = shell.read_with(cx, |s, _| s.main().clone());
+    cx.update_window(handle, |_, window, cx| main.update(cx, |m, cx| dialogs::edit_source(m, id, window, cx))).unwrap();
+    let mut cx = gpui_kit::VisualTestContext::from_window(handle, cx);
+
+    choose_file(&mut cx, &second);
+    expected.kind = SourceKind::Image { path: second.to_string_lossy().into() };
+    expected.name = "dos".into();
+    main.read_with(&cx, |m, _| assert_eq!(m.source(id).unwrap(), expected));
+
+    choose_file(&mut cx, &broken);
+    main.read_with(&cx, |m, _| assert_eq!(m.source(id).unwrap(), expected, "un archivo ilegible no cambia nada"));
+
+    // Con un nombre propio, el archivo ya no lo cambia.
+    main.update(&mut cx, |m, cx| {
+        m.edit_source(id, |s| s.name = "Logo".into());
+        m.scene_changed(cx);
+    });
+    cx.update(|window, cx| {
+        window.close_dialog(cx);
+        main.update(cx, |m, cx| dialogs::edit_source(m, id, window, cx));
+    });
+    choose_file(&mut cx, &third);
+    expected.kind = SourceKind::Image { path: third.to_string_lossy().into() };
+    expected.name = "Logo".into();
+    main.update(&mut cx, |m, _| {
+        assert_eq!(m.source(id).unwrap(), expected);
+        assert!(m.can_undo());
+        m.engine.shutdown();
+    });
+}
+
+/// Una ventana cerrada se puede cambiar por otra sin volver a crear la fuente.
+#[gpui_kit::test]
+#[cfg_attr(not(debug_assertions), ignore = "usa el selector de ventana")]
+fn window_properties_offer_another_window(cx: &mut TestAppContext) {
+    let mut config = test_config();
+    let mut source = config.new_source("App — Cerrada", SourceKind::Window { window_id: 0, title: "Cerrada".into() });
+    source.visible = false;
+    let id = source.id;
+    config.scenes[0].sources.push(source);
+    let (handle, shell) = open_shell(cx, config);
+    let main = shell.read_with(cx, |s, _| s.main().clone());
+    cx.update_window(handle, |_, window, cx| main.update(cx, |m, cx| dialogs::edit_source(m, id, window, cx))).unwrap();
+    cx.run_until_parked();
+    let mut cx = gpui_kit::VisualTestContext::from_window(handle, cx);
+    cx.update(|window, cx| frame(window, cx));
+    let picker = cx.debug_bounds("window-picker").expect("selector en propiedades");
+    if !crate::engine::devices::list_shareable().windows.is_empty() {
+        cx.simulate_click(gpui_kit::point(picker.left() + gpui_kit::px(15.), picker.center().y), gpui_kit::Modifiers::none());
+        cx.simulate_keystrokes("down down enter");
+        main.read_with(&cx, |m, _| {
+            let source = m.source(id).unwrap();
+            assert!(matches!(source.kind, SourceKind::Window { window_id, .. } if window_id != 0));
+            assert_ne!(source.name, "App — Cerrada", "el nombre automático sigue a la ventana");
+        });
+    }
+    main.update(&mut cx, |m, _| m.engine.shutdown());
+}
+
 #[gpui_kit::test]
 fn transitions_follow_the_settings(cx: &mut TestAppContext) {
     let (handle, main) = open(cx);

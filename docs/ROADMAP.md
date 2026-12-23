@@ -24,7 +24,7 @@ Reglas para todo lo nuevo:
 ## Errores conocidos
 
 - [x] El selector de codificador muestra «Apple VT H.264 / HEVC» (`EncoderKind::label` en `config.rs`). Ahora muestra si usa la GPU o el procesador.
-- [ ] Cierre inesperado al dibujar tarjetas con Direct2D (`platform::draw::Canvas::new` → `BeginDraw`). Visto dos veces, sólo en pruebas con la CPU cargada. Detalles y siguiente paso en [el plan de la 0.7.0](PLAN-0.7.0.md#fallo-pendiente-de-investigar).
+- [ ] Cierre inesperado al dibujar tarjetas con Direct2D (`platform::draw::Canvas::new` → `BeginDraw`). Visto dos veces, sólo en pruebas con la CPU cargada; una tercera caída, sin pila, ocurrió también con los codificadores abiertos. Detalles y siguiente paso en [el plan de la 0.7.0](PLAN-0.7.0.md#fallo-pendiente-de-investigar).
 
 ## Audio
 
@@ -106,6 +106,7 @@ Filtros que se añaden, ordenan, activan y desactivan por entrada.
 
 ### Más opciones en las fuentes actuales
 
+- [x] Cambiar la pantalla, la ventana, el dispositivo o el archivo de una fuente desde sus propiedades.
 - [ ] **Cámara:** resolución, fps y formato; exposición, balance de blancos, enfoque y zoom; espejar y voltear.
 - [ ] **Texto:** familia de fuente, negrita y cursiva, contorno, sombra, fondo, degradado, alineación, interlineado y desplazamiento.
 - [ ] **Imagen:** modo de ajuste (rellenar, contener, estirar).

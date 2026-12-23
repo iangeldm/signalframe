@@ -10,7 +10,7 @@ Lista de specs del proyecto: los ya implementados y los `/spec` que quedan por l
 4. Lanza `/spec-impl NN-slug`. Crea la rama `spec-NN-slug` y avanza paso a paso.
 5. Verifica los criterios, marca el spec como `Implementado`, haz merge y marca las casillas en este documento y en `ROADMAP.md`.
 
-`/spec` numera solo (el siguiente libre es el 33). Los códigos `R01`, `R02`… de abajo identifican entradas de este roadmap, no el número del spec.
+`/spec` numera solo (el siguiente libre es el 34). Los códigos `R01`, `R02`… de abajo identifican entradas de este roadmap, no el número del spec.
 
 ## Reglas comunes a todos los specs
 
@@ -62,6 +62,7 @@ Lista de specs del proyecto: los ya implementados y los `/spec` que quedan por l
 | [30](../specs/30-ventana-principal.md) | Jerarquía de Controles, avisos que llevan a la solución y paneles legibles |
 | [31](../specs/31-filtros-claros.md) | Filtros de audio con lista, explicaciones, nivel en vivo y preajustes a la vista |
 | [32](../specs/32-ajustes-por-tarea.md) | Ajustes por tarea y con buscador |
+| [33](../specs/33-cambiar-contenido-de-una-fuente.md) | Cambiar lo que muestra una fuente desde sus propiedades |
 
 El punto del fork es el commit `36a3769`. Lo anterior es de Midulive y no tiene spec. Los documentos originales del port se pueden leer con `git show 80b2cd5^:docs/ROADMAP-WINDOWS.md`.
 

@@ -98,9 +98,10 @@ To see and arrange a scene vertically without turning it on, click the phone ico
 
 ## Effects and sources
 
+- **Change what a source shows** without adding it again: open its properties (double-click it, or the sliders icon in Sources) and pick another screen, window or video device, or press **Change…** for another image or video. Position, size, crop and effects stay as they were. The name follows only if it was the automatic one. A captured window that was closed can be picked again the same way.
 - **Effects** for any source with an image: rounded or circular mask, border, shadow and **background removal** for cameras (no green screen). Also brightness, contrast, saturation, mirror and **chroma key**.
 - **Scenes** switch with a cut, fade, fade through black or slide, from 150 ms to 1.5 s.
-- **Browser source**: any `http(s)` URL or local HTML file, with a transparent background and custom CSS, at 10–60 fps. It only runs while visible in some scene. Page audio (alerts with sound) goes to the mix as one input shared by all pages; turn on **Mute audio** in a source to leave it out. Enable **Reduce FPS when idle** for mostly static pages. Leave it off for time-sensitive alerts, since lower sampling rates can delay or miss brief changes.
+- **Browser source**: any `http(s)` URL, or a local HTML file picked with **File…** in its properties, with a transparent background and custom CSS, at 10–60 fps. It only runs while visible in some scene. Page audio (alerts with sound) goes to the mix as one input shared by all pages; turn on **Mute audio** in a source to leave it out. Enable **Reduce FPS when idle** for mostly static pages. Leave it off for time-sensitive alerts, since lower sampling rates can delay or miss brief changes.
 
 ## Recording
 

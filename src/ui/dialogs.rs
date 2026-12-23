@@ -8,7 +8,7 @@ use crate::config::{
     duration_label, now_ms, parse_replay_seconds,
 };
 use crate::engine::replay::MAX_BYTES;
-use crate::engine::devices::{self, CameraModes, DeviceInfo, DisplayInfo};
+use crate::engine::devices::{self, CameraModes, DeviceInfo, DisplayInfo, WindowInfo};
 use crate::i18n::tr;
 use super::White as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -93,11 +93,14 @@ pub fn add_source(m: &mut MainView, kind: NewSource, window: &mut Window, cx: &m
         }
         NewSource::Image => {
             let path = pick_path(cx, false, tr("Añadir imagen", "Add image"));
-            cx.spawn(async move |this, cx| {
+            cx.spawn_in(window, async move |this, cx| {
                 let Some(path) = path.await else { return };
-                let name = name_from_file(&path, tr("Imagen", "Image"));
-                let kind = SourceKind::Image { path: path.to_string_lossy().to_string() };
-                this.update(cx, |m, cx| {
+                this.update_in(cx, |m, window, cx| {
+                    if !check_image(&path, window, cx) {
+                        return;
+                    }
+                    let name = name_from_file(&path, tr("Imagen", "Image"));
+                    let kind = SourceKind::Image { path: path.to_string_lossy().to_string() };
                     m.add_source(name, kind, cx);
                 })
                 .ok();
@@ -109,28 +112,8 @@ pub fn add_source(m: &mut MainView, kind: NewSource, window: &mut Window, cx: &m
             cx.spawn_in(window, async move |this, cx| {
                 let Some(path) = path.await else { return };
                 this.update_in(cx, |m, window, cx| {
-                    if !is_supported_video(&path) {
-                        window.push_notification(
-                            Notification::warning(tr(
-                                "Windows sólo reproduce MP4, MOV, M4V, WMV y AVI sin códecs extra. Convierte el archivo a MP4 (H.264).",
-                                "Windows only plays MP4, MOV, M4V, WMV and AVI without extra codecs. Convert the file to MP4 (H.264).",
-                            ))
-                            .title(tr("Formato de vídeo no compatible", "Unsupported video format")),
-                            cx,
-                        );
+                    if !check_video(&path, window, cx) {
                         return;
-                    }
-                    // HEVC, AV1 o VP9 necesitan extensiones de Microsoft Store.
-                    if let Some(codec) = ::platform::av::Asset::open(&path.to_string_lossy()).missing_video_codec() {
-                        window.push_notification(
-                            Notification::warning(trf!(
-                                "Windows no tiene el decodificador de {codec}. Instala su extensión de vídeo desde Microsoft Store (por ejemplo, «Extensiones de vídeo HEVC») o convierte el archivo a H.264.",
-                                "Windows has no {codec} decoder. Install its video extension from the Microsoft Store (e.g. “HEVC Video Extensions”) or convert the file to H.264."
-                            ))
-                            .title(tr("Falta un códec de vídeo", "Missing video codec"))
-                            .autohide(false),
-                            cx,
-                        );
                     }
                     let name = name_from_file(&path, tr("Vídeo", "Video"));
                     let kind = SourceKind::Video { path: path.to_string_lossy().to_string(), looping: true, muted: false };
@@ -178,10 +161,55 @@ fn name_from_file(path: &std::path::Path, fallback: &str) -> String {
     path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or(fallback.into())
 }
 
-/// Contenedores que AVFoundation sabe abrir.
+/// Comprueba que Windows sabe leer la imagen; si no, lo avisa.
+fn check_image(path: &std::path::Path, window: &mut Window, cx: &mut App) -> bool {
+    if crate::engine::compositor::image_size(&path.to_string_lossy()).is_some() {
+        return true;
+    }
+    window.push_notification(
+        Notification::warning(tr(
+            "Elige otro archivo o conviértelo a PNG o JPG.",
+            "Choose another file, or convert it to PNG or JPG.",
+        ))
+        .title(tr("No se puede leer esa imagen", "Can't read that image")),
+        cx,
+    );
+    false
+}
+
+/// Comprueba que el vídeo tiene un formato compatible; si no, lo avisa. Sin su
+/// códec también avisa, pero se acepta: se verá al instalarlo.
+fn check_video(path: &std::path::Path, window: &mut Window, cx: &mut App) -> bool {
+    if !is_supported_video(path) {
+        window.push_notification(
+            Notification::warning(tr(
+                "Windows sólo reproduce MP4, MOV, M4V, WMV y AVI sin códecs extra. Convierte el archivo a MP4 (H.264).",
+                "Windows only plays MP4, MOV, M4V, WMV and AVI without extra codecs. Convert the file to MP4 (H.264).",
+            ))
+            .title(tr("Formato de vídeo no compatible", "Unsupported video format")),
+            cx,
+        );
+        return false;
+    }
+    // HEVC, AV1 o VP9 necesitan extensiones de Microsoft Store.
+    if let Some(codec) = ::platform::av::Asset::open(&path.to_string_lossy()).missing_video_codec() {
+        window.push_notification(
+            Notification::warning(trf!(
+                "Windows no tiene el decodificador de {codec}. Instala su extensión de vídeo desde Microsoft Store (por ejemplo, «Extensiones de vídeo HEVC») o convierte el archivo a H.264.",
+                "Windows has no {codec} decoder. Install its video extension from the Microsoft Store (e.g. “HEVC Video Extensions”) or convert the file to H.264."
+            ))
+            .title(tr("Falta un códec de vídeo", "Missing video codec"))
+            .autohide(false),
+            cx,
+        );
+    }
+    true
+}
+
+/// Contenedores que Windows sabe abrir.
 fn is_supported_video(path: &std::path::Path) -> bool {
     let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-    matches!(ext.as_str(), "mp4" | "m4v" | "mov" | "qt" | "3gp" | "3g2")
+    matches!(ext.as_str(), "mp4" | "m4v" | "mov" | "qt" | "3gp" | "3g2" | "wmv" | "avi")
 }
 
 /// Una pantalla tal y como se ofrece para elegirla.
@@ -239,6 +267,22 @@ fn label_screens(displays: &[DisplayInfo], names: &HashMap<u32, String>, main: u
         .collect()
 }
 
+/// Nombre de una fuente que captura esa ventana.
+fn window_name(w: &WindowInfo) -> String {
+    if w.title.is_empty() { w.app.clone() } else { format!("{} — {}", w.app, w.title) }
+}
+
+/// `name` es el que se puso solo al capturar una ventana con el título `title`
+/// (que puede haberse cerrado): se puede cambiar por el de otra ventana.
+fn named_after_window(name: &str, title: &str) -> bool {
+    !title.is_empty() && (name == title || name.ends_with(&format!(" — {title}")))
+}
+
+/// Como mucho `max` caracteres, para que un título largo no ensanche el menú.
+fn shorten(text: &str, max: usize) -> String {
+    if text.chars().count() <= max { text.into() } else { text.chars().take(max - 1).chain(['…']).collect() }
+}
+
 fn pick_device(m: &mut MainView, kind: NewSource, found: Devices, window: &mut Window, cx: &mut Context<MainView>) {
     let (title, empty, choices): (&'static str, &'static str, Vec<Choice>) = match kind {
         NewSource::Display => (
@@ -264,7 +308,7 @@ fn pick_device(m: &mut MainView, kind: NewSource, found: Devices, window: &mut W
                 .map(|w| Choice {
                     title: if w.title.is_empty() { w.app.clone() } else { w.title.clone() },
                     detail: format!("{} · {}×{}", w.app, w.width, w.height),
-                    name: if w.title.is_empty() { w.app.clone() } else { format!("{} — {}", w.app, w.title) },
+                    name: window_name(w),
                     kind: SourceKind::Window { window_id: w.id, title: w.title.clone() },
                 })
                 .collect(),
@@ -440,7 +484,9 @@ struct SourceEditor {
     effects: Option<EffectsFields>,
     /// Pantallas entre las que elegir (fuente de pantalla); `None` mientras se buscan.
     screens: Option<Vec<ScreenOption>>,
-    _screens_task: Option<Task<()>>,
+    /// Ventanas entre las que elegir (fuente de ventana); `None` mientras se buscan.
+    windows: Option<Rc<[WindowInfo]>>,
+    shareable_task: Option<Task<()>>,
     cameras: Option<Rc<[DeviceInfo]>>,
     cameras_task: Option<Task<()>>,
     /// Formatos de la cámara elegida (su id y lo leído; `None` mientras se leen).
@@ -842,18 +888,6 @@ impl SourceEditor {
                 }
             })
         });
-        // La enumeración puede tardar: se hace fuera del hilo de UI.
-        let screens_task = matches!(source.kind, SourceKind::Display { .. }).then(|| {
-            let load = cx.background_spawn(async { devices::list_shareable().displays });
-            cx.spawn(async move |this, cx| {
-                let displays = load.await;
-                this.update(cx, |this, cx| {
-                    this.screens = Some(screen_options(&displays));
-                    cx.notify();
-                })
-                .ok();
-            })
-        });
         Self {
             main,
             source_id: id,
@@ -869,7 +903,9 @@ impl SourceEditor {
             browser,
             effects,
             screens: None,
-            _screens_task: screens_task,
+            windows: None,
+            shareable_task: matches!(source.kind, SourceKind::Display { .. } | SourceKind::Window { .. })
+                .then(|| Self::load_shareable(cx)),
             cameras: None,
             cameras_task: matches!(source.kind, SourceKind::Camera { .. }).then(|| Self::load_cameras(cx)),
             camera_modes: None,
@@ -1429,7 +1465,15 @@ impl SourceEditor {
             },
         ));
         vec![
-            row("URL", h_flex().gap_2().child(div().flex_1().child(Input::new(&fields.url))).child(reload), app),
+            row(
+                "URL",
+                h_flex()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().child(Input::new(&fields.url)))
+                    .child(self.file_button(tr("Archivo…", "File…"), cx))
+                    .child(reload),
+                app,
+            ),
             row(
                 tr("Página", "Page"),
                 v_flex()
@@ -1607,37 +1651,191 @@ impl SourceEditor {
         });
     }
 
-    /// Cambia la pantalla capturada. Si la fuente se llamaba como la pantalla
-    /// anterior, pasa a llamarse como la nueva.
-    fn set_screen(&mut self, screen_id: u32, window: &mut Window, cx: &mut Context<Self>) {
-        let screens = self.screens.clone().unwrap_or_default();
-        let title_of = |id: u32| screens.iter().find(|s| s.id == id).map(|s| s.title.clone());
+    /// Como `change`, para cambiar lo que muestra la fuente: si `change` le pone
+    /// otro nombre, también en su campo.
+    fn change_content(&mut self, window: &mut Window, cx: &mut Context<Self>, change: impl FnOnce(&mut Source) -> bool) {
         let id = self.source_id;
-        let renamed = self
-            .main
+        let mut renamed = None;
+        self.main
             .update(cx, |m, cx| {
-                let source = m.source_mut(id)?;
-                let SourceKind::Display { display_id, uuid, .. } = &mut source.kind else { return None };
-                let chosen = screens.iter().find(|s| s.id == screen_id).and_then(|s| s.uuid.clone());
-                if *display_id == screen_id && *uuid == chosen {
-                    return None;
-                }
-                let previous = screens.iter().find(|s| s.is(*display_id, uuid.as_deref())).map(|s| s.title.clone());
-                *display_id = screen_id;
-                *uuid = chosen;
-                let renamed = title_of(screen_id).filter(|_| previous.as_deref() == Some(source.name.as_str()));
-                if let Some(name) = &renamed {
-                    source.name = name.clone();
-                }
-                m.scene_changed(cx);
-                renamed
+                m.change_source(id, cx, |source| {
+                    let before = source.name.clone();
+                    let changed = change(source);
+                    renamed = (source.name != before).then(|| source.name.clone());
+                    changed
+                })
             })
-            .ok()
-            .flatten();
+            .ok();
         if let Some(name) = renamed {
             self.name.update(cx, |s, cx| s.set_value(name, window, cx));
         }
         cx.notify();
+    }
+
+    /// Cambia la pantalla capturada. Si la fuente se llamaba como la pantalla
+    /// anterior, pasa a llamarse como la nueva.
+    fn set_screen(&mut self, screen_id: u32, window: &mut Window, cx: &mut Context<Self>) {
+        let screens = self.screens.clone().unwrap_or_default();
+        let Some(chosen) = screens.iter().find(|s| s.id == screen_id) else { return };
+        self.change_content(window, cx, |source| {
+            let SourceKind::Display { display_id, uuid, .. } = &mut source.kind else { return false };
+            if *display_id == chosen.id && *uuid == chosen.uuid {
+                return false;
+            }
+            let previous = screens.iter().find(|s| s.is(*display_id, uuid.as_deref()));
+            if previous.is_some_and(|s| s.title == source.name) {
+                source.name = chosen.title.clone();
+            }
+            *display_id = chosen.id;
+            *uuid = chosen.uuid.clone();
+            true
+        });
+    }
+
+    /// Cambia la ventana capturada, con el mismo criterio para el nombre.
+    fn set_window(&mut self, chosen: &WindowInfo, window: &mut Window, cx: &mut Context<Self>) {
+        self.change_content(window, cx, |source| {
+            let SourceKind::Window { window_id, title } = &mut source.kind else { return false };
+            if *window_id == chosen.id {
+                return false;
+            }
+            if named_after_window(&source.name, title) {
+                source.name = window_name(chosen);
+            }
+            *window_id = chosen.id;
+            *title = chosen.title.clone();
+            true
+        });
+    }
+
+    /// Abre el selector de archivos para cambiar la imagen, el vídeo o la página.
+    fn choose_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let path = pick_path(cx, false, tr("Elegir archivo", "Choose file"));
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(path) = path.await else { return };
+            this.update_in(cx, |this, window, cx| this.use_file(&path, window, cx)).ok();
+        })
+        .detach();
+    }
+
+    /// Pone otro archivo en la fuente. Conserva posición, tamaño, recorte y
+    /// efectos; el nombre sólo cambia si era el del archivo anterior.
+    fn use_file(&mut self, path: &std::path::Path, window: &mut Window, cx: &mut Context<Self>) {
+        let text = path.to_string_lossy().to_string();
+        if let Some(fields) = &self.browser {
+            fields.url.update(cx, |s, cx| s.set_value(text, window, cx));
+            self.apply_browser(window, cx);
+            return;
+        }
+        let Some(source) = self.main.upgrade().and_then(|m| m.read(cx).source(self.source_id)) else { return };
+        let valid = match source.kind {
+            SourceKind::Image { .. } => check_image(path, window, cx),
+            SourceKind::Video { .. } => check_video(path, window, cx),
+            _ => false,
+        };
+        if !valid {
+            return;
+        }
+        self.change_content(window, cx, |source| {
+            let (SourceKind::Image { path: current } | SourceKind::Video { path: current, .. }) = &mut source.kind else {
+                return false;
+            };
+            if *current == text {
+                return false;
+            }
+            if name_from_file(std::path::Path::new(current), "") == source.name {
+                source.name = name_from_file(path, &source.name);
+            }
+            current.clone_from(&text);
+            true
+        });
+        if let Some(field) = &self.path {
+            field.update(cx, |s, cx| s.set_value(text, window, cx));
+        }
+    }
+
+    /// Pantallas y ventanas que hay ahora. Puede tardar: fuera del hilo de UI.
+    fn load_shareable(cx: &mut Context<Self>) -> Task<()> {
+        let load = cx.background_spawn(async { devices::list_shareable() });
+        cx.spawn(async move |this, cx| {
+            let found = load.await;
+            this.update(cx, |this, cx| {
+                this.screens = Some(screen_options(&found.displays));
+                this.windows = Some(found.windows.into());
+                cx.notify();
+            })
+            .ok();
+        })
+    }
+
+    /// Opción de los selectores que vuelve a buscar pantallas y ventanas.
+    fn refresh_shareable(editor: WeakEntity<Self>) -> PopupMenuItem {
+        PopupMenuItem::new(tr("Actualizar la lista", "Refresh the list")).on_click(move |_, _, cx| {
+            editor
+                .update(cx, |this, cx| {
+                    (this.screens, this.windows) = (None, None);
+                    this.shareable_task = Some(Self::load_shareable(cx));
+                    cx.notify();
+                })
+                .ok();
+        })
+    }
+
+    fn file_button(&self, label: &'static str, cx: &Context<Self>) -> Button {
+        Button::new("source-file")
+            .small()
+            .white()
+            .label(label)
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.choose_file(window, cx)))
+    }
+
+    /// Selector de la ventana capturada.
+    fn window_row(&self, window_id: u32, title: &str, cx: &Context<Self>) -> Div {
+        let app: &App = cx;
+        let windows = self.windows.clone();
+        let current = windows.as_ref().map(|windows| windows.iter().find(|w| w.id == window_id));
+        let (label, detail) = match current {
+            None => (tr("Buscando ventanas…", "Looking for windows…").to_string(), None),
+            Some(Some(w)) => (window_name(w), None),
+            Some(None) => (
+                tr("Elegir ventana", "Choose window").to_string(),
+                Some(if title.is_empty() {
+                    tr("La ventana que se capturaba ya no está abierta.", "The captured window is no longer open.").to_string()
+                } else {
+                    let title = shorten(title, 60);
+                    trf!("«{title}» ya no está abierta.", "“{title}” is no longer open.")
+                }),
+            ),
+        };
+        let editor = cx.entity().downgrade();
+        let picker = Button::new("window-picker")
+            .outline()
+            .small()
+            .label(shorten(&label, 44))
+            .dropdown_caret(true)
+            .disabled(windows.is_none())
+            .dropdown_menu(move |mut menu, _, _| {
+                menu = menu.item(Self::refresh_shareable(editor.clone())).separator().max_h(px(360.)).scrollable(true);
+                for option in windows.as_deref().unwrap_or_default() {
+                    let (editor, chosen) = (editor.clone(), option.clone());
+                    menu = menu.item(
+                        PopupMenuItem::new(shorten(&window_name(option), 64)).checked(option.id == window_id).on_click(
+                            move |_, window, cx| {
+                                editor.update(cx, |this, cx| this.set_window(&chosen, window, cx)).ok();
+                            },
+                        ),
+                    );
+                }
+                menu
+            });
+        row(
+            tr("Ventana", "Window"),
+            v_flex()
+                .gap_1()
+                .child(h_flex().debug_selector(|| "window-picker".into()).child(picker))
+                .when_some(detail, |el, detail| el.child(hint(detail, app))),
+            app,
+        )
     }
 
     fn set_cursor(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -1717,9 +1915,14 @@ impl SourceEditor {
         row(tr("Formatos", "Formats"), body, cx)
     }
 
-    fn set_camera(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.change(cx, |source| match &mut source.kind {
+    fn set_camera(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let cameras = self.cameras.clone().unwrap_or_default();
+        let name_of = |id: &str| cameras.iter().find(|d| d.id == id).map(|d| d.name.clone());
+        self.change_content(window, cx, |source| match &mut source.kind {
             SourceKind::Camera { device_id } if device_id != id => {
+                if let Some(name) = name_of(id).filter(|_| name_of(device_id).as_ref() == Some(&source.name)) {
+                    source.name = name;
+                }
                 id.clone_into(device_id);
                 true
             }
@@ -1755,8 +1958,8 @@ impl SourceEditor {
                 let options = std::iter::once(("", default)).chain(cameras.iter().map(|d| (d.id.as_str(), d.name.as_str())));
                 for (id, name) in options {
                     let (editor, id) = (editor.clone(), id.to_owned());
-                    menu = menu.item(PopupMenuItem::new(name.to_owned()).checked(id == current).on_click(move |_, _, cx| {
-                        editor.update(cx, |this, cx| this.set_camera(&id, cx)).ok();
+                    menu = menu.item(PopupMenuItem::new(name.to_owned()).checked(id == current).on_click(move |_, window, cx| {
+                        editor.update(cx, |this, cx| this.set_camera(&id, window, cx)).ok();
                     }));
                 }
                 let editor = editor.clone();
@@ -1801,7 +2004,7 @@ impl SourceEditor {
             .small()
             .label(label)
             .dropdown_caret(true)
-            .disabled(options.is_empty())
+            .disabled(self.screens.is_none())
             .dropdown_menu(move |mut menu, _, _| {
                 for screen in &options {
                     let (editor, screen_id) = (editor.clone(), screen.id);
@@ -1812,15 +2015,15 @@ impl SourceEditor {
                         });
                     menu = menu.item(item);
                 }
-                menu
+                menu.separator().item(Self::refresh_shareable(editor.clone()))
             });
         let cursor =
             flag("screen-cursor", cursor, cx, |this, on, _, cx| this.set_cursor(on, cx)).label(tr("Mostrar cursor", "Show cursor"));
         row(
-            "Monitor",
+            tr("Pantalla", "Screen"),
             v_flex()
                 .gap_1()
-                .child(h_flex().gap_4().child(picker).child(cursor))
+                .child(h_flex().gap_4().child(div().debug_selector(|| "screen-picker".into()).child(picker)).child(cursor))
                 .when_some(detail, |el, detail| el.child(hint(detail, app))),
             app,
         )
@@ -2161,8 +2364,10 @@ impl Render for SourceEditor {
             Some(SourceKind::Display { display_id, show_cursor, uuid }) => {
                 Some(self.screen_row(*display_id, uuid.as_deref(), *show_cursor, cx))
             }
+            Some(SourceKind::Window { window_id, title }) => Some(self.window_row(*window_id, title, cx)),
             _ => None,
         };
+        let file_button = self.file_button(tr("Cambiar…", "Change…"), cx);
         let app: &App = cx;
         v_flex()
             .gap_3()
@@ -2178,7 +2383,13 @@ impl Render for SourceEditor {
                 el.when_some(self.font_size.as_ref(), |el, size| el.child(row(tr("Tamaño (px)", "Size (px)"), Input::new(size), app)))
                     .when_some(self.color.as_ref(), |el, color| el.child(color_row("Color", color, app)))
             })
-            .when_some(self.path.as_ref(), |el, path| el.child(row(tr("Archivo", "File"), Input::new(path), app)))
+            .when_some(self.path.as_ref(), |el, path| {
+                el.child(row(
+                    tr("Archivo", "File"),
+                    h_flex().gap_2().child(div().flex_1().min_w_0().child(Input::new(path))).child(div().debug_selector(|| "source-file".into()).child(file_button)),
+                    app,
+                ))
+            })
             .children(browser_rows)
             .when_some(video, |el, (looping, muted)| {
                 el.child(row(
@@ -2302,7 +2513,21 @@ pub fn edit_source(m: &mut MainView, id: u64, window: &mut Window, cx: &mut Cont
 
 #[cfg(test)]
 mod tests {
-    use super::{DisplayInfo, HashMap, label_screens};
+    use super::{DisplayInfo, HashMap, label_screens, named_after_window, shorten};
+
+    #[core::prelude::v1::test]
+    fn only_automatic_window_names_follow_the_window() {
+        assert!(named_after_window("Chrome — Mi página", "Mi página"));
+        assert!(named_after_window("Mi página", "Mi página"));
+        assert!(!named_after_window("Navegador del directo", "Mi página"));
+        assert!(!named_after_window("Lo que sea", ""));
+    }
+
+    #[core::prelude::v1::test]
+    fn long_titles_are_shortened_by_characters() {
+        assert_eq!(shorten("corto", 5), "corto");
+        assert_eq!(shorten("ñandúes", 5), "ñand…");
+    }
 
     fn display(id: u32, width: u32, height: u32) -> DisplayInfo {
         DisplayInfo { id, uuid: String::new(), width, height }

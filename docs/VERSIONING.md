@@ -29,6 +29,8 @@ History:
 - `0.5.0` — the Windows port under its own name and logo. It was never published.
 - `0.6.0` — the new interface. Only installed locally, never published.
 - `v0.7.0` — first public release.
+- `v0.7.1` — security fixes in two dependencies.
+- `v0.8.0` — change what a source shows from its properties.
 
 ## Publishing a version
 
@@ -36,11 +38,11 @@ History:
 2. From `main`, run:
 
    ```powershell
-   ./scripts/release.ps1 0.8.0
+   ./scripts/release.ps1 0.9.0
    ```
 
-   It writes the version in `Cargo.toml` and `Cargo.lock`, makes the commit `chore(release): v0.8.0` and pushes it.
-3. The [Release workflow](../.github/workflows/release.yml) runs every CI check, builds on Windows, creates the tag `v0.8.0` and publishes the GitHub release with the zip, its SHA-256 and the notes from the commits since the previous tag.
+   It writes the version in `Cargo.toml` and `Cargo.lock`, makes the commit `chore(release): v0.9.0` and pushes it.
+3. The [Release workflow](../.github/workflows/release.yml) runs every CI check, builds on Windows, creates the tag `v0.9.0` and publishes the GitHub release with the zip, its SHA-256 and the notes from the commits since the previous tag.
 
 `./scripts/release.ps1 -DryRun` only builds and packages the current version into `dist/`, without publishing.
 

@@ -40,7 +40,7 @@
 - **Made for playing**: game mode, global hotkeys with push to talk, automatic scenes per app, one-press break, and instant replay from 5 seconds to 15 minutes.
 - **Soundboard, hotkeys and mouse buttons** that work with a game in front.
 - **Audio**: a filter chain per input (noise suppression, gate, EQ, compressor…) that you can hear while you adjust it, per-app audio and ducking.
-- **Sources**: screen, window, camera, mic, images, video, text, countdowns, web pages and on-screen chat.
+- **Sources**: screen, window, camera, mic, images, video, text, countdowns, web pages and on-screen chat. Swap the screen, window, camera or file of a source in its properties, keeping its place and effects.
 - **Camera background removal** without a green screen, on the GPU (Robust Video Matting with DirectML).
 - **Recording** to MP4 straight from the stream, no second encode. Pause and resume into the same file, which stays playable even if your PC loses power.
 - **Take it to another PC**: one file with your scenes, settings, images and sounds, and your keys too if you set a password.

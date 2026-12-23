@@ -11,7 +11,7 @@ python scripts/make-brand.py  # regenerate every logo format from assets/brand/s
 python scripts/check-docs.py  # check the links between documents
 ./scripts/install.ps1        # install target/release for the current user, with shortcuts
 ./scripts/bench.ps1          # CPU, memory and GPU of a fixed scene, against a baseline
-./scripts/release.ps1 0.8.0  # publish a release (see below)
+./scripts/release.ps1 0.9.0  # publish a release (see below)
 ```
 
 `build.rs` embeds the icon and version in the executable. `SIGNALFRAME_WARP=1` composites with Direct3D's software rasterizer (WARP), for machines without a GPU.
@@ -49,7 +49,7 @@ The runners have no GPU: they composite with WARP and skip the tests that need a
 ## Releases
 
 ```sh
-./scripts/release.ps1 0.8.0      # set the version, commit "chore(release): v0.8.0" and push
+./scripts/release.ps1 0.9.0      # set the version, commit "chore(release): v0.9.0" and push
 ./scripts/release.ps1 -DryRun    # only build and zip the current version in dist/
 ```
 
