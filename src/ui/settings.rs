@@ -41,6 +41,8 @@ pub struct SettingsView {
     record_dir: Entity<InputState>,
     /// Cliente OAuth de YouTube: Client ID y secreto.
     youtube_client: [Entity<InputState>; 2],
+    /// Aplicaciones abiertas al abrir Ajustes (escenas automáticas).
+    apps: Vec<String>,
     /// Idioma de los textos de ejemplo de los campos (se puede cambiar con Ajustes abierto).
     english: bool,
     _subs: Vec<Subscription>,
@@ -89,9 +91,9 @@ fn open_with(m: &mut MainView, tab: usize, expanded: Option<u64>, window: &mut W
     });
 }
 
-const SECTIONS: usize = 7;
+const SECTIONS: usize = 8;
 /// Orden en la barra lateral: General va al final aunque su índice sea anterior.
-const NAV_ORDER: [usize; SECTIONS] = [0, 1, 2, 3, 4, 6, 5];
+const NAV_ORDER: [usize; SECTIONS] = [0, 1, 2, 3, 4, 6, 7, 5];
 const DIALOG_WIDTH: f32 = 880.;
 const DIALOG_HEIGHT: f32 = 640.;
 const NAV_WIDTH: f32 = 208.;
@@ -106,6 +108,7 @@ fn tabs() -> [&'static str; SECTIONS] {
         tr("Audio", "Audio"),
         tr("Grabación", "Recording"),
         tr("General", "General"),
+        tr("Escenas y juego", "Scenes and game"),
         tr("Atajos", "Hotkeys"),
     ]
 }
@@ -118,7 +121,8 @@ fn section_lead(ix: usize) -> &'static str {
         2 => tr("Resolución, fotogramas y lienzo vertical.", "Resolution, frame rate and the vertical canvas."),
         3 => tr("Micrófono, sonido del equipo y mezcla.", "Microphone, computer sound and mix."),
         4 => tr("Dónde y con qué calidad se guardan las grabaciones.", "Where recordings go, and at what quality."),
-        6 => tr("Teclas que funcionan con el juego delante.", "Keys that work with the game in front."),
+        6 => tr("Qué hace SignalFrame solo mientras juegas.", "What SignalFrame does on its own while you play."),
+        7 => tr("Teclas que funcionan con el juego delante.", "Keys that work with the game in front."),
         _ => tr("Idioma, notificaciones y botones del ratón.", "Language, notifications and mouse buttons."),
     }
 }
@@ -130,7 +134,8 @@ fn section_icon(ix: usize) -> Icon {
         2 => AppIcon::Monitor.icon(),
         3 => AppIcon::Volume.icon(),
         4 => AppIcon::Record.icon(),
-        6 => lucide("keyboard"),
+        6 => lucide("gamepad-2"),
+        7 => lucide("keyboard"),
         _ => lucide("settings"),
     }
 }
@@ -290,6 +295,19 @@ impl SettingsView {
             }));
             state
         });
+        // Listar ventanas puede tardar: fuera del hilo de la interfaz.
+        if !cfg!(test) {
+            let load = cx.background_spawn(async { super::audio_filters::open_apps() });
+            cx.spawn(async move |this, cx| {
+                let apps = load.await;
+                this.update(cx, |this, cx| {
+                    this.apps = apps;
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+        }
         let mut this = Self {
             main,
             tab: 0,
@@ -299,6 +317,7 @@ impl SettingsView {
             vertical_bitrate,
             record_dir,
             youtube_client,
+            apps: Vec::new(),
             english: crate::i18n::is_english(),
             _subs: subs,
         };
@@ -1570,6 +1589,7 @@ fn mouse_actions(scenes: &[(u64, String)]) -> Vec<(String, MouseAction)> {
             MouseAction::ToggleCountdowns,
         ),
         (tr("Quitar el mensaje destacado del chat", "Clear the highlighted chat message").into(), MouseAction::ClearChatHighlight),
+        (tr("Pausa: entrar o volver", "Break: start or come back").into(), MouseAction::ToggleBreak),
         (tr("Guardar la repetición", "Save the replay").into(), MouseAction::SaveReplay),
     ]);
     out
@@ -1597,7 +1617,8 @@ impl Render for SettingsView {
             2 => self.video_tab(cx),
             3 => self.audio_tab(cx),
             4 => self.record_tab(cx),
-            6 => self.hotkeys_tab(cx),
+            6 => self.live_tab(cx),
+            7 => self.hotkeys_tab(cx),
             _ => self.mouse_tab(cx),
         };
         let theme = cx.theme();

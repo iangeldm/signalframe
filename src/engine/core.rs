@@ -416,6 +416,8 @@ struct Inner {
     preview_seen_ns: AtomicU64,
     /// La ventana no tiene el foco: en modo ahorro el preview va más despacio.
     preview_background: std::sync::atomic::AtomicBool,
+    /// Hay un juego a pantalla completa (ver `set_gaming`).
+    gaming: std::sync::atomic::AtomicBool,
     preview_tx: async_channel::Sender<()>,
     native_sizes: Mutex<HashMap<u64, (f32, f32)>>,
     /// Dónde está el mensaje del chat en cada lienzo (ver `Compositor::chat_rect`).
@@ -672,6 +674,7 @@ impl Engine {
             chat_messages: Mutex::default(),
             preview_seen_ns: AtomicU64::new(super::sys::now_ns()),
             preview_background: Default::default(),
+            gaming: Default::default(),
             preview_tx,
             native_sizes: Mutex::new(HashMap::new()),
             chat_rects: Mutex::default(),
@@ -1029,6 +1032,15 @@ impl Engine {
     /// La ventana gana o pierde el foco.
     pub fn set_preview_background(&self, background: bool) {
         self.inner.preview_background.store(background, Ordering::Relaxed);
+    }
+
+    /// Con un juego a pantalla completa el preview baja al mínimo; la emisión y la grabación no cambian.
+    pub fn set_gaming(&self, gaming: bool) {
+        self.inner.gaming.store(gaming, Ordering::Relaxed);
+    }
+
+    pub fn is_gaming(&self) -> bool {
+        self.inner.gaming.load(Ordering::Relaxed)
     }
 
     /// La UI lo llama cada vez que dibuja el preview.
@@ -1945,6 +1957,7 @@ fn requester_for(encoder: &Arc<VideoEncoder>) -> KeyframeRequester {
 /// Fps del preview en modo ahorro: con la ventana en uso y en segundo plano.
 const ECO_FPS: u32 = 30;
 const BACKGROUND_FPS: u32 = 15;
+const GAMING_FPS: u32 = 5;
 
 fn preview_tick(index: u64, fps: u32, limit: u32) -> bool {
     let (fps, limit) = (u64::from(fps), u64::from(limit));

@@ -37,6 +37,21 @@ impl Drop for AppAudio {
     }
 }
 
+/// Aplicación que está en primer plano.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Foreground {
+    /// Nombre del proceso, sin extensión.
+    pub app: String,
+    /// Es la propia SignalFrame.
+    pub own: bool,
+    /// Ocupa su pantalla entera (un juego, un vídeo a pantalla completa).
+    pub fullscreen: bool,
+}
+
+pub fn foreground() -> Option<Foreground> {
+    crate::capture_win::foreground()
+}
+
 // ---------- Pantallas y ventanas ----------
 
 /// Pantalla capturable.

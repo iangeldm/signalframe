@@ -1,14 +1,23 @@
-//! Herramientas del directo: atajos globales, repetición instantánea y
-//! entradas de audio adicionales.
+//! Herramientas del directo: atajos globales, repetición instantánea, modo
+//! pausa, plantillas de escena, cambio automático de escena y modo juego.
 
 use super::*;
-use crate::config::{ExtraAudio, ExtraAudioKind, Hotkey, KeyCombo};
+use crate::config::{
+    AutoSceneRule, ExtraAudio, ExtraAudioKind, Hotkey, KeyCombo, Layout,
+};
 use ::platform::hotkeys::{HotkeyEvent, Hotkeys, Keys, Watch};
 
 /// Pico del micro silenciado (≈ −26 dB) a partir del cual cuenta como hablar.
 const TALKING_PEAK: f32 = 0.05;
 /// Segundos seguidos hablando en silencio antes de avisar.
 const TALKING_SECS: u32 = 3;
+
+/// Cómo estaba todo al entrar en pausa.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Break {
+    scene: u64,
+    mic_muted: bool,
+}
 
 /// Estado de las herramientas del directo. No se guarda.
 #[derive(Default)]
@@ -18,6 +27,11 @@ pub struct LiveTools {
     hotkeys: Option<Hotkeys>,
     /// Ajustes espera la combinación que se va a asignar.
     pub learning: bool,
+    pub on_break: Option<Break>,
+    /// Hay un juego a pantalla completa y el modo juego está activado.
+    pub gaming: bool,
+    /// Última aplicación en primer plano vista por el cambio automático.
+    front_app: String,
     pub replaying: bool,
     /// La puso en marcha el propio directo: se para con él.
     replay_auto: bool,
@@ -30,6 +44,51 @@ pub struct LiveTools {
     pub extras_live: Vec<u64>,
     /// Volumen de cada entrada adicional.
     pub(super) extra_sliders: HashMap<u64, (Entity<SliderState>, Subscription)>,
+}
+
+/// Escenas listas para usar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SceneTemplate {
+    Starting,
+    Break,
+    Ending,
+}
+
+impl SceneTemplate {
+    pub const ALL: [SceneTemplate; 3] = [Self::Starting, Self::Break, Self::Ending];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Starting => tr("Empezamos pronto", "Starting soon"),
+            Self::Break => tr("Ahora vuelvo", "Be right back"),
+            Self::Ending => tr("Gracias por venir", "Thanks for watching"),
+        }
+    }
+
+    /// Fondo, título y, salvo en la despedida, una cuenta atrás que arranca sola.
+    pub(super) fn build(self, config: &Config) -> Scene {
+        let mut scene = Scene::new(self.label());
+        let mut add = |name: &str, kind: SourceKind, (x, y, w, h): Rect| {
+            let place = |(cw, ch): (u32, u32)| {
+                let (cw, ch) = (cw as f32, ch as f32);
+                ((cw * x).round(), (ch * y).round(), (cw * w).round(), (ch * h).round())
+            };
+            let mut source = config.new_source(name, kind);
+            (source.x, source.y, source.w, source.h) = place(config.canvas_size(Canvas::Main));
+            if let Some(vertical) = &mut source.vertical {
+                let (x, y, w, h) = place(config.canvas_size(Canvas::Vertical));
+                *vertical = Layout { x, y, w, h, ..*vertical };
+            }
+            scene.sources.push(source);
+        };
+        add(tr("Fondo", "Background"), SourceKind::Color { rgb: 0x0C0C0C }, (0., 0., 1., 1.));
+        let title = SourceKind::Text { text: self.label().into(), size: 120., rgb: 0xFFFFFF };
+        add(tr("Título", "Title"), title, (0.1, 0.32, 0.8, 0.16));
+        if self != Self::Ending {
+            add(tr("Cuenta atrás", "Countdown"), SourceKind::Countdown(Countdown::default()), (0.3, 0.52, 0.4, 0.16));
+        }
+        scene
+    }
 }
 
 pub(super) fn to_keys(k: KeyCombo) -> Keys {
@@ -201,6 +260,56 @@ impl MainView {
         self.settings_changed(cx);
     }
 
+    // ----- escenas -----
+
+    pub fn add_template(&mut self, template: SceneTemplate, cx: &mut Context<Self>) {
+        let id = self.insert_template(template);
+        self.config.active_scene = id;
+        self.selected = None;
+        self.scene_changed(cx);
+    }
+
+    fn insert_template(&mut self, template: SceneTemplate) -> u64 {
+        let scene = template.build(&self.config);
+        let id = scene.id;
+        self.config.scenes.push(scene);
+        if template == SceneTemplate::Break && self.break_scene().is_none() {
+            self.config.break_scene = Some(id);
+        }
+        id
+    }
+
+    /// Escena de la pausa, si sigue existiendo.
+    pub fn break_scene(&self) -> Option<u64> {
+        self.config.break_scene.filter(|id| self.config.scenes.iter().any(|s| s.id == *id))
+    }
+
+    /// Entra en pausa (escena de descanso y micro silenciado) o vuelve a como estaba.
+    pub fn toggle_break(&mut self, cx: &mut Context<Self>) {
+        if let Some(before) = self.tools.on_break.take() {
+            self.config.audio.mic_muted = before.mic_muted;
+            // Si ya se ha cambiado de escena a mano, se respeta.
+            let still_there = Some(self.config.active_scene) == self.break_scene();
+            if still_there && self.config.scenes.iter().any(|s| s.id == before.scene) {
+                self.select_scene(before.scene, cx);
+            }
+        } else {
+            self.tools.on_break = Some(Break { scene: self.config.active_scene, mic_muted: self.config.audio.mic_muted });
+            self.config.audio.mic_muted = true;
+            let scene = self.break_scene().unwrap_or_else(|| self.insert_template(SceneTemplate::Break));
+            self.select_scene(scene, cx);
+        }
+        self.audio_changed(cx);
+    }
+
+    pub fn add_auto_scene(&mut self, app: String, cx: &mut Context<Self>) {
+        let rules = &mut self.config.auto_scenes.rules;
+        if !app.is_empty() && !rules.iter().any(|r| r.app.eq_ignore_ascii_case(&app)) {
+            rules.push(AutoSceneRule { app, scene: self.config.active_scene });
+            self.settings_changed(cx);
+        }
+    }
+
     // ----- entradas de audio adicionales -----
 
     pub fn add_extra_audio(&mut self, name: String, kind: ExtraAudioKind, cx: &mut Context<Self>) {
@@ -247,6 +356,14 @@ impl MainView {
     /// Devuelve si ha cambiado algo que se vea.
     pub(super) fn tick_tools(&mut self, cx: &mut Context<Self>) -> bool {
         let mut changed = false;
+        // Sólo se mira qué hay en primer plano si algo lo usa.
+        if (self.config.game_mode || self.config.auto_scenes.enabled || self.tools.gaming) && !cfg!(test) {
+            let front = ::platform::capture::foreground().filter(|f| !f.own);
+            changed |= self.set_gaming(self.config.game_mode && front.as_ref().is_some_and(|f| f.fullscreen));
+            if let Some(front) = front {
+                self.app_in_front(&front.app, cx);
+            }
+        }
         changed |= self.tick_replay(cx);
         changed |= self.tick_silent_mic();
         let live: Vec<u64> = match self.config.audio.extras.is_empty() {
@@ -258,6 +375,31 @@ impl MainView {
             changed = true;
         }
         changed
+    }
+
+    fn set_gaming(&mut self, gaming: bool) -> bool {
+        let changed = gaming != self.tools.gaming;
+        if changed {
+            self.tools.gaming = gaming;
+            self.engine.set_gaming(gaming);
+        }
+        changed
+    }
+
+    /// Sólo al cambiar de aplicación: elegir otra escena a mano se respeta.
+    pub fn app_in_front(&mut self, app: &str, cx: &mut Context<Self>) {
+        if self.tools.front_app == app {
+            return;
+        }
+        app.clone_into(&mut self.tools.front_app);
+        if self.tools.on_break.is_some() {
+            return;
+        }
+        if let Some(scene) = self.config.auto_scenes.scene_for(app)
+            && self.config.scenes.iter().any(|s| s.id == scene)
+        {
+            self.select_scene(scene, cx);
+        }
     }
 
     fn tick_replay(&mut self, cx: &mut Context<Self>) -> bool {
@@ -277,7 +419,8 @@ impl MainView {
 
     fn tick_silent_mic(&mut self) -> bool {
         let audio = &self.config.audio;
-        let watching = self.tools.was_on_air && audio.mic_enabled && audio.mic_muted;
+        let watching =
+            self.tools.was_on_air && audio.mic_enabled && audio.mic_muted && self.tools.on_break.is_none();
         let talking = watching && self.engine.take_silent_mic_peak() > TALKING_PEAK;
         self.tools.talking_secs = match (watching, talking) {
             (false, _) => 0,

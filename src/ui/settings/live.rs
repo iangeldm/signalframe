@@ -1,4 +1,4 @@
-//! Ajustes → Atajos y los grupos de repetición y atenuación.
+//! Ajustes → Escenas y juego, y Ajustes → Atajos.
 
 use super::*;
 use crate::ui::main_view::combo_name;
@@ -15,6 +15,10 @@ fn hotkey_actions(scenes: &[(u64, String)]) -> Vec<(String, MouseAction)> {
         (tr("Iniciar o detener la grabación", "Start or stop recording").into(), MouseAction::ToggleRecord),
     ]);
     out
+}
+
+fn scene_options(scenes: &[(u64, String)]) -> Vec<(String, u64)> {
+    scenes.iter().map(|(id, name)| (name.clone(), *id)).collect()
 }
 
 impl SettingsView {
@@ -122,6 +126,99 @@ impl SettingsView {
                     ))
                 }),
             )
+    }
+
+    pub(super) fn live_tab(&self, cx: &mut Context<Self>) -> Div {
+        let main: &Main = &self.main;
+        let scenes = self.scene_names(cx);
+        let m = main.read(cx);
+        let auto = m.config.auto_scenes.clone();
+        let game_mode = m.config.game_mode;
+        let break_scene = m.break_scene();
+        let apps: Vec<String> = self
+            .apps
+            .iter()
+            .filter(|app| !auto.rules.iter().any(|rule| rule.app.eq_ignore_ascii_case(app)))
+            .cloned()
+            .collect();
+        let cx: &App = cx;
+        let mut rows = vec![row(
+            tr("Cambiar de escena según la aplicación", "Switch scene by app"),
+            Some(tr(
+                "Al pasar a una aplicación de la lista se pone su escena. Si luego eliges otra a mano, se respeta.",
+                "Switching to an app on the list puts its scene on. If you then pick another by hand, it stays.",
+            )),
+            Switch::new("auto-scenes").checked(auto.enabled).on_change(on(main, |m, on: &bool, _, cx| {
+                m.config.auto_scenes.enabled = *on;
+                m.settings_changed(cx);
+            })),
+            cx,
+        )];
+        rows.extend(auto.rules.iter().enumerate().map(|(ix, rule)| {
+            let options = scene_options(&scenes).into_iter().map(|(name, id)| (name, (ix, id))).collect();
+            let scene = choice(("auto-scene", ix), main, options, (ix, rule.scene), !auto.enabled, |m, (ix, scene), cx| {
+                if let Some(rule) = m.config.auto_scenes.rules.get_mut(ix) {
+                    rule.scene = scene;
+                    m.settings_changed(cx);
+                }
+            });
+            let remove = Button::new(("auto-scene-del", ix))
+                .ghost()
+                .small()
+                .icon(IconName::Delete)
+                .tooltip(tr("Quitar la regla", "Remove the rule"))
+                .on_click(on(main, move |m, _: &ClickEvent, _, cx| {
+                    if ix < m.config.auto_scenes.rules.len() {
+                        m.config.auto_scenes.rules.remove(ix);
+                        m.settings_changed(cx);
+                    }
+                }));
+            row(rule.app.clone(), None, h_flex().gap_1().child(scene).child(remove), cx)
+        }));
+        let add_options: Vec<(String, String)> = apps.into_iter().map(|app| (app.clone(), app)).collect();
+        rows.push(row(
+            tr("Añadir una aplicación abierta", "Add an open app"),
+            None,
+            choice("auto-scene-add", main, add_options, String::new(), !auto.enabled, |m, app, cx| m.add_auto_scene(app, cx)),
+            cx,
+        ));
+        let mut break_options = scene_options(&scenes).into_iter().map(|(name, id)| (name, Some(id))).collect::<Vec<_>>();
+        break_options.insert(0, (tr("Crear «Ahora vuelvo»", "Create “Be right back”").into(), None));
+        v_flex()
+            .gap_6()
+            .child(group(
+                tr("Rendimiento", "Performance"),
+                [row(
+                    tr("Modo juego", "Game mode"),
+                    Some(tr(
+                        "Con un juego a pantalla completa, el preview baja a 5 fps para dejarle la GPU. La emisión y la grabación no cambian.",
+                        "With a fullscreen game, the preview drops to 5 fps to leave the GPU to it. Streaming and recording don't change.",
+                    )),
+                    Switch::new("game-mode").checked(game_mode).on_change(on(main, |m, on: &bool, _, cx| {
+                        m.config.game_mode = *on;
+                        m.settings_changed(cx);
+                    })),
+                    cx,
+                )],
+                cx,
+            ))
+            .child(group(
+                tr("Pausa", "Break"),
+                [row(
+                    tr("Escena de descanso", "Break scene"),
+                    Some(tr(
+                        "El botón Pausa pasa a esta escena y silencia el micro; al volver lo deja como estaba.",
+                        "The Break button switches to this scene and mutes the mic; coming back restores both.",
+                    )),
+                    choice("break-scene", main, break_options, break_scene, false, |m, scene, cx| {
+                        m.config.break_scene = scene;
+                        m.settings_changed(cx);
+                    }),
+                    cx,
+                )],
+                cx,
+            ))
+            .child(group(tr("Escenas automáticas", "Automatic scenes"), rows, cx))
     }
 
     pub(super) fn replay_group(&self, cx: &App) -> Div {

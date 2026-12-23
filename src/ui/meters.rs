@@ -142,7 +142,7 @@ impl Meters {
         let visible = engine.clone();
         cx.spawn(async move |this, cx| {
             loop {
-                let interval = if visible.preview_visible() { INTERVAL } else { HIDDEN_INTERVAL };
+                let interval = if visible.preview_visible() && !visible.is_gaming() { INTERVAL } else { HIDDEN_INTERVAL };
                 let Ok(due) = this.read_with(cx, |this, _| this.due(interval, Instant::now())) else { break };
                 let wait = due.saturating_duration_since(Instant::now());
                 if !wait.is_zero() {

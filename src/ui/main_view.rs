@@ -62,7 +62,7 @@ mod top_bar;
 use dock::*;
 pub use dock::preflight_problems;
 pub use live_tools::combo_name;
-use live_tools::LiveTools;
+use live_tools::{LiveTools, SceneTemplate};
 #[cfg(test)]
 pub use dock::{HOLD_TO_TOGGLE, format_count};
 use preview::*;
@@ -213,7 +213,7 @@ pub struct MainView {
     /// Escena en pantalla y la anterior, para «volver a la escena de antes».
     scene_now: u64,
     scene_before: Option<u64>,
-    /// Atajos, repetición y entradas de audio adicionales.
+    /// Atajos, repetición, pausa, modo juego…
     pub tools: LiveTools,
     _subs: Vec<Subscription>,
 }
@@ -854,7 +854,7 @@ impl MainView {
 
     // ----- escenas -----
 
-    fn select_scene(&mut self, id: u64, cx: &mut Context<Self>) {
+    pub fn select_scene(&mut self, id: u64, cx: &mut Context<Self>) {
         if self.config.active_scene != id {
             self.config.active_scene = id;
             self.selected = None;
@@ -938,6 +938,7 @@ impl MainView {
             MouseAction::ToggleStream => self.in_window(cx, |m, window, cx| m.toggle_stream(window, cx)),
             MouseAction::ToggleRecord => self.in_window(cx, |m, window, cx| m.toggle_record(window, cx)),
             MouseAction::SaveReplay => self.save_replay(cx),
+            MouseAction::ToggleBreak => self.toggle_break(cx),
             // Necesita saber cuándo se suelta: lo lleva `on_hotkey`.
             MouseAction::PushToTalk => {}
         }

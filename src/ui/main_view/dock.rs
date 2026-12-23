@@ -611,7 +611,18 @@ impl Dock {
         let theme = cx.theme();
         let actions = h_flex()
             .gap_0p5()
-            .child(tool("scene-add", IconName::Plus, tr("Nueva escena", "New scene")).on_click(on(main, |m, _: &ClickEvent, _, cx| m.add_scene(cx))))
+            .child({
+                let weak = main.downgrade();
+                tool("scene-add", IconName::Plus, tr("Nueva escena", "New scene")).dropdown_menu(move |menu, _, _| {
+                    let menu = menu
+                        .item(menu_item(&weak, tr("Escena vacía", "Empty scene"), |m, _, cx| m.add_scene(cx)))
+                        .separator()
+                        .label(tr("Plantillas", "Templates"));
+                    SceneTemplate::ALL.into_iter().fold(menu, |menu, template| {
+                        menu.item(menu_item(&weak, template.label(), move |m, _, cx| m.add_template(template, cx)))
+                    })
+                })
+            })
             .child(tool("scene-dup", IconName::Copy, tr("Duplicar escena", "Duplicate scene")).on_click(on(main, |m, _: &ClickEvent, _, cx| m.duplicate_scene(cx))))
             .child(
                 tool("scene-rename", AppIcon::Pencil.icon(), tr("Renombrar escena", "Rename scene"))
@@ -1411,6 +1422,19 @@ impl Dock {
                     .w_full()
                     .gap_2()
                     .child(
+                        Button::new("break")
+                            .flex_1()
+                            .small()
+                            .icon(AppIcon::Pause.icon())
+                            .label(if m.tools.on_break.is_some() { tr("Volver", "I'm back") } else { tr("Pausa", "Break") })
+                            .map(|b| if m.tools.on_break.is_some() { b.danger() } else { b.secondary() })
+                            .tooltip(tr(
+                                "Pasa a la escena de descanso y silencia el micro; al volver lo deja todo como estaba",
+                                "Switches to the break scene and mutes the mic; coming back puts everything as it was",
+                            ))
+                            .on_click(on(main, |m, _: &ClickEvent, _, cx| m.toggle_break(cx))),
+                    )
+                    .child(
                         Button::new("replay")
                             .flex_1()
                             .small()
@@ -1579,6 +1603,9 @@ pub(super) fn status_bar(main: &Entity<MainView>, cx: &App) -> Div {
                 ),
                 palette::live(),
             ))
+        })
+        .when(m.tools.gaming, |el| {
+            el.child(item(Some(lucide("gamepad-2")), tr("Modo juego: preview al mínimo", "Game mode: minimal preview"), muted))
         })
         .when(m.tools.replaying, |el| {
             el.child(item(

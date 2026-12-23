@@ -492,6 +492,34 @@ pub(crate) fn spawn_app_audio(name: String, rate: u32, handler: Arc<dyn SampleHa
     });
 }
 
+pub(crate) fn foreground() -> Option<crate::capture::Foreground> {
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    // SAFETY: consultas de solo lectura; una ventana que se cierre a la vez sólo las hace fallar.
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_invalid() {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        let app = process_name(pid)?;
+        let mut rect = RECT::default();
+        GetWindowRect(hwnd, &mut rect).ok()?;
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let screen = GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info).as_bool();
+        let area = info.rcMonitor;
+        // El escritorio también ocupa toda la pantalla.
+        let fullscreen = screen
+            && !app.eq_ignore_ascii_case("explorer")
+            && rect.left <= area.left
+            && rect.top <= area.top
+            && rect.right >= area.right
+            && rect.bottom >= area.bottom;
+        Some(crate::capture::Foreground { app, own: pid == std::process::id(), fullscreen })
+    }
+}
+
 /// Lee de un cliente de audio ya inicializado (float32 estéreo a `rate`) y
 /// entrega bloques a `handler` mientras `keep` devuelva `true`.
 fn pump(client: &IAudioClient, rate: u32, handler: &Arc<dyn SampleHandler>, keep: &dyn Fn() -> bool) -> Result<(), String> {
@@ -1103,7 +1131,7 @@ mod tests {
         std::thread::sleep(Duration::from_secs(3));
         drop(audio);
         let samples = count.0.load(Ordering::Relaxed);
-        eprintln!("muestras: {samples}");
+        eprintln!("muestras: {samples}; en primer plano: {:?}", foreground());
         assert!(samples > 48_000, "{samples}");
     }
 

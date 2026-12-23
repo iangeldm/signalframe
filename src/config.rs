@@ -1800,6 +1800,13 @@ pub struct Config {
     pub hotkeys: Vec<Hotkey>,
     /// Guardar los últimos segundos con un atajo.
     pub replay: ReplaySettings,
+    /// Cambiar de escena según la aplicación en primer plano.
+    pub auto_scenes: AutoScenes,
+    /// Con un juego a pantalla completa delante, la ventana deja de pintar el
+    /// preview. La emisión y la grabación no cambian.
+    pub game_mode: bool,
+    /// Escena del modo pausa («Ahora vuelvo»).
+    pub break_scene: Option<u64>,
     /// Los avisos de macOS no salen en las capturas de pantalla ni en el audio
     /// del sistema (Ajustes → General). Activado por defecto.
     pub hide_notifications: bool,
@@ -1854,6 +1861,28 @@ impl Default for ReplaySettings {
     }
 }
 
+/// Reglas «al pasar a esta aplicación, esta escena».
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AutoScenes {
+    pub enabled: bool,
+    pub rules: Vec<AutoSceneRule>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AutoSceneRule {
+    /// Nombre del proceso, sin `.exe`.
+    pub app: String,
+    pub scene: u64,
+}
+
+impl AutoScenes {
+    /// Escena que toca con `app` en primer plano.
+    pub fn scene_for(&self, app: &str) -> Option<u64> {
+        self.rules.iter().find(|rule| rule.app.eq_ignore_ascii_case(app)).map(|rule| rule.scene).filter(|_| self.enabled)
+    }
+}
+
 /// Un botón extra del ratón y lo que hace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MouseBinding {
@@ -1880,6 +1909,8 @@ pub enum MouseAction {
     ToggleRecord,
     /// Guarda la repetición instantánea.
     SaveReplay,
+    /// Entra o sale del modo pausa: escena de descanso y micro silenciado.
+    ToggleBreak,
     /// Mantener para hablar. Sólo en atajos de teclado.
     PushToTalk,
 }
@@ -1993,6 +2024,9 @@ impl Default for Config {
             mouse_buttons: Vec::new(),
             hotkeys: Vec::new(),
             replay: ReplaySettings::default(),
+            auto_scenes: AutoScenes::default(),
+            game_mode: true,
+            break_scene: None,
             hide_notifications: true,
             check_updates: true,
             // Un perfil nuevo no tiene novedades que contar.
