@@ -1,7 +1,7 @@
 // Idioma (inglés o español), cabecera, enlace de descarga a la última versión
 // publicada y animaciones al hacer scroll.
 
-const REPO = "midudev/midulive";
+const REPO = "iangelmanuel/signalframe";
 const root = document.documentElement;
 
 const ES = {
