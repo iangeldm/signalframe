@@ -17,6 +17,8 @@ const HOST: &str = "irc.chat.twitch.tv";
 const PORT: u16 = 6697;
 /// Plazo de cada lectura y, entre reintentos, cada cuánto se mira la orden de parar.
 const POLL: Duration = Duration::from_millis(150);
+/// Los invitados de Twitch: «justinfan» y un número cualquiera.
+const GUEST: &str = "justinfan48213";
 /// Con la conexión abierta el hilo duerme hasta que llegan datos, un mensaje
 /// saliente o la orden de parar (las despierta `Waker`); como mucho este tiempo.
 const IDLE_CHECK: Duration = Duration::from_secs(5);
@@ -124,7 +126,8 @@ impl Waker {
     }
 }
 
-pub fn connect(client: Arc<Client>, login: String, events: async_channel::Sender<ChatEvent>) -> ChatHandle {
+/// Se conecta al chat de `login`. Sin `client` entra como invitado: sólo lee.
+pub fn connect(client: Option<Arc<Client>>, login: String, events: async_channel::Sender<ChatEvent>) -> ChatHandle {
     let (outgoing, rx) = crossbeam_channel::bounded(32);
     let stop = Arc::new(AtomicBool::new(false));
     // Sin el par de sockets, el hilo se despierta cada `POLL` (como antes).
@@ -150,7 +153,7 @@ pub fn connect(client: Arc<Client>, login: String, events: async_channel::Sender
             while !stop.load(Ordering::Relaxed) {
                 let _ = events.send_blocking(ChatEvent::Status(ChatStatus::Connecting));
                 let started = Instant::now();
-                match session(&client, &channel, &rx, &events, &stop, &wake_rx) {
+                match session(client.as_deref(), &channel, &rx, &events, &stop, &wake_rx) {
                     // RECONNECT del servidor o parada pedida.
                     Ok(()) => backoff = Duration::from_secs(1),
                     Err(e) => {
@@ -183,18 +186,20 @@ pub fn connect(client: Arc<Client>, login: String, events: async_channel::Sender
 }
 
 fn session(
-    client: &Client,
+    client: Option<&Client>,
     channel: &str,
     outgoing: &Receiver<String>,
     events: &async_channel::Sender<ChatEvent>,
     stop: &AtomicBool,
     waker: &Waker,
 ) -> Result<()> {
-    let (token, generation) = client.access_token();
+    let auth = client.map(Client::access_token);
     let mut stream = super::http::tls_connect(HOST, PORT, Duration::from_secs(10))?;
-    let login = format!(
-        "CAP REQ :twitch.tv/tags twitch.tv/commands\r\nPASS oauth:{token}\r\nNICK {channel}\r\nJOIN #{channel}\r\n"
-    );
+    let identity = match &auth {
+        Some((token, _)) => format!("PASS oauth:{token}\r\nNICK {channel}"),
+        None => format!("PASS SCHMOOPIIE\r\nNICK {GUEST}"),
+    };
+    let login = format!("CAP REQ :twitch.tv/tags twitch.tv/commands\r\n{identity}\r\nJOIN #{channel}\r\n");
     stream.write_all(login.as_bytes())?;
     stream.flush()?;
     // Con despertador sólo se lee cuando el socket tiene datos; el plazo acota la
@@ -278,9 +283,11 @@ fn session(
                 "NOTICE" if msg.params.first().is_some_and(|p| p == "*") => {
                     // «Login authentication failed» / «Improperly formatted auth»: token caducado.
                     let text = msg.trailing.unwrap_or_default();
-                    if text.to_lowercase().contains("auth") {
+                    if let (Some(client), Some((_, generation))) = (client, &auth)
+                        && text.to_lowercase().contains("auth")
+                    {
                         action_result = client
-                            .refresh(generation)
+                            .refresh(*generation)
                             .and_then(|()| {
                                 Err(anyhow!(tr(
                                     "Autenticación del chat rechazada; se reintenta con un token nuevo",
@@ -497,7 +504,7 @@ fn to_event(msg: &IrcMessage, channel: &str) -> Option<ChatEvent> {
         msg.tag("display-name").map(str::to_string).or_else(|| msg.nick.clone()).unwrap_or_default()
     };
     match msg.command.as_str() {
-        "JOIN" if msg.nick.as_deref() == Some(channel) => Some(ChatEvent::Status(ChatStatus::Connected)),
+        "JOIN" if msg.nick.as_deref().is_some_and(|nick| nick == channel || nick == GUEST) => Some(ChatEvent::Status(ChatStatus::Connected)),
         "PRIVMSG" => {
             let raw = msg.trailing.clone().unwrap_or_default();
             let (text, action) = match raw.strip_prefix("\u{1}ACTION ") {
@@ -670,6 +677,23 @@ mod tests {
 #[cfg(test)]
 mod network_tests {
     use super::*;
+
+    /// `cargo test -- --ignored guests_connect` (necesita red): el chat sin cuenta, tal como lo abre la app.
+    #[test]
+    #[ignore = "necesita red"]
+    fn guests_connect_to_the_chat() {
+        let (tx, rx) = async_channel::unbounded();
+        let _chat = connect(None, "twitch".into(), tx);
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(10) {
+            match rx.try_recv() {
+                Ok(ChatEvent::Status(ChatStatus::Connected)) => return,
+                Ok(ChatEvent::Status(ChatStatus::Disconnected(e))) => panic!("{e}"),
+                _ => std::thread::sleep(POLL),
+            }
+        }
+        panic!("sin conexión en 10 s");
+    }
 
     /// `cargo test -- --ignored anonymous_irc` (necesita red): login anónimo de sólo lectura.
     #[test]

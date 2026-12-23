@@ -295,6 +295,12 @@ impl Client {
         Ok(())
     }
 
+    /// Deja un marcador en el directo en curso; se ve en el resumen y al recortar el vídeo.
+    pub fn create_marker(&self, user_id: &str) -> Result<()> {
+        self.helix("POST", "/streams/markers", Some(&serde_json::json!({ "user_id": user_id })))?;
+        Ok(())
+    }
+
     pub fn user_by_login(&self, login: &str) -> Result<User> {
         let data: Data<User> = self.helix("GET", &format!("/users?login={}", http::encode(login)), None)?.json()?;
         data.data.into_iter().next().ok_or_else(|| anyhow!(trf!("No existe el usuario «{login}»", "The user “{login}” does not exist")))

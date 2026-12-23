@@ -111,6 +111,8 @@ pub struct Twitch {
     /// La sesión guardada dejó de valer: hay que volver a conectar.
     pub expired: bool,
     irc: Option<chat::ChatHandle>,
+    /// Canal cuyo chat se lee como invitado, sin cuenta conectada.
+    pub reading: Option<String>,
     pub chat_status: ChatStatus,
     /// Chat combinado donde se añaden los mensajes.
     chat: Entity<Chat>,
@@ -143,6 +145,7 @@ impl Twitch {
             login_attempt: 0,
             expired: false,
             irc: None,
+            reading: None,
             chat_status: ChatStatus::Connecting,
             chat,
             me: None,
@@ -162,7 +165,7 @@ impl Twitch {
     /// Al abrir la ventana: retoma la sesión guardada, si la hay.
     pub fn start(&mut self, account: Option<TwitchAccount>, window: AnyWindowHandle, cx: &mut Context<Self>) {
         self.window = Some(window);
-        let Some(account) = account else { return };
+        let Some(account) = account else { return self.read_saved_channel(cx) };
         let user = api::User { id: account.user_id, login: account.login, display_name: account.display_name };
         let Some(client_id) = twitch::client_id() else {
             // Sin Client ID no se puede usar la sesión guardada: se ofrece volver a conectar.
@@ -402,7 +405,16 @@ impl Twitch {
         self.chat.update(cx, |c, cx| c.remove_platform(Platform::Twitch, cx));
         // La clave de emisión se queda en el destino: se puede seguir emitiendo.
         self.update_main(cx, |m| m.config.twitch.take().is_some());
+        self.read_saved_channel(cx);
         cx.notify();
+    }
+
+    /// Sin cuenta, el chat del canal puesto en Ajustes.
+    fn read_saved_channel(&mut self, cx: &mut Context<Self>) {
+        let channel = self.main.upgrade().map(|m| m.read(cx).config.twitch_chat_channel.clone());
+        if let Some(channel) = channel {
+            self.read_channel(&channel, cx);
+        }
     }
 
     // ----- utilidades -----
@@ -466,10 +478,48 @@ impl Twitch {
     fn start_chat(&mut self, cx: &mut Context<Self>) {
         let (Some(client), Some(user)) = (self.client.clone(), self.user.clone()) else { return };
         let (tx, rx) = combined::events();
-        self.irc = Some(chat::connect(client, user.login, tx));
+        self.reading = None;
+        self.irc = Some(chat::connect(Some(client), user.login, tx));
         self.chat_status = ChatStatus::Connecting;
         let session = self.session;
         combined::forward_events(rx, cx, move |this| this.session == session, |this, events, cx| this.on_chat_batch(events, cx));
+    }
+
+    /// Lee el chat de `channel` sin iniciar sesión (vacío: deja de leerlo). Con una
+    /// cuenta conectada manda su chat.
+    pub fn read_channel(&mut self, channel: &str, cx: &mut Context<Self>) {
+        let channel = Some(twitch::channel_name(channel)).filter(|c| !c.is_empty());
+        if self.user.is_some() || channel == self.reading {
+            return;
+        }
+        self.session += 1;
+        self.irc = None;
+        self.reading = channel.clone();
+        self.chat.update(cx, |c, cx| c.remove_platform(Platform::Twitch, cx));
+        // Los tests nunca hablan con Twitch.
+        if let Some(channel) = channel.filter(|_| !cfg!(test)) {
+            let (tx, rx) = combined::events();
+            self.irc = Some(chat::connect(None, channel, tx));
+            self.chat_status = ChatStatus::Connecting;
+            let session = self.session;
+            combined::forward_events(rx, cx, move |this| this.session == session, |this, events, cx| this.on_chat_batch(events, cx));
+        }
+        cx.notify();
+    }
+
+    /// Marcador en el directo, para encontrar el momento al editar.
+    pub fn mark_stream(&mut self, cx: &mut Context<Self>) {
+        let (Some(client), Some(user)) = (self.client.clone().filter(|_| !self.expired), self.user.clone()) else {
+            let text = tr("Conecta tu cuenta de Twitch para dejar marcadores.", "Connect your Twitch account to leave markers.");
+            return self.toast(Notification::warning(text).title("Twitch"), cx);
+        };
+        self.in_session(cx, blocking(move || client.create_marker(&user.id)), |this, result, cx| {
+            let notification = match result {
+                Ok(()) => Notification::success(tr("Marcador añadido al directo", "Marker added to the stream")),
+                Err(e) => Notification::warning(format!("{e:#}")).title(tr("No se pudo dejar el marcador", "Couldn't leave the marker")),
+            };
+            this.toast(notification, cx);
+        });
     }
 
     #[cfg(test)]
@@ -904,10 +954,10 @@ pub fn settings_block(twitch: &Entity<Twitch>, main: &Entity<MainView>, cx: &App
             .text_xs()
             .text_color(muted)
             .child(tr(
-                "Para iniciar sesión con Twitch hace falta el Client ID de una aplicación registrada en \
-                 dev.twitch.tv/console (tipo de cliente «Público»), en SIGNALFRAME_TWITCH_CLIENT_ID o, al compilar, en .env.local.",
-                "Signing in with Twitch requires the Client ID of an app registered at \
-                 dev.twitch.tv/console (client type “Public”), in SIGNALFRAME_TWITCH_CLIENT_ID or, at build time, in .env.local.",
+                "Para cambiar el título y la categoría, escribir en el chat y que la clave se ponga sola, registra una \
+                 aplicación en dev.twitch.tv/console (tipo de cliente «Público») y pega aquí su Client ID.",
+                "To change the title and category, write in the chat and get the key automatically, register an \
+                 app at dev.twitch.tv/console (client type “Public”) and paste its Client ID here.",
             ))
             .into_any_element();
     }

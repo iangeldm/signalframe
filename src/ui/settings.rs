@@ -41,6 +41,9 @@ pub struct SettingsView {
     record_dir: Entity<InputState>,
     /// Cliente OAuth de YouTube: Client ID y secreto.
     youtube_client: [Entity<InputState>; 2],
+    /// Client ID de Twitch y canal cuyo chat se lee sin cuenta.
+    twitch_client: Entity<InputState>,
+    twitch_channel: Entity<InputState>,
     /// Aplicaciones abiertas al abrir Ajustes (escenas automáticas).
     apps: Vec<String>,
     /// Idioma de los textos de ejemplo de los campos (se puede cambiar con Ajustes abierto).
@@ -238,6 +241,7 @@ impl SettingsView {
                         m.learn_hotkey(false, cx);
                     }
                 });
+                this.read_twitch_channel(cx);
             }),
         ];
         // Bitrate de vídeo del lienzo principal y del vertical.
@@ -295,6 +299,36 @@ impl SettingsView {
             }));
             state
         });
+        let twitch_client = cx.new(|cx| {
+            InputState::new(window, cx).default_value(config.twitch_client_id.clone()).placeholder("Client ID")
+        });
+        subs.push(cx.subscribe(&twitch_client, |this: &mut Self, state, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::Change) {
+                let id = state.read(cx).value().trim().to_string();
+                crate::twitch::set_client_id(&id);
+                this.main.update(cx, |m, cx| {
+                    m.config.twitch_client_id = id;
+                    m.settings_changed(cx);
+                });
+            }
+        }));
+        let twitch_channel = cx.new(|cx| {
+            InputState::new(window, cx).default_value(config.twitch_chat_channel.clone()).placeholder("twitch.tv/…")
+        });
+        subs.push(cx.subscribe(&twitch_channel, |this: &mut Self, state, ev: &InputEvent, cx| match ev {
+            InputEvent::Change => {
+                let channel = crate::twitch::channel_name(&state.read(cx).value());
+                this.main.update(cx, |m, cx| {
+                    // Al ponerlo por primera vez se abre el panel del chat.
+                    m.config.ui.twitch_panel |= m.config.twitch_chat_channel.is_empty() && !channel.is_empty();
+                    m.config.twitch_chat_channel = channel;
+                    m.settings_changed(cx);
+                });
+            }
+            // Conectar en cada letra sería entrar en canales a medio escribir.
+            InputEvent::PressEnter { .. } | InputEvent::Blur => this.read_twitch_channel(cx),
+            _ => {}
+        }));
         // Listar ventanas puede tardar: fuera del hilo de la interfaz.
         if !cfg!(test) {
             let load = cx.background_spawn(async { super::audio_filters::open_apps() });
@@ -317,6 +351,8 @@ impl SettingsView {
             vertical_bitrate,
             record_dir,
             youtube_client,
+            twitch_client,
+            twitch_channel,
             apps: Vec::new(),
             english: crate::i18n::is_english(),
             _subs: subs,
@@ -325,6 +361,13 @@ impl SettingsView {
             this.add_dest_inputs(dest, window, cx);
         }
         this
+    }
+
+    /// Conecta el chat de solo lectura al canal escrito.
+    fn read_twitch_channel(&self, cx: &mut App) {
+        let m = self.main.read(cx);
+        let (twitch, channel) = (m.twitch.clone(), m.config.twitch_chat_channel.clone());
+        twitch.update(cx, |t, cx| t.read_channel(&channel, cx));
     }
 
     fn add_dest_inputs(&mut self, dest: &Destination, window: &mut Window, cx: &mut Context<Self>) {
@@ -910,6 +953,15 @@ impl SettingsView {
                 .pt_1()
                 .pb_4()
                 .when(linked, |el| el.child(super::twitch::settings_block(&twitch, &main, cx)))
+                .when(linked && twitch.read(cx).user.is_none(), |el| {
+                    el.child(labeled(tr("Client ID de Twitch", "Twitch Client ID"), Input::new(&self.twitch_client).small(), cx)).child(
+                        labeled(
+                            tr("Ver el chat de este canal, sin iniciar sesión", "Show this channel's chat, without signing in"),
+                            Input::new(&self.twitch_channel).small(),
+                            cx,
+                        ),
+                    )
+                })
                 .when(linked_youtube && youtube.read(cx).asks_client(), |el| {
                     let [client_id, secret] = &self.youtube_client;
                     el.child(labeled(
@@ -1591,6 +1643,7 @@ fn mouse_actions(scenes: &[(u64, String)]) -> Vec<(String, MouseAction)> {
         (tr("Quitar el mensaje destacado del chat", "Clear the highlighted chat message").into(), MouseAction::ClearChatHighlight),
         (tr("Pausa: entrar o volver", "Break: start or come back").into(), MouseAction::ToggleBreak),
         (tr("Guardar la repetición", "Save the replay").into(), MouseAction::SaveReplay),
+        (tr("Marcador en el directo de Twitch", "Marker on the Twitch stream").into(), MouseAction::StreamMarker),
     ]);
     out
 }

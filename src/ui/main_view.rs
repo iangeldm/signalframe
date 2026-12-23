@@ -612,7 +612,7 @@ impl MainView {
     }
 
     pub fn has_chat_accounts(&self) -> bool {
-        self.config.twitch.is_some() || self.config.youtube.is_some()
+        self.config.twitch.is_some() || self.config.youtube.is_some() || !self.config.twitch_chat_channel.is_empty()
     }
 
     pub fn toggle_chat_panel(&mut self, cx: &mut Context<Self>) {
@@ -939,6 +939,10 @@ impl MainView {
             MouseAction::ToggleRecord => self.in_window(cx, |m, window, cx| m.toggle_record(window, cx)),
             MouseAction::SaveReplay => self.save_replay(cx),
             MouseAction::ToggleBreak => self.toggle_break(cx),
+            MouseAction::StreamMarker => {
+                let twitch = self.twitch.clone();
+                cx.defer(move |cx| twitch.update(cx, |t, cx| t.mark_stream(cx)));
+            }
             // Necesita saber cuándo se suelta: lo lleva `on_hotkey`.
             MouseAction::PushToTalk => {}
         }
@@ -1603,6 +1607,7 @@ fn chat_panel_visible(main: &Entity<MainView>, cx: &App) -> bool {
 
 impl Shell {
     pub fn new(config: Config, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        crate::twitch::set_client_id(&config.twitch_client_id);
         let (engine, preview_rx) = Engine::new(&config);
         let main = cx.new(|cx| MainView::new(config, engine.clone(), cx));
         let top = cx.new(|cx| TopBar::new(main.clone(), cx));

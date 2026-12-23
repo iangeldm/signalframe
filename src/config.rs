@@ -1807,6 +1807,10 @@ pub struct Config {
     pub game_mode: bool,
     /// Escena del modo pausa («Ahora vuelvo»).
     pub break_scene: Option<u64>,
+    /// Canal de Twitch cuyo chat se lee sin iniciar sesión.
+    pub twitch_chat_channel: String,
+    /// Client ID de una aplicación propia de Twitch, pegado en Ajustes.
+    pub twitch_client_id: String,
     /// Los avisos de macOS no salen en las capturas de pantalla ni en el audio
     /// del sistema (Ajustes → General). Activado por defecto.
     pub hide_notifications: bool,
@@ -1911,6 +1915,8 @@ pub enum MouseAction {
     SaveReplay,
     /// Entra o sale del modo pausa: escena de descanso y micro silenciado.
     ToggleBreak,
+    /// Marcador en el directo de Twitch, para encontrar el momento después.
+    StreamMarker,
     /// Mantener para hablar. Sólo en atajos de teclado.
     PushToTalk,
 }
@@ -2027,6 +2033,8 @@ impl Default for Config {
             auto_scenes: AutoScenes::default(),
             game_mode: true,
             break_scene: None,
+            twitch_chat_channel: String::new(),
+            twitch_client_id: String::new(),
             hide_notifications: true,
             check_updates: true,
             // Un perfil nuevo no tiene novedades que contar.

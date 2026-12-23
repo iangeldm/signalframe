@@ -141,3 +141,15 @@ fn templates_fill_both_canvases(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| frame(window, cx)).unwrap();
     main.update(cx, |m, _| m.engine.shutdown());
 }
+
+#[gpui_kit::test]
+fn a_channel_shows_its_chat_without_an_account(cx: &mut TestAppContext) {
+    let mut config = test_config();
+    config.twitch_chat_channel = "midudev".into();
+    config.ui.twitch_panel = true;
+    let (handle, shell) = open_shell(cx, config);
+    let main = shell.read_with(cx, |shell, _| shell.main().clone());
+    assert!(shell.read_with(cx, |s, _| s.chat_panel().is_some()));
+    cx.update_window(handle, |_, window, cx| frame(window, cx)).unwrap();
+    main.update(cx, |m, _| m.engine.shutdown());
+}

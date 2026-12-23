@@ -350,7 +350,7 @@ impl LivePanel {
         let muted = cx.theme().muted_foreground;
         let mut statuses = Vec::new();
         let t = self.twitch.read(cx);
-        if t.user.is_some() {
+        if t.user.is_some() || t.reading.is_some() {
             match &t.chat_status {
                 _ if t.expired => statuses.push((Platform::Twitch, session_expired().into(), palette::warn())),
                 ChatStatus::Connected => {}
@@ -412,6 +412,7 @@ impl LivePanel {
         .with_jump_button_label(tr("Ir a lo último", "Jump to latest"))
         .with_row_style(StyleRefinement::default().px_2().pb(px(2.)))
         .size_full();
+        let has_account = self.twitch.read(cx).user.is_some() || self.youtube.read(cx).channel.is_some();
         let send = Button::new("chat-send")
             .primary()
             .icon(AppIcon::Send.icon())
@@ -498,7 +499,23 @@ impl LivePanel {
                         .size_full(),
                     ),
             )
-            .child(
+            .when(!has_account, |el| {
+                el.child(
+                    div()
+                        .flex_none()
+                        .px_3()
+                        .py_2()
+                        .border_t_1()
+                        .border_color(theme.border)
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(tr(
+                            "Sólo lectura. Conecta tu cuenta en Ajustes → Emisión para escribir y cambiar el título.",
+                            "Read-only. Connect your account in Settings → Stream to write and to change the title.",
+                        )),
+                )
+            })
+            .when(has_account, |el| el.child(
                 h_flex()
                     .flex_none()
                     .gap_2()
@@ -530,7 +547,7 @@ impl LivePanel {
                     )
                     .child(send)
                     .when_some(self.command_popup(cx), |el, popup| el.child(popup)),
-            )
+            ))
     }
 
     /// Selector de destino del mensaje, sólo con Twitch y YouTube conectados a la vez.
@@ -871,6 +888,7 @@ impl Render for LivePanel {
         self.sync_placeholders(window, cx);
         let theme = cx.theme().clone();
         let (twitch_on, youtube_on) = (self.twitch.read(cx).user.is_some(), self.youtube.read(cx).channel.is_some());
+        let reading = self.twitch.read(cx).reading.is_some();
         let dot = |ok: bool, expired: bool| if expired { palette::warn() } else if ok { palette::ok() } else { theme.muted_foreground };
         let t = self.twitch.read(cx);
         let twitch_dot = dot(t.chat_status == ChatStatus::Connected, t.expired);
@@ -891,7 +909,7 @@ impl Render for LivePanel {
             .border_b_1()
             .border_color(theme.border)
             .child(div().flex_1().min_w_0().text_sm().font_semibold().child("Chat"))
-            .when(twitch_on, |el| el.child(platform(Platform::Twitch, twitch_dot)))
+            .when(twitch_on || reading, |el| el.child(platform(Platform::Twitch, twitch_dot)))
             .when(youtube_on, |el| el.child(platform(Platform::YouTube, youtube_dot)))
             .child(
                 Button::new("chat-panel-close")
