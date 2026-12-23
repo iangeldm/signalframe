@@ -44,7 +44,9 @@ pub fn apply(language: Language) {
     let english = match language {
         Language::Spanish => false,
         Language::English => true,
-        Language::System => system_prefers_english(),
+        // En las pruebas, español siempre: comparten este valor, y una que restaura
+        // una configuración cambiaría el idioma de las demás en un equipo en inglés.
+        Language::System => !cfg!(test) && system_prefers_english(),
     };
     ENGLISH.store(english, Ordering::Relaxed);
 }
@@ -115,6 +117,7 @@ mod tests {
 
     #[test]
     fn tests_run_in_spanish() {
+        apply(Language::System);
         assert_eq!(tr("Escenas", "Scenes"), "Escenas");
         let n = 3;
         assert_eq!(trf!("{n} fuentes", "{n} sources"), "3 fuentes");
