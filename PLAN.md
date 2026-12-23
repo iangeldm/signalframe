@@ -75,7 +75,7 @@ Ya existe y se amplía, no se rehace: chat Twitch + YouTube, espectadores en la 
 
 ## Tanda 5: rendimiento
 
-- [ ] **29 · Menos consumo.** Medir con `bench.ps1`, cambiar y volver a medir. Sólo se queda lo que mejore sin cambiar comportamiento. Candidatos:
+- [x] **29 · Menos consumo.** Medir con `bench.ps1`, cambiar y volver a medir. Sólo se queda lo que mejore sin cambiar comportamiento. Candidatos:
   - Dispositivos de audio: hoy se consultan cada segundo (`MainView::tick`); pasar a avisos del sistema.
   - Vúmetros a 60 Hz: bajar en segundo plano y en modo juego.
   - Hilo de audio despierto cada 21 ms aunque nadie lo use.

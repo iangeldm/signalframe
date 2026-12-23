@@ -23,6 +23,9 @@ use std::time::{Duration, Instant};
 pub const FLOOR_DB: f32 = -60.;
 /// Cada cuánto se leen los picos (~60 Hz).
 const INTERVAL: Duration = Duration::from_millis(16);
+/// En silencio total no hay barra que mover: el primer sonido tarda en verse
+/// como mucho esto.
+const SILENT_INTERVAL: Duration = Duration::from_millis(50);
 /// Con la ventana oculta (el preview no se pinta) basta con leerlos de vez en
 /// cuando: los picos se acumulan entre lecturas y no se pierde ninguno.
 const HIDDEN_INTERVAL: Duration = Duration::from_millis(250);
@@ -142,8 +145,17 @@ impl Meters {
         let visible = engine.clone();
         cx.spawn(async move |this, cx| {
             loop {
-                let interval = if visible.preview_visible() && !visible.is_gaming() { INTERVAL } else { HIDDEN_INTERVAL };
-                let Ok(due) = this.read_with(cx, |this, _| this.due(interval, Instant::now())) else { break };
+                let shown = visible.preview_visible() && !visible.is_gaming();
+                let Ok((interval, due)) = this.read_with(cx, |this, _| {
+                    let interval = match shown {
+                        true if this.is_silent() => SILENT_INTERVAL,
+                        true => INTERVAL,
+                        false => HIDDEN_INTERVAL,
+                    };
+                    (interval, this.due(interval, Instant::now()))
+                }) else {
+                    break;
+                };
                 let wait = due.saturating_duration_since(Instant::now());
                 if !wait.is_zero() {
                     cx.background_executor().timer(wait).await;
@@ -171,6 +183,11 @@ impl Meters {
             last: Instant::now(),
             last_preview: None,
         }
+    }
+
+    /// Todas las barras están en el suelo.
+    fn is_silent(&self) -> bool {
+        self.db.iter().chain(&self.held).all(|db| *db <= FLOOR_DB)
     }
 
     /// Cuándo toca la siguiente lectura del temporizador.

@@ -443,7 +443,20 @@ impl WindowsPlatform {
             .spawn(move || {
                 let vsync_provider = VSyncProvider::new();
                 loop {
-                    let signal_source = vsync_provider.wait_for_vsync();
+                    // SignalFrame: with every window minimized or hidden there is nothing
+                    // to paint, so don't wake up on each vblank. Windows itself asks for the
+                    // first paint when one is shown again.
+                    let nothing_shown = all_windows.upgrade().is_some_and(|windows| {
+                        windows.read().iter().all(|hwnd| unsafe {
+                            !IsWindowVisible(hwnd.as_raw()).as_bool() || IsIconic(hwnd.as_raw()).as_bool()
+                        })
+                    });
+                    let signal_source = if nothing_shown {
+                        std::thread::sleep(HIDDEN_FRAME_INTERVAL);
+                        FrameRequestSource::LocalSchedule
+                    } else {
+                        vsync_provider.wait_for_vsync()
+                    };
                     let signal_at = PlatformFrameSignal::capture(scheduler::Instant::now);
                     if stop.load(Ordering::Acquire) {
                         break;
@@ -1809,6 +1822,9 @@ fn handle_gpu_device_lost(
     }
     Ok(())
 }
+
+/// How often the vsync thread checks whether a window is shown again (SignalFrame).
+const HIDDEN_FRAME_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 
 const PLATFORM_WINDOW_CLASS_NAME: PCWSTR = w!("Zed::PlatformWindow");
 

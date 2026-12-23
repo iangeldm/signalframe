@@ -59,6 +59,7 @@ Lista de specs del proyecto: los ya implementados y los `/spec` que quedan por l
 | [27](../specs/27-destacar-un-mensaje.md) | Destacar un mensaje sólo desde su icono, con estilo y tiempo propios |
 | [28](../specs/28-paquete-para-otro-pc.md) | Exportar e importar todo en un archivo para otro PC |
 | [31](../specs/filtros-claros.md) | Filtros de audio con lista, explicaciones, nivel en vivo y preajustes a la vista |
+| [29](../specs/menos-consumo.md) | Menos CPU con la ventana minimizada, micrófonos por avisos de Windows y vúmetros en silencio |
 
 El punto del fork es el commit `36a3769`. Lo anterior es de Midulive y no tiene spec. Los documentos originales del port se pueden leer con `git show 80b2cd5^:docs/ROADMAP-WINDOWS.md`.
 

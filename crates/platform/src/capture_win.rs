@@ -7,8 +7,8 @@ use crate::media::{HostClock, SampleBuffer, MediaTime};
 use crate::buffer::{BufferPool, ColorMatrix, PixelBuffer, PIXEL_BGRA, PIXEL_NV12_VIDEO};
 use crate::gfx::Device as GpuDevice;
 use parking_lot::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-use std::sync::{Arc, LazyLock};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::{Duration, Instant};
 use windows::Foundation::TypedEventHandler;
 use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession};
@@ -179,7 +179,99 @@ fn describe_audio(device: &IMMDevice) -> Option<Device> {
     }
 }
 
+/// Algo leído de los dispositivos de audio, con el número de cambios que había
+/// avisado Windows y la hora a la que se leyó.
+type Read<T> = Option<(u64, Instant, T)>;
+
+struct AudioCache {
+    list: Read<Vec<Device>>,
+    default: Read<Option<Device>>,
+}
+
+/// Aunque Windows no avise de nada, se vuelve a leer pasado este tiempo.
+const AUDIO_CACHE_MAX_AGE: Duration = Duration::from_secs(30);
+
+static AUDIO_CACHE: Mutex<AudioCache> = Mutex::new(AudioCache { list: None, default: None });
+/// Avisos de Windows de que ha cambiado algún dispositivo de audio.
+static AUDIO_CHANGES: AtomicU64 = AtomicU64::new(0);
+
+/// Windows avisa por aquí cuando se enchufa, se quita, se activa, se renombra o
+/// pasa a ser el predeterminado un dispositivo de audio.
+#[windows::core::implement(IMMNotificationClient)]
+struct AudioChanges;
+
+impl AudioChanges_Impl {
+    fn changed(&self) -> windows::core::Result<()> {
+        AUDIO_CHANGES.fetch_add(1, Ordering::AcqRel);
+        Ok(())
+    }
+}
+
+impl IMMNotificationClient_Impl for AudioChanges_Impl {
+    fn OnDeviceStateChanged(&self, _: &PCWSTR, _: DEVICE_STATE) -> windows::core::Result<()> {
+        self.changed()
+    }
+    fn OnDeviceAdded(&self, _: &PCWSTR) -> windows::core::Result<()> {
+        self.changed()
+    }
+    fn OnDeviceRemoved(&self, _: &PCWSTR) -> windows::core::Result<()> {
+        self.changed()
+    }
+    fn OnDefaultDeviceChanged(&self, _: EDataFlow, _: ERole, _: &PCWSTR) -> windows::core::Result<()> {
+        self.changed()
+    }
+    fn OnPropertyValueChanged(&self, _: &PCWSTR, _: &PROPERTYKEY) -> windows::core::Result<()> {
+        self.changed()
+    }
+}
+
+/// Momento actual de los dispositivos de audio: mientras no cambie, lo que se
+/// leyó sigue valiendo. `None` si Windows no acepta avisar: hay que consultar.
+fn audio_moment() -> Option<u64> {
+    struct Watch(#[allow(dead_code)] IMMDeviceEnumerator, #[allow(dead_code)] IMMNotificationClient);
+    // SAFETY: el enumerador de audio y su aviso admiten llamadas desde cualquier
+    // hilo; aquí sólo se guardan para que sigan vivos lo que dure el proceso.
+    unsafe impl Send for Watch {}
+    // SAFETY: ver `Send`.
+    unsafe impl Sync for Watch {}
+    static WATCH: OnceLock<Option<Watch>> = OnceLock::new();
+    WATCH
+        .get_or_init(|| {
+            let enumerator = enumerator()?;
+            let client: IMMNotificationClient = AudioChanges.into();
+            // SAFETY: ambas interfaces quedan guardadas en `WATCH`, que nunca se suelta.
+            unsafe { enumerator.RegisterEndpointNotificationCallback(&client) }.ok()?;
+            Some(Watch(enumerator, client))
+        })
+        .as_ref()
+        .map(|_| AUDIO_CHANGES.load(Ordering::Acquire))
+}
+
+/// Lo guardado en `slot` si sigue valiendo; si no, lo lee con `read` y lo guarda.
+fn cached<T: Clone>(
+    moment: Option<u64>,
+    slot: impl Fn(&mut AudioCache) -> &mut Read<T>,
+    read: impl FnOnce() -> T,
+) -> T {
+    let Some(moment) = moment else { return read() };
+    if let Some((at, read, value)) = slot(&mut AUDIO_CACHE.lock())
+        && *at == moment
+        && read.elapsed() < AUDIO_CACHE_MAX_AGE
+    {
+        return value.clone();
+    }
+    // Se lee sin el cerrojo. Si algo cambia mientras tanto, `moment` ya es
+    // antiguo y la próxima vez se vuelve a leer.
+    let value = read();
+    *slot(&mut AUDIO_CACHE.lock()) = Some((moment, Instant::now(), value.clone()));
+    value
+}
+
 fn audio_devices() -> Vec<Device> {
+    cached(audio_moment(), |cache| &mut cache.list, read_audio_devices)
+}
+
+fn read_audio_devices() -> Vec<Device> {
     let Some(enumerator) = enumerator() else { return Vec::new() };
     // SAFETY: colección de dispositivos activos de captura; índices dentro de su tamaño.
     unsafe {
@@ -248,6 +340,10 @@ pub(crate) fn default_device(video: bool) -> Option<Device> {
     if video {
         return cameras().into_iter().next().map(|c| c.device);
     }
+    cached(audio_moment(), |cache| &mut cache.default, read_default_microphone)
+}
+
+fn read_default_microphone() -> Option<Device> {
     let enumerator = enumerator()?;
     // SAFETY: consulta del micrófono predeterminado.
     let device = unsafe { enumerator.GetDefaultAudioEndpoint(eCapture, eConsole) }.ok()?;
@@ -1128,6 +1224,35 @@ fn camera_loop(id: &str, canvas: Option<(u32, u32)>, _format: u32, handler: Arc<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Los dispositivos de audio se leen una vez y otra tras cada aviso de Windows.
+    #[test]
+    fn audio_devices_are_read_again_only_after_a_change() {
+        let _guard = AUDIO_TEST.lock();
+        assert!(audio_moment().is_some(), "Windows no acepta avisar de los cambios");
+        // Si algo cambia de verdad durante la prueba, se repite.
+        for _ in 0..5 {
+            let before = audio_moment();
+            let first = audio_devices();
+            let mut reads = 0;
+            let again = cached(before, |cache| &mut cache.list, || {
+                reads += 1;
+                Vec::new()
+            });
+            if audio_moment() != before {
+                continue;
+            }
+            assert_eq!((again, reads), (first.clone(), 0));
+            AUDIO_CHANGES.fetch_add(1, Ordering::AcqRel);
+            assert_eq!(audio_devices(), read_audio_devices());
+            let fresh = cached(audio_moment(), |cache| &mut cache.default, read_default_microphone);
+            assert_eq!(fresh, default_device(false));
+            return;
+        }
+        panic!("los dispositivos de audio no dejan de cambiar");
+    }
+
+    static AUDIO_TEST: Mutex<()> = Mutex::new(());
 
     struct Count(std::sync::atomic::AtomicUsize);
     impl SampleHandler for Count {
