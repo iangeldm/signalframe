@@ -1,5 +1,5 @@
-//! Chat combinado (Twitch + YouTube) y el mensaje que se muestra en el directo.
-//! Twitch y YouTube añaden aquí sus mensajes; el panel lateral los pinta.
+//! Chat combinado (Twitch, YouTube y Kick) y el mensaje que se muestra en el directo.
+//! Cada plataforma añade aquí sus mensajes; los paneles los pintan (ver `view`).
 
 use super::main_view::MainView;
 use super::twitch::Twitch;
@@ -7,7 +7,6 @@ use super::{AppIcon, palette};
 use crate::config::{ChatHighlight, ChatMessage, Platform, UiSettings};
 use crate::engine::Engine;
 use crate::i18n::tr;
-use gpui_kit::component::message_scroller::MessageScrollerState;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex};
 use gpui_kit::prelude::*;
@@ -18,6 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 mod twitch_alerts;
+pub mod view;
 
 /// Mensajes que se conservan (los más antiguos se descartan).
 const MAX_LINES: usize = 500;
@@ -115,7 +115,7 @@ pub struct SuperChat {
 pub struct Message {
     pub platform: Platform,
     pub id: String,
-    /// Login en Twitch, id de canal en YouTube: identifica al autor para borrar sus mensajes.
+    /// Login en Twitch, id de canal en YouTube, «kick:» y su dirección en Kick: identifica al autor para borrar sus mensajes.
     pub author: String,
     pub name: String,
     pub color: Option<u32>,
@@ -190,12 +190,25 @@ pub struct ChatLine {
     pub deleted: bool,
 }
 
+/// Qué ha cambiado en las líneas, para los paneles que las pintan.
+pub enum Change {
+    /// Hay líneas nuevas al final y quizá menos al principio.
+    Added,
+    /// Otras líneas: hay que empezar de nuevo.
+    Reset,
+    /// Las mismas, pero ocupan otra altura.
+    Sizes,
+    /// Sólo una de ellas.
+    Line(u64),
+}
+
+impl EventEmitter<Change> for Chat {}
+
 pub struct Chat {
     main: WeakEntity<MainView>,
     engine: Engine,
     lines: VecDeque<ChatLine>,
     next_key: u64,
-    pub scroller: Entity<MessageScrollerState>,
     /// Línea que se muestra ahora en el directo.
     pub on_stream: Option<u64>,
     /// Copia de ese mensaje: en un chat con mucho movimiento la línea sale del
@@ -220,13 +233,12 @@ pub struct Chat {
 }
 
 impl Chat {
-    pub fn new(main: WeakEntity<MainView>, engine: Engine, ui: &UiSettings, cx: &mut Context<Self>) -> Self {
+    pub fn new(main: WeakEntity<MainView>, engine: Engine, ui: &UiSettings) -> Self {
         Self {
             main,
             engine,
             lines: VecDeque::new(),
             next_key: 1,
-            scroller: cx.new(|cx| MessageScrollerState::new(0, cx)),
             on_stream: None,
             on_stream_copy: None,
             pictures: HashMap::new(),
@@ -246,12 +258,12 @@ impl Chat {
     pub fn set_look(&mut self, ui: &UiSettings, cx: &mut Context<Self>) {
         self.zoom = ui.chat_zoom;
         self.twitch_badges = ui.twitch_badges;
-        self.scroller.update(cx, |s, cx| s.remeasure(cx));
+        cx.emit(Change::Sizes);
         cx.notify();
     }
 
     /// Por cuánto se multiplican los tamaños del chat.
-    fn scale(&self) -> f32 {
+    pub fn scale(&self) -> f32 {
         1. + self.zoom as f32 * 0.1
     }
 
@@ -268,14 +280,18 @@ impl Chat {
         &self.lines
     }
 
+    pub fn line(&self, key: u64) -> Option<&ChatLine> {
+        self.lines.binary_search_by_key(&key, |line| line.key).ok().map(|ix| &self.lines[ix])
+    }
+
     pub fn push(&mut self, line: Line, cx: &mut Context<Self>) {
         self.push_batch(std::iter::once(line), cx);
     }
 
-    /// Añade varios mensajes en una sola operación sobre la lista virtual y un
+    /// Añade varios mensajes en una sola operación sobre las listas virtuales y un
     /// único `notify` (evita O(N) re-mediciones y notificaciones en raids).
     pub fn push_batch(&mut self, incoming: impl IntoIterator<Item = Line>, cx: &mut Context<Self>) {
-        let mut added = 0usize;
+        let last = self.next_key;
         for line in incoming {
             if let Line::Message(message) = &line {
                 for emote in &message.emotes {
@@ -295,27 +311,13 @@ impl Chat {
                 .detach();
             }
             self.lines.push_back(ChatLine { key, line, deleted: false });
-            added += 1;
         }
-        if added == 0 {
+        if self.next_key == last {
             return;
         }
-        // Si entran más de `MAX_LINES` de golpe, parte de los nuevos ya caen por el principio.
-        let prev_len = self.lines.len() - added;
-        let total_overflow = self.lines.len().saturating_sub(MAX_LINES);
-        for _ in 0..total_overflow {
-            self.lines.pop_front();
-        }
-        let removed_from_prev = total_overflow.min(prev_len);
-        let net_added = self.lines.len() - (prev_len - removed_from_prev);
-        self.scroller.update(cx, |s, cx| {
-            if removed_from_prev > 0 {
-                s.splice(0..removed_from_prev, 0, cx);
-            }
-            if net_added > 0 {
-                s.append(net_added, cx);
-            }
-        });
+        let extra = self.lines.len().saturating_sub(MAX_LINES);
+        self.lines.drain(..extra);
+        cx.emit(Change::Added);
         self.update_feeds();
         cx.notify();
     }
@@ -331,8 +333,8 @@ impl Chat {
             }
             return;
         }
-        let mut left = [(Platform::Twitch, FEED_LINES), (Platform::YouTube, FEED_LINES)];
-        let mut messages = Vec::with_capacity(previous.len().min(2 * FEED_LINES) + 1);
+        let mut left = [Platform::Twitch, Platform::YouTube, Platform::Kick].map(|platform| (platform, FEED_LINES));
+        let mut messages = Vec::with_capacity(previous.len().min(left.len() * FEED_LINES) + 1);
         for line in self.lines.iter().rev().filter(|line| !line.deleted) {
             let Line::Message(message) = &line.line else { continue };
             let Some((_, quota)) = left.iter_mut().find(|(p, n)| *p == message.platform && *n > 0) else { continue };
@@ -403,7 +405,7 @@ impl Chat {
             }
         }
         if remeasure {
-            self.scroller.update(cx, |s, cx| s.remeasure(cx));
+            cx.emit(Change::Sizes);
             self.refresh_emotes(cx);
         }
     }
@@ -411,25 +413,23 @@ impl Chat {
     /// Marca como eliminados los mensajes que cumplen `matches`.
     pub fn mark_deleted(&mut self, matches: impl Fn(&Message) -> bool, cx: &mut Context<Self>) {
         let mut changed = Vec::new();
-        for (ix, line) in self.lines.iter_mut().enumerate() {
+        for line in &mut self.lines {
             if let Line::Message(message) = &line.line
                 && !line.deleted
                 && matches(message)
             {
                 line.deleted = true;
-                changed.push((ix, line.key));
+                changed.push(line.key);
             }
         }
         self.alerts.retain(|(_, message)| !matches(message));
         // Un mensaje borrado por moderación deja de verse también en el directo.
-        if changed.iter().any(|(_, key)| Some(*key) == self.on_stream) || self.on_stream_copy.as_ref().is_some_and(&matches) {
+        if changed.iter().any(|key| Some(*key) == self.on_stream) || self.on_stream_copy.as_ref().is_some_and(&matches) {
             self.hide_on_stream(cx);
         }
-        self.scroller.update(cx, |s, cx| {
-            for (ix, _) in changed {
-                s.remeasure_items(ix..ix + 1, cx);
-            }
-        });
+        for key in changed {
+            cx.emit(Change::Line(key));
+        }
         self.update_feeds();
         cx.notify();
     }
@@ -446,8 +446,7 @@ impl Chat {
             if self.on_stream_copy.as_ref().is_some_and(|m| m.platform == platform) {
                 self.hide_on_stream(cx);
             }
-            let count = self.lines.len();
-            self.scroller.update(cx, |s, cx| s.reset(count, cx));
+            cx.emit(Change::Reset);
             self.update_feeds();
             cx.notify();
         }
@@ -518,7 +517,7 @@ impl Chat {
                 let picture = picture.unwrap_or_else(|e| {
                     log::warn!("Emoji del chat: {e:#}");
                     // Se queda su texto, que ocupa otro ancho.
-                    this.scroller.update(cx, |s, cx| s.remeasure(cx));
+                    cx.emit(Change::Sizes);
                     Picture::Failed
                 });
                 let bytes = match &picture { Picture::Ready(image, _) => image.bytes.len(), _ => 0 };
@@ -545,8 +544,9 @@ impl Chat {
             Platform::Twitch => self.main.upgrade().and_then(|m| m.read(cx).twitch.read(cx).client()),
             _ => None,
         };
+        let kick = message.platform == Platform::Kick;
         let (url, author) = (message.avatar.clone(), message.author.clone());
-        if url.is_none() && twitch.is_none() {
+        if url.is_none() && twitch.is_none() && !kick {
             return;
         }
         self.loading_avatars.insert(author.clone());
@@ -556,6 +556,7 @@ impl Chat {
                 let url = match (url, twitch) {
                     (Some(url), _) => url,
                     (None, Some(client)) => super::twitch::blocking(move || client.avatar(&login)).await?,
+                    (None, None) if kick => super::accounts::blocking_named("kick-api", move || super::kick::avatar(&login)).await?,
                     (None, None) => anyhow::bail!("sin foto"),
                 };
                 super::twitch::download_image(url).await
@@ -765,7 +766,7 @@ fn line_height() -> DefiniteLength {
     relative(1.4)
 }
 
-fn notice(chat: &Chat, key: u64, text: &str, color: Hsla, bg: Hsla) -> AnyElement {
+fn notice(chat: &Chat, scale: f32, key: u64, text: &str, color: Hsla, bg: Hsla) -> AnyElement {
     let pieces = pieces(text, &[]);
     let links = pieces.iter().any(|(piece, _)| matches!(piece, Piece::Link(..)));
     div()
@@ -774,10 +775,10 @@ fn notice(chat: &Chat, key: u64, text: &str, color: Hsla, bg: Hsla) -> AnyElemen
         .py_1()
         .rounded(px(4.))
         .bg(bg)
-        .text_size(small_text_size(chat.scale()))
+        .text_size(small_text_size(scale))
         .line_height(line_height())
         .text_color(color)
-        .map(|el| if links { el.child(rich_text(chat, None, pieces, None, palette::accent())) } else { el.child(text.to_string()) })
+        .map(|el| if links { el.child(rich_text(chat, scale, None, pieces, None, palette::accent())) } else { el.child(text.to_string()) })
         .into_any_element()
 }
 
@@ -785,8 +786,7 @@ fn notice(chat: &Chat, key: u64, text: &str, color: Hsla, bg: Hsla) -> AnyElemen
 const SPACE: f32 = 3.2;
 
 /// Texto con enlaces o emojis, detrás de `name`. Con `action` (`/me`), en cursiva y de ese color.
-fn rich_text(chat: &Chat, name: Option<Div>, pieces: Vec<(Piece<'_>, bool)>, action: Option<Hsla>, link: Hsla) -> Div {
-    let scale = chat.scale();
+fn rich_text(chat: &Chat, scale: f32, name: Option<Div>, pieces: Vec<(Piece<'_>, bool)>, action: Option<Hsla>, link: Hsla) -> Div {
     let space_width = px(SPACE * scale);
     let emote_size = px(22. * scale);
     let word = |text: &str| div().max_w_full().child(text.to_string());
@@ -818,7 +818,7 @@ fn rich_text(chat: &Chat, name: Option<Div>, pieces: Vec<(Piece<'_>, bool)>, act
 }
 
 /// Nombre del autor y texto de un mensaje.
-fn message_text(chat: &Chat, message: &Message, deleted: bool, muted: Hsla) -> AnyElement {
+fn message_text(chat: &Chat, scale: f32, message: &Message, deleted: bool, muted: Hsla) -> AnyElement {
     // Sobre el fondo de un Super Chat todo va de su color.
     let paid: Option<Hsla> = message.super_chat.as_ref().filter(|_| !deleted).map(|paid| rgb(paid.color).into());
     let color = paid.unwrap_or_else(|| name_color(message));
@@ -832,9 +832,9 @@ fn message_text(chat: &Chat, message: &Message, deleted: bool, muted: Hsla) -> A
     let pieces = if deleted { Vec::new() } else { pieces(body, &message.emotes) };
     if pieces.iter().any(|(piece, _)| !matches!(piece, Piece::Text(_))) {
         let name = format!("{}{}", message.name, separator.trim_end());
-        let name = div().max_w_full().mr(px(SPACE * chat.scale())).text_color(color).font_weight(FontWeight::BOLD).child(name);
+        let name = div().max_w_full().mr(px(SPACE * scale)).text_color(color).font_weight(FontWeight::BOLD).child(name);
         let link = paid.unwrap_or(palette::accent());
-        return rich_text(chat, Some(name), pieces, message.action.then_some(color), link).into_any_element();
+        return rich_text(chat, scale, Some(name), pieces, message.action.then_some(color), link).into_any_element();
     }
     let text = format!("{}{separator}{body}", message.name);
     let name_end = message.name.len();
@@ -849,13 +849,12 @@ fn message_text(chat: &Chat, message: &Message, deleted: bool, muted: Hsla) -> A
 }
 
 /// Fila del chat. Un clic en cualquier punto del mensaje lo muestra en el directo (u otro lo quita).
-pub fn chat_line(chat: &Chat, line: &ChatLine, twitch: &Twitch, handle: WeakEntity<Chat>, cx: &App) -> AnyElement {
+pub fn chat_line(chat: &Chat, scale: f32, line: &ChatLine, twitch: &Twitch, handle: WeakEntity<Chat>, cx: &App) -> AnyElement {
     let on_stream = chat.on_stream == Some(line.key);
-    let scale = chat.scale();
     let muted = cx.theme().muted_foreground;
     let message = match &line.line {
-        Line::Error(text) => return notice(chat, line.key, text, palette::live(), palette::live().opacity(0.12)),
-        Line::Notice(text) => return notice(chat, line.key, text, muted, palette::accent().opacity(0.1)),
+        Line::Error(text) => return notice(chat, scale, line.key, text, palette::live(), palette::live().opacity(0.12)),
+        Line::Notice(text) => return notice(chat, scale, line.key, text, muted, palette::accent().opacity(0.1)),
         Line::Message(message) => message,
     };
     let label = message.label.as_ref().filter(|_| !line.deleted);
@@ -916,7 +915,10 @@ pub fn chat_line(chat: &Chat, line: &ChatLine, twitch: &Twitch, handle: WeakEnti
                             .child(div().flex_1().min_w_0().child(label.text.clone())),
                     )
                 })
-                .child(message_text(chat, message, line.deleted, muted)),
+                // Un aviso puede ser sólo su cabecera.
+                .when(!(message.name.is_empty() && message.text.is_empty()), |el| {
+                    el.child(message_text(chat, scale, message, line.deleted, muted))
+                }),
         );
     if !can_show {
         return row.into_any_element();
@@ -952,7 +954,7 @@ pub fn chat_line(chat: &Chat, line: &ChatLine, twitch: &Twitch, handle: WeakEnti
 }
 
 /// Aviso del moderador fijado sobre el chat. Un clic en cualquier punto lo descarta.
-pub fn pinned_alert(chat: &Chat, key: u64, message: &Message, handle: WeakEntity<Chat>, cx: &App) -> AnyElement {
+pub fn pinned_alert(chat: &Chat, scale: f32, key: u64, message: &Message, handle: WeakEntity<Chat>, cx: &App) -> AnyElement {
     let muted = cx.theme().muted_foreground;
     div()
         .w_full()
@@ -979,10 +981,10 @@ pub fn pinned_alert(chat: &Chat, key: u64, message: &Message, handle: WeakEntity
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_size(text_size(chat.scale()))
+                        .text_size(text_size(scale))
                         .line_height(line_height())
                         .text_color(cx.theme().foreground)
-                        .child(message_text(chat, message, false, muted)),
+                        .child(message_text(chat, scale, message, false, muted)),
                 )
                 .child(Icon::new(gpui_kit::component::IconName::Close).with_size(px(14.)).text_color(muted)),
         )

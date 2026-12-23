@@ -718,8 +718,7 @@ impl Twitch {
                         this.ensure_badge(badge, cx);
                     }
                     // Las desconocidas dejan de ocupar sitio: cambia la altura de algunas filas.
-                    let scroller = this.chat.read(cx).scroller.clone();
-                    scroller.update(cx, |s, cx| s.remeasure(cx));
+                    this.chat.update(cx, |_, cx| cx.emit(combined::Change::Sizes));
                 }
                 Err(e) => log::warn!("Insignias de Twitch: {e:#}"),
             }

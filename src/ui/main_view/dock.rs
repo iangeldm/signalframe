@@ -1701,8 +1701,9 @@ pub(super) fn status_bar(main: &Entity<MainView>, cx: &App) -> Div {
                     .child(Icon::new(IconName::Eye).xsmall().text_color(muted))
                     .when_some(viewers.twitch, |el, n| el.child(count(Platform::Twitch, n)))
                     .when_some(viewers.youtube, |el, n| el.child(count(Platform::YouTube, n)))
+                    .when_some(viewers.kick, |el, n| el.child(count(Platform::Kick, n)))
                     .tooltip(move |window, cx| {
-                        let total = viewers.twitch.unwrap_or(0) + viewers.youtube.unwrap_or(0);
+                        let total = [viewers.twitch, viewers.youtube, viewers.kick].into_iter().flatten().sum();
                         Tooltip::new(trf!("Espectadores en directo: {}", "Live viewers: {}", format_count(total)))
                             .build(window, cx)
                     }),

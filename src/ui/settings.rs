@@ -45,6 +45,7 @@ pub struct SettingsView {
     /// Client ID de Twitch y canal cuyo chat se lee sin cuenta.
     twitch_client: Entity<InputState>,
     twitch_channel: Entity<InputState>,
+    kick_channel: Entity<InputState>,
     /// Resolución a mano: «1600x900».
     resolution: Entity<InputState>,
     /// Aplicaciones abiertas al abrir Ajustes (escenas automáticas).
@@ -245,6 +246,7 @@ impl SettingsView {
                     }
                 });
                 this.read_twitch_channel(cx);
+                this.read_kick_channel(cx);
             }),
         ];
         // Bitrate de vídeo del lienzo principal y del vertical.
@@ -332,6 +334,21 @@ impl SettingsView {
             InputEvent::PressEnter { .. } | InputEvent::Blur => this.read_twitch_channel(cx),
             _ => {}
         }));
+        let kick_channel = cx.new(|cx| {
+            InputState::new(window, cx).default_value(config.kick_chat_channel.clone()).placeholder("kick.com/…")
+        });
+        subs.push(cx.subscribe(&kick_channel, |this: &mut Self, state, ev: &InputEvent, cx| match ev {
+            InputEvent::Change => {
+                let channel = crate::kick::channel_name(&state.read(cx).value());
+                this.main.update(cx, |m, cx| {
+                    m.config.ui.twitch_panel |= m.config.kick_chat_channel.is_empty() && !channel.is_empty();
+                    m.config.kick_chat_channel = channel;
+                    m.settings_changed(cx);
+                });
+            }
+            InputEvent::PressEnter { .. } | InputEvent::Blur => this.read_kick_channel(cx),
+            _ => {}
+        }));
         let resolution = cx.new(|cx| InputState::new(window, cx).placeholder("1600x900"));
         subs.push(cx.subscribe(&resolution, |this: &mut Self, state, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::PressEnter { .. })
@@ -370,6 +387,7 @@ impl SettingsView {
             youtube_client,
             twitch_client,
             twitch_channel,
+            kick_channel,
             resolution,
             apps: Vec::new(),
             english: crate::i18n::is_english(),
@@ -386,6 +404,12 @@ impl SettingsView {
         let m = self.main.read(cx);
         let (twitch, channel) = (m.twitch.clone(), m.config.twitch_chat_channel.clone());
         twitch.update(cx, |t, cx| t.read_channel(&channel, cx));
+    }
+
+    fn read_kick_channel(&self, cx: &mut App) {
+        let m = self.main.read(cx);
+        let (kick, channel) = (m.kick.clone(), m.config.kick_chat_channel.clone());
+        kick.update(cx, |k, cx| k.read_channel(&channel, cx));
     }
 
     fn add_dest_inputs(&mut self, dest: &Destination, window: &mut Window, cx: &mut Context<Self>) {
@@ -979,6 +1003,17 @@ impl SettingsView {
                             cx,
                         ),
                     )
+                })
+                .when(primary && dest.platform == Platform::Kick, |el| {
+                    el.child(labeled(
+                        tr("Canal cuyo chat quieres ver", "Channel whose chat you want to see"),
+                        div().debug_selector(|| "kick-channel".into()).child(Input::new(&self.kick_channel).small()),
+                        cx,
+                    ))
+                    .child(div().text_xs().text_color(muted).child(tr(
+                        "Sin iniciar sesión y sólo lectura. Kick no lo ofrece oficialmente: si cambia algo, puede dejar de funcionar.",
+                        "No sign-in, read-only. Kick doesn't officially offer this: if they change something, it may stop working.",
+                    )))
                 })
                 .when(linked_youtube && youtube.read(cx).asks_client(), |el| {
                     let [client_id, secret] = &self.youtube_client;

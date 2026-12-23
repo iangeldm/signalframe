@@ -433,6 +433,7 @@ impl Logos {
         let file: &[u8] = match platform {
             Platform::Twitch => include_bytes!("../../../resources/platforms/twitch.png"),
             Platform::YouTube => include_bytes!("../../../resources/platforms/youtube.png"),
+            Platform::Kick => include_bytes!("../../../resources/platforms/kick.png"),
             _ => return None,
         };
         let logo = platform::draw::decode_image(file);
@@ -509,6 +510,10 @@ mod tests {
         assert_eq!(next(None, &style, &messages, true).keys, [40]);
         style.platforms = crate::config::ChatPlatforms::Twitch;
         assert_eq!(next(None, &style, &messages, true).keys.first(), Some(&39));
+        messages.push(message(41, Platform::Kick, "hola"));
+        style.platforms = crate::config::ChatPlatforms::Kick;
+        assert_eq!(next(None, &style, &messages, true).keys, [41]);
+        assert!(Logos::default().get(Platform::Kick).is_some());
     }
 
     #[test]

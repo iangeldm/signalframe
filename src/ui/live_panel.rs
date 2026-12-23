@@ -1,7 +1,9 @@
-//! Panel lateral: el chat combinado
-//! de Twitch y YouTube y la información del stream de Twitch.
+//! Panel lateral: el chat combinado de Twitch, YouTube y Kick, con sus filtros,
+//! y la información del stream de Twitch.
 
+use super::chat::view::{ChatView, Filter, Who};
 use super::chat::{self, Chat};
+use super::kick::Kick;
 use super::main_view::MainView;
 use super::lucide;
 use super::twitch::{Twitch, languages};
@@ -10,6 +12,7 @@ use super::{AppIcon, palette};
 use crate::config::Platform;
 use crate::i18n::tr;
 use crate::twitch::api;
+use crate::kick::chat::Status as KickStatus;
 use crate::twitch::chat::ChatStatus;
 use crate::twitch::commands;
 use crate::youtube::chat::Status as YtStatus;
@@ -60,13 +63,14 @@ impl SendTarget {
     }
 }
 
-/// Textos de ejemplo de los campos: mensaje, título, categoría y etiquetas.
-fn placeholders() -> [&'static str; 4] {
+/// Textos de ejemplo de los campos: mensaje, título, categoría, etiquetas y búsqueda.
+fn placeholders() -> [&'static str; 5] {
     [
         tr("Enviar un mensaje", "Send a message"),
         tr("Título del directo", "Stream title"),
         tr("Busca una categoría", "Search for a category"),
         tr("Español, programacion", "English, programming"),
+        tr("Buscar en el chat", "Search the chat"),
     ]
 }
 
@@ -78,14 +82,18 @@ fn session_expired() -> &'static str {
 pub struct LivePanel {
     main: Entity<MainView>,
     chat: Entity<Chat>,
+    /// Lo que enseña este panel del chat.
+    view: ChatView,
     twitch: Entity<Twitch>,
     youtube: Entity<YouTube>,
+    kick: Entity<Kick>,
     tab: usize,
     target: SendTarget,
     message: Entity<InputState>,
     title: Entity<InputState>,
     category: Entity<InputState>,
     tags: Entity<InputState>,
+    search: Entity<InputState>,
     language: String,
     /// Categoría elegida de la lista de resultados (la del canal al cargar).
     category_pick: Option<api::Category>,
@@ -112,16 +120,29 @@ impl LivePanel {
         chat: Entity<Chat>,
         twitch: Entity<Twitch>,
         youtube: Entity<YouTube>,
+        kick: Entity<Kick>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let [message_hint, title_hint, category_hint, tags_hint] = placeholders();
+        let [message_hint, title_hint, category_hint, tags_hint, search_hint] = placeholders();
         let message = cx.new(|cx| InputState::new(window, cx).placeholder(message_hint));
         let title = cx.new(|cx| InputState::new(window, cx).placeholder(title_hint));
         let category = cx.new(|cx| InputState::new(window, cx).placeholder(category_hint));
         let tags = cx.new(|cx| InputState::new(window, cx).placeholder(tags_hint));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(search_hint));
         let _subs = vec![
             cx.observe(&chat, |_, _, cx| cx.notify()),
+            cx.subscribe(&chat, |this: &mut Self, chat, change: &chat::Change, cx| {
+                let names = this.channel_names(cx);
+                this.view.apply(change, &chat, &names, cx);
+            }),
+            cx.observe(&kick, |_, _, cx| cx.notify()),
+            cx.subscribe(&search, |this: &mut Self, search, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    let query = search.read(cx).value().trim().to_lowercase();
+                    this.set_filter(Filter { query, ..this.view.filter.clone() }, cx);
+                }
+            }),
             cx.observe(&youtube, |_, _, cx| cx.notify()),
             cx.observe_in(&twitch, window, |this: &mut Self, twitch, window, cx| {
                 this.sync_form(&twitch, window, cx);
@@ -149,15 +170,18 @@ impl LivePanel {
         ];
         let mut this = Self {
             main,
+            view: ChatView::new(&chat, cx),
             chat,
             twitch: twitch.clone(),
             youtube,
+            kick,
             tab: 0,
             target: SendTarget::All,
             message,
             title,
             category,
             tags,
+            search,
             language: "es".into(),
             category_pick: None,
             results: Vec::new(),
@@ -202,10 +226,112 @@ impl LivePanel {
             return;
         }
         self.placeholders_english = english;
-        let inputs = [&self.message, &self.title, &self.category, &self.tags];
+        let inputs = [&self.message, &self.title, &self.category, &self.tags, &self.search];
         for (input, text) in inputs.into_iter().zip(placeholders()) {
             input.update(cx, |s, cx| s.set_placeholder(text, window, cx));
         }
+    }
+
+    /// Cómo se llama el canal en cada plataforma, en minúsculas: para las menciones.
+    fn channel_names(&self, cx: &App) -> Vec<String> {
+        let (t, y, k) = (self.twitch.read(cx), self.youtube.read(cx), self.kick.read(cx));
+        let mut names: Vec<String> = t.user.iter().flat_map(|u| [&u.login, &u.display_name])
+            .chain(&t.reading)
+            .chain(y.channel.as_ref().map(|c| &c.title))
+            .chain(&k.reading)
+            .map(|name| name.trim_start_matches('@').to_lowercase())
+            .filter(|name| !name.is_empty())
+            .collect();
+        // En Kick la dirección lleva guiones donde el nombre lleva guiones bajos.
+        names.extend(k.reading.iter().filter(|name| name.contains('-')).map(|name| name.replace('-', "_")));
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    fn set_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
+        if filter == self.view.filter {
+            return;
+        }
+        self.view.filter = filter;
+        let names = self.channel_names(cx);
+        self.view.rebuild(&self.chat, &names, cx);
+        cx.notify();
+    }
+
+    /// Plataformas cuyo chat se está leyendo.
+    fn platforms(&self, cx: &App) -> Vec<Platform> {
+        let t = self.twitch.read(cx);
+        [
+            (Platform::Twitch, t.user.is_some() || t.reading.is_some()),
+            (Platform::YouTube, self.youtube.read(cx).channel.is_some()),
+            (Platform::Kick, self.kick.read(cx).reading.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(platform, on)| on.then_some(platform))
+        .collect()
+    }
+
+    /// Búsqueda y filtros: sólo cambian lo que se ve en este panel.
+    fn filter_bar(&self, cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme();
+        let (muted, border) = (theme.muted_foreground, theme.border);
+        let filter = &self.view.filter;
+        let chosen = filter.platform.is_some() || filter.who != Who::Everyone;
+        let tooltip = match (filter.platform, filter.who) {
+            (None, Who::Everyone) => tr("Filtrar mensajes", "Filter messages").to_string(),
+            (None, who) => who.label().to_string(),
+            (Some(platform), Who::Everyone) => platform.label().to_string(),
+            (Some(platform), who) => format!("{} · {}", platform.label(), who.label()),
+        };
+        let (weak, current, platforms) = (cx.entity().downgrade(), filter.clone(), self.platforms(cx));
+        h_flex()
+            .flex_none()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .border_b_1()
+            .border_color(border)
+            .child(
+                div().flex_1().min_w_0().child(
+                    Input::new(&self.search)
+                        .small()
+                        .appearance(false)
+                        .cleanable(true)
+                        .prefix(super::lucide("search").small().text_color(muted)),
+                ),
+            )
+            .child(
+                Button::new("chat-filter")
+                    .debug_selector(|| "chat-filter".into())
+                    .ghost()
+                    .small()
+                    .icon(super::lucide("funnel").when(chosen, |icon| icon.text_color(palette::accent())))
+                    .selected(chosen)
+                    .tooltip(tooltip)
+                    .dropdown_menu(move |mut menu, _, _| {
+                        let item = |label: &'static str, filter: Filter| {
+                            let (weak, checked) = (weak.clone(), filter == current);
+                            PopupMenuItem::new(label).checked(checked).on_click(move |_, _, cx| {
+                                weak.update(cx, |this, cx| this.set_filter(filter.clone(), cx)).ok();
+                            })
+                        };
+                        if platforms.len() > 1 {
+                            menu = menu.item(item(
+                                tr("Todas las plataformas", "All platforms"),
+                                Filter { platform: None, ..current.clone() },
+                            ));
+                            for platform in &platforms {
+                                menu = menu.item(item(platform.label(), Filter { platform: Some(*platform), ..current.clone() }));
+                            }
+                            menu = menu.separator();
+                        }
+                        for who in Who::ALL {
+                            menu = menu.item(item(who.label(), Filter { who, ..current.clone() }));
+                        }
+                        menu
+                    }),
+            )
     }
 
     /// (Twitch, YouTube): chats conectados a los que se puede escribir.
@@ -372,6 +498,20 @@ impl LivePanel {
                 YtStatus::Error(error) => statuses.push((Platform::YouTube, error.clone(), palette::warn())),
             }
         }
+        let k = self.kick.read(cx);
+        if k.reading.is_some() {
+            match &k.status {
+                KickStatus::Connected => {}
+                KickStatus::Connecting => {
+                    statuses.push((Platform::Kick, tr("Conectando al chat…", "Connecting to chat…").into(), muted))
+                }
+                KickStatus::Error(error) => statuses.push((
+                    Platform::Kick,
+                    trf!("Chat desconectado, reintentando… ({error})", "Chat disconnected, retrying… ({error})"),
+                    palette::warn(),
+                )),
+            }
+        }
         statuses
     }
 
@@ -380,27 +520,29 @@ impl LivePanel {
         let statuses = self.chat_statuses(cx);
         let c = self.chat.read(cx);
         let empty = c.lines().is_empty();
+        let filtered_out = !empty && self.view.is_empty();
+        let scale = c.scale();
         // Los avisos del moderador cuya línea no se ve entera se fijan encima del chat. Se decide
         // al colocar la lista, en el mismo frame: `alert_rows` apunta dónde ha quedado cada línea.
         let alert_rows: Rc<RefCell<HashMap<u64, Bounds<Pixels>>>> = Rc::default();
         let alerts: Vec<(u64, AnyElement)> = c
             .alerts()
             .iter()
-            .map(|(key, message)| (*key, chat::pinned_alert(c, *key, message, self.chat.downgrade(), cx)))
+            .map(|(key, message)| (*key, chat::pinned_alert(c, scale, *key, message, self.chat.downgrade(), cx)))
             .collect();
         let rows = alert_rows.clone();
-        let scroller_state = c.scroller.clone();
+        let scroller_state = self.view.scroller.clone();
         let (twitch_ok, youtube_ok) = self.available(cx);
         let writable = (twitch_ok && self.twitch.read(cx).chat_status == ChatStatus::Connected)
             || (youtube_ok && self.youtube.read(cx).is_live());
-        let (weak_chat, weak_twitch) = (self.chat.downgrade(), self.twitch.downgrade());
+        let (panel, weak_chat, weak_twitch) = (cx.weak_entity(), self.chat.downgrade(), self.twitch.downgrade());
         let scroller = MessageScroller::new("live-chat", scroller_state, move |ix, _, cx| {
-            let (Some(chat), Some(twitch)) = (weak_chat.upgrade(), weak_twitch.upgrade()) else {
+            let (Some(panel), Some(chat), Some(twitch)) = (panel.upgrade(), weak_chat.upgrade(), weak_twitch.upgrade()) else {
                 return div().into_any_element();
             };
             let c = chat.read(cx);
-            let Some(line) = c.lines().get(ix) else { return div().into_any_element() };
-            let row = chat::chat_line(c, line, twitch.read(cx), chat.downgrade(), cx);
+            let Some(line) = panel.read(cx).view.line(ix, c) else { return div().into_any_element() };
+            let row = chat::chat_line(c, scale, line, twitch.read(cx), chat.downgrade(), cx);
             let key = line.key;
             if !c.alerts().iter().any(|(alert, _)| *alert == key) {
                 return row;
@@ -422,6 +564,7 @@ impl LivePanel {
         v_flex()
             .flex_1()
             .min_h_0()
+            .child(self.filter_bar(cx))
             .children(statuses.into_iter().map(|(platform, text, color)| {
                 h_flex()
                     .flex_none()
@@ -465,6 +608,32 @@ impl LivePanel {
                                             "Haz clic en un mensaje para mostrarlo en el directo",
                                             "Click a message to show it on stream",
                                         )),
+                                ),
+                        )
+                    })
+                    .when(filtered_out, |el| {
+                        el.child(
+                            v_flex()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .size_full()
+                                .items_center()
+                                .justify_center()
+                                .gap_2()
+                                .text_sm()
+                                .text_color(theme.muted_foreground)
+                                .child(tr("Ningún mensaje coincide con el filtro", "No messages match the filter"))
+                                .child(
+                                    Button::new("chat-filter-clear")
+                                        .debug_selector(|| "chat-filter-clear".into())
+                                        .outline()
+                                        .small()
+                                        .label(tr("Quitar filtros", "Clear filters"))
+                                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                            this.search.update(cx, |s, cx| s.set_value("", window, cx));
+                                            this.set_filter(Filter::default(), cx);
+                                        })),
                                 ),
                         )
                     })
@@ -895,6 +1064,12 @@ impl Render for LivePanel {
         let twitch_dot = dot(t.chat_status == ChatStatus::Connected, t.expired);
         let y = self.youtube.read(cx);
         let youtube_dot = dot(y.is_live(), y.expired);
+        let k = self.kick.read(cx);
+        let kick_dot = k.reading.is_some().then(|| match k.status {
+            KickStatus::Connected => palette::ok(),
+            KickStatus::Connecting => theme.muted_foreground,
+            KickStatus::Error(_) => palette::warn(),
+        });
         let platform = |platform: Platform, color: Hsla| {
             h_flex()
                 .gap_1()
@@ -912,6 +1087,7 @@ impl Render for LivePanel {
             .child(div().flex_1().min_w_0().text_sm().font_semibold().child("Chat"))
             .when(twitch_on || reading, |el| el.child(platform(Platform::Twitch, twitch_dot)))
             .when(youtube_on, |el| el.child(platform(Platform::YouTube, youtube_dot)))
+            .when_some(kick_dot, |el, color| el.child(platform(Platform::Kick, color)))
             .child(
                 Button::new("chat-panel-move")
                     .debug_selector(|| "chat-panel-move".into())
@@ -1060,6 +1236,61 @@ mod tests {
             assert!(m.config.ui.chat_left);
             m.engine.shutdown();
         });
+    }
+
+    /// Los mensajes de Kick entran en el mismo chat; los filtros sólo cambian lo que se ve aquí.
+    #[gpui_kit::test]
+    #[cfg_attr(not(debug_assertions), ignore = "los selectores de depuración sólo existen en debug")]
+    fn kick_joins_the_chat_and_filters_only_change_the_panel(cx: &mut TestAppContext) {
+        use crate::kick::chat::{Event, Message, Role, Status};
+        let mut config = test_config("kick-chat");
+        config.ui.twitch_panel = true;
+        config.kick_chat_channel = "canal".into();
+        config.scenes[0].sources.push(crate::config::Source::new("Chat", SourceKind::ChatFeed(Default::default()), (1920, 1080)));
+        let (handle, shell) = open_shell(cx, config, None);
+        let (main, panel) = shell.read_with(cx, |s, _| (s.main().clone(), s.chat_panel().cloned()));
+        let panel = panel.expect("con un canal de Kick basta para tener chat");
+        let (kick, chat) = main.read_with(cx, |m, _| (m.kick.clone(), m.chat.clone()));
+        assert_eq!(kick.read_with(cx, |k, _| k.reading.clone()), Some("canal".into()));
+        let message = |id: &str, name: &str, text: &str, roles: Vec<Role>| {
+            Event::Message(Message {
+                id: id.into(), slug: name.into(), name: name.into(), color: None, text: text.into(), roles, emotes: Vec::new(),
+            })
+        };
+        kick.update(cx, |k, cx| {
+            k.on_events([
+                Event::Status(Status::Connected),
+                message("1", "ana", "hola @canal", vec![]),
+                message("2", "mod", "bienvenidos", vec![Role::Moderator]),
+                message("3", "troll", "spam", vec![]),
+                Event::Ban("troll".into()),
+            ], cx);
+        });
+        let shown = |cx: &mut TestAppContext| panel.read_with(cx, |p, _| p.view.len());
+        let feed = |cx: &mut TestAppContext| main.read_with(cx, |m, _| m.engine.chat_messages().len());
+        assert_eq!((shown(cx), feed(cx)), (3, 2), "el expulsado se ve tachado, pero no sale en el directo");
+        assert!(chat.read_with(cx, |c, _| c.lines()[2].deleted));
+
+        panel.update(cx, |p, cx| p.set_filter(Filter { who: Who::Mentions, ..Default::default() }, cx));
+        assert_eq!((shown(cx), feed(cx)), (1, 2));
+        kick.update(cx, |k, cx| k.on_events([message("4", "eva", "nada", vec![]), message("5", "eva", "¿@Canal?", vec![])], cx));
+        cx.run_until_parked();
+        assert_eq!((shown(cx), feed(cx)), (2, 4), "lo nuevo también se filtra");
+
+        // Sin resultados, un botón quita los filtros.
+        panel.update(cx, |p, cx| p.set_filter(Filter { query: "zzz".into(), ..Default::default() }, cx));
+        cx.update_window(handle, |_, window, cx| frame(window, cx)).unwrap();
+        let mut cx = VisualTestContext::from_window(handle, cx);
+        let clear = cx.debug_bounds("chat-filter-clear").expect("botón de quitar filtros");
+        cx.simulate_click(clear.center(), Modifiers::default());
+        assert_eq!(panel.read_with(&cx, |p, _| p.view.len()), 5);
+        assert!(cx.debug_bounds("chat-filter-clear").is_none());
+
+        // Quitar el canal quita sus mensajes.
+        kick.update(&mut cx, |k, cx| k.read_channel("", cx));
+        cx.run_until_parked();
+        assert!(panel.read_with(&cx, |p, _| p.view.is_empty()));
+        main.update(&mut cx, |m, _| m.engine.shutdown());
     }
 
     #[gpui_kit::test]

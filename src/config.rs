@@ -1152,19 +1152,23 @@ impl Default for ChatOverlayStyle {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChatPlatforms {
     #[default]
+    /// Todas. Se llama así en los perfiles guardados desde que eran dos.
     Both,
     Twitch,
     YouTube,
+    Kick,
 }
 
 impl ChatPlatforms {
-    pub const ALL: [ChatPlatforms; 3] = [ChatPlatforms::Both, ChatPlatforms::Twitch, ChatPlatforms::YouTube];
+    pub const ALL: [ChatPlatforms; 4] =
+        [ChatPlatforms::Both, ChatPlatforms::Twitch, ChatPlatforms::YouTube, ChatPlatforms::Kick];
 
     pub fn label(self) -> &'static str {
         match self {
-            ChatPlatforms::Both => tr("Ambos", "Both"),
+            ChatPlatforms::Both => tr("Todos", "All"),
             ChatPlatforms::Twitch => "Twitch",
             ChatPlatforms::YouTube => "YouTube",
+            ChatPlatforms::Kick => "Kick",
         }
     }
 
@@ -1173,6 +1177,7 @@ impl ChatPlatforms {
             ChatPlatforms::Both => true,
             ChatPlatforms::Twitch => platform == Platform::Twitch,
             ChatPlatforms::YouTube => platform == Platform::YouTube,
+            ChatPlatforms::Kick => platform == Platform::Kick,
         }
     }
 }
@@ -1815,6 +1820,8 @@ pub struct Config {
     pub break_scene: Option<u64>,
     /// Canal de Twitch cuyo chat se lee sin iniciar sesión.
     pub twitch_chat_channel: String,
+    /// Canal de Kick cuyo chat se lee (sin cuenta: Kick no la pide).
+    pub kick_chat_channel: String,
     /// Client ID de una aplicación propia de Twitch, pegado en Ajustes.
     pub twitch_client_id: String,
     /// Los avisos de macOS no salen en las capturas de pantalla ni en el audio
@@ -2072,6 +2079,7 @@ impl Default for Config {
             game_mode: true,
             break_scene: None,
             twitch_chat_channel: String::new(),
+            kick_chat_channel: String::new(),
             twitch_client_id: String::new(),
             hide_notifications: true,
             check_updates: true,

@@ -9,6 +9,7 @@
 
 #[macro_use]
 mod i18n;
+mod kick;
 mod config;
 mod engine;
 mod logging;

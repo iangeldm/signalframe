@@ -51,7 +51,7 @@ Ya existe y se amplía, no se rehace: chat Twitch + YouTube, espectadores en la 
 
 ## Tanda 3: chat y espectadores
 
-- [ ] **24 · Kick y filtros del chat.**
+- [x] **24 · Kick y filtros del chat.**
   - Módulo `src/kick`: el canal se escribe en Ajustes. Mensajes por su websocket público y espectadores por su web. Si falla, avisa en el panel y no afecta al resto.
   - Primero se comprueba que Kick no bloquee el acceso. Si lo bloquea, te lo digo antes de seguir.
   - `ChatPlatforms` y `Viewers` admiten Kick sin romper perfiles guardados.

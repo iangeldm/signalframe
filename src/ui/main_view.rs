@@ -14,6 +14,7 @@ use super::live_panel::LivePanel;
 use super::meters::{self, Meters};
 use super::twitch::Twitch;
 use super::update::Updater;
+use super::kick::Kick;
 use super::youtube::YouTube;
 use super::{CopyItem, PasteItem, Redo, Undo};
 use super::{
@@ -185,6 +186,8 @@ pub struct MainView {
     pub twitch: Entity<Twitch>,
     /// Sesión de YouTube: inicio de sesión y chat.
     pub youtube: Entity<YouTube>,
+    /// Chat de Kick, sólo lectura.
+    pub kick: Entity<Kick>,
     /// Versiones nuevas de la app: el botón «Actualizar» de la barra superior.
     pub updater: Entity<Updater>,
     /// Mensaje del chat que se muestra ahora en el directo.
@@ -223,11 +226,12 @@ pub struct MainView {
 /// Señal sin estado: de un segundo para la barra de estado o de arrastre para el preview.
 pub struct Ticker;
 
-/// Espectadores en directo que informan Twitch y YouTube.
+/// Espectadores en directo que informa cada plataforma.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Viewers {
     pub twitch: Option<u64>,
     pub youtube: Option<u64>,
+    pub kick: Option<u64>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -285,9 +289,10 @@ impl MainView {
         let history = History::new(&config.scenes, config.active_scene);
         let countdowns_shown = countdowns_shown(&config);
         let weak = cx.weak_entity();
-        let chat = cx.new(|cx| Chat::new(weak.clone(), engine.clone(), &config.ui, cx));
+        let chat = cx.new(|_| Chat::new(weak.clone(), engine.clone(), &config.ui));
         let twitch = cx.new(|_| Twitch::new(weak.clone(), chat.clone()));
         let youtube = cx.new(|_| YouTube::new(weak.clone(), chat.clone()));
+        let kick = cx.new(|_| Kick::new(weak.clone(), chat.clone()));
         let updater = cx.new(|_| Updater::new(config.check_updates, weak));
         let ticker = cx.new(|_| Ticker);
         let preview_signal = cx.new(|_| Ticker);
@@ -317,6 +322,7 @@ impl MainView {
             chat,
             twitch,
             youtube,
+            kick,
             updater,
             chat_highlight: None,
             editing: Canvas::Main,
@@ -622,6 +628,7 @@ impl MainView {
         let slot = match platform {
             Platform::Twitch => &mut self.viewers.twitch,
             Platform::YouTube => &mut self.viewers.youtube,
+            Platform::Kick => &mut self.viewers.kick,
             _ => return,
         };
         if *slot != count {
@@ -636,7 +643,10 @@ impl MainView {
     }
 
     pub fn has_chat_accounts(&self) -> bool {
-        self.config.twitch.is_some() || self.config.youtube.is_some() || !self.config.twitch_chat_channel.is_empty()
+        self.config.twitch.is_some()
+            || self.config.youtube.is_some()
+            || !self.config.twitch_chat_channel.is_empty()
+            || !self.config.kick_chat_channel.is_empty()
     }
 
     pub fn toggle_chat_panel(&mut self, cx: &mut Context<Self>) {
@@ -1706,11 +1716,13 @@ impl Shell {
         main.update(cx, |m, _| m.tools.window = Some(handle));
         twitch.update(cx, |t, cx| t.start(twitch_account, handle, cx));
         youtube.update(cx, |y, cx| y.start(youtube_account, handle, cx));
+        let (kick, kick_channel) = main.read_with(cx, |m, _| (m.kick.clone(), m.config.kick_chat_channel.clone()));
+        kick.update(cx, |k, cx| k.read_channel(&kick_channel, cx));
         let updater = main.read(cx).updater.clone();
         updater.update(cx, |u, cx| u.start(handle, cx));
         // Desde el menú, también con el foco en un diálogo.
         App::on_action(cx, move |_: &super::CheckForUpdates, cx| updater.update(cx, |u, cx| u.check(true, cx)));
-        let chat_panel = cx.new(|cx| LivePanel::new(main.clone(), chat, twitch, youtube, window, cx));
+        let chat_panel = cx.new(|cx| LivePanel::new(main.clone(), chat, twitch, youtube, kick, window, cx));
         let show_chat = chat_panel_visible(&main, cx);
         let _subs = vec![
             cx.observe(&main, |this: &mut Self, main, cx| {

@@ -1186,7 +1186,7 @@ impl SourceEditor {
                                 this.update_chat(|feed| feed.platforms = platforms, cx);
                             })),
                     )
-                    .when(!connected, |el| el.child(hint(tr("Conecta Twitch o YouTube en Ajustes → Emisión.", "Connect Twitch or YouTube in Settings → Stream."), app))),
+                    .when(!connected, |el| el.child(hint(tr("Conecta Twitch, YouTube o Kick en Ajustes → Emisión.", "Connect Twitch, YouTube or Kick in Settings → Stream."), app))),
                 app,
             ),
             row(tr("Estilo", "Style"), h_flex().debug_selector(|| "chat-presets".into()).gap_1().children(presets), app),

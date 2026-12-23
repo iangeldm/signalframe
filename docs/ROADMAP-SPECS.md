@@ -53,6 +53,7 @@ Lista de specs del proyecto: los ya implementados y los `/spec` que quedan por l
 | [21](../specs/21-dos-pausas.md) | Pausa del directo y pausa de la grabación |
 | [22](../specs/22-escucharse-con-filtros.md) | Escucharte con los filtros |
 | [23](../specs/23-soundboard.md) | Soundboard con atajos |
+| [24](../specs/24-kick-y-filtros-del-chat.md) | Chat de Kick y filtros del chat |
 
 El punto del fork es el commit `36a3769`. Lo anterior es de Midulive y no tiene spec. Los documentos originales del port se pueden leer con `git show 80b2cd5^:docs/ROADMAP-WINDOWS.md`.
 

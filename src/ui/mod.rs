@@ -7,6 +7,7 @@ mod clipboard;
 mod dialogs;
 mod gpu;
 mod history;
+mod kick;
 mod main_view;
 mod measured;
 mod meters;
@@ -203,7 +204,7 @@ struct AppAssets;
 
 // Los de Lucide que gpui-kit no incluye de serie: uno que falte aquí no se ve
 // (lo comprueba `every_icon_is_bundled`).
-gpui_kit::assets::icon_assets!(ExtraIcons, [CircleStop, Gamepad2, Headphones, Keyboard, Music, Volume2]);
+gpui_kit::assets::icon_assets!(ExtraIcons, [CircleStop, Funnel, Gamepad2, Headphones, Keyboard, Music, Volume2]);
 
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
