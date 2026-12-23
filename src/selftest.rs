@@ -291,6 +291,12 @@ pub fn run(args: &[String]) -> i32 {
             eprintln!("FALLO start_stream: {e:#}");
             return 1;
         }
+    // --replay: repetición instantánea sobre la misma codificación.
+    let replay = flag(args, "--replay");
+    if replay && let Err(e) = engine.start_replay(&config) {
+        eprintln!("FALLO start_replay: {e:#}");
+        return 1;
+    }
     let resync = flag(args, "--resync");
     let transition = flag(args, "--transition");
     // Pérdida simulada del dispositivo de la GPU a los N segundos (recuperación tras un TDR).
@@ -386,6 +392,17 @@ pub fn run(args: &[String]) -> i32 {
     println!("estado de las fuentes: {health:?}");
     if let Some(path) = &snapshot {
         save_png(engine.preview_frame(preview_canvas), path);
+    }
+    if replay {
+        println!("repetición: {:?} s en memoria", engine.replay_seconds());
+        match engine.save_replay(&config.output.record_dir) {
+            Ok(path) => println!("REPETICION {}", path.display()),
+            Err(e) => {
+                eprintln!("FALLO save_replay: {e:#}");
+                return 1;
+            }
+        }
+        engine.stop_replay();
     }
     engine.stop_stream();
     engine.stop_record();

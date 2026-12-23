@@ -53,7 +53,7 @@ impl Recorder {
         std::fs::create_dir_all(dir).with_context(|| trf!("No se pudo crear la carpeta {dir}", "Could not create the folder {dir}"))?;
         let dir_path = Path::new(dir);
         check_free_space(dir_path)?;
-        let path = unique_path(dir_path, "mp4");
+        let path = unique_path(dir_path, "SignalFrame", "mp4");
         let file = File::create(&path).with_context(|| trf!("No se pudo crear {}", "Could not create {}", path.display()))?;
         let writer = BufWriter::with_capacity(1 << 20, file);
         let mut container = Mp4Writer::new(writer, &info)?;
@@ -168,6 +168,23 @@ impl Recorder {
     }
 }
 
+/// Escribe en un MP4 nuevo unos paquetes ya codificados (la repetición instantánea).
+pub fn write_clip(dir: &str, info: &StreamInfo, headers: &Headers, packets: &[MediaPacket]) -> Result<PathBuf> {
+    std::fs::create_dir_all(dir).with_context(|| trf!("No se pudo crear la carpeta {dir}", "Could not create the folder {dir}"))?;
+    let dir = Path::new(dir);
+    check_free_space(dir)?;
+    let path = unique_path(dir, tr("SignalFrame repetición", "SignalFrame replay"), "mp4");
+    let file = File::create(&path).with_context(|| trf!("No se pudo crear {}", "Could not create {}", path.display()))?;
+    let mut container = Mp4Writer::new(BufWriter::with_capacity(1 << 20, file), info)?;
+    let mut state = Rebase::default();
+    let headers = headers.video.iter().filter(|p| p.track == 0).chain(&headers.audio);
+    for pkt in headers.chain(packets) {
+        state.feed(pkt, &mut container)?;
+    }
+    container.finish()?;
+    Ok(path)
+}
+
 /// Con menos espacio libre que esto se cierra la grabación (aún cabe su índice
 /// y el sistema, y el directo, siguen funcionando con el disco sin llenar).
 const MIN_FREE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
@@ -185,12 +202,12 @@ fn check_free_space(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn unique_path(dir: &Path, ext: &str) -> PathBuf {
+fn unique_path(dir: &Path, prefix: &str, ext: &str) -> PathBuf {
     let stamp = local_timestamp();
-    let mut path = dir.join(format!("SignalFrame {stamp}.{ext}"));
+    let mut path = dir.join(format!("{prefix} {stamp}.{ext}"));
     let mut n = 2;
     while path.exists() {
-        path = dir.join(format!("SignalFrame {stamp} ({n}).{ext}"));
+        path = dir.join(format!("{prefix} {stamp} ({n}).{ext}"));
         n += 1;
     }
     path

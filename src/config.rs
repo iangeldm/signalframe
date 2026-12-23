@@ -1793,6 +1793,8 @@ pub struct Config {
     /// Botones extra del ratón asignados en Ajustes → Ratón. Funcionan aunque
     /// la app esté en segundo plano (con el permiso de Accesibilidad).
     pub mouse_buttons: Vec<MouseBinding>,
+    /// Guardar los últimos segundos con un atajo.
+    pub replay: ReplaySettings,
     /// Los avisos de macOS no salen en las capturas de pantalla ni en el audio
     /// del sistema (Ajustes → General). Activado por defecto.
     pub hide_notifications: bool,
@@ -1809,6 +1811,23 @@ pub struct Config {
 /// lo anotaba: la 0.4.0 o una anterior.
 fn version_before_whats_new() -> String {
     "0.4.0".into()
+}
+
+/// Repetición instantánea: guarda en memoria lo último que se ha codificado.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReplaySettings {
+    /// Se pone en marcha sola al emitir o grabar.
+    pub auto: bool,
+    pub seconds: u32,
+}
+
+pub const REPLAY_SECONDS: [u32; 6] = [15, 30, 60, 120, 300, 600];
+
+impl Default for ReplaySettings {
+    fn default() -> Self {
+        Self { auto: false, seconds: 30 }
+    }
 }
 
 /// Un botón extra del ratón y lo que hace.
@@ -1833,6 +1852,8 @@ pub enum MouseAction {
     /// Inicia o pausa las cuentas atrás de la escena activa.
     ToggleCountdowns,
     ClearChatHighlight,
+    /// Guarda la repetición instantánea.
+    SaveReplay,
 }
 
 /// Cliente OAuth «App de escritorio» de Google Cloud, pegado en Ajustes → Emisión.
@@ -1942,6 +1963,7 @@ impl Default for Config {
             youtube: None,
             youtube_client: YouTubeClient::default(),
             mouse_buttons: Vec::new(),
+            replay: ReplaySettings::default(),
             hide_notifications: true,
             check_updates: true,
             // Un perfil nuevo no tiene novedades que contar.
@@ -2056,6 +2078,7 @@ impl Config {
         self.audio.mic_volume = finite_clamp(self.audio.mic_volume, 1.0, 0.0, 2.0);
         self.audio.system_volume = finite_clamp(self.audio.system_volume, 1.0, 0.0, 2.0);
         self.audio.sanitize_filters();
+        self.replay.seconds = self.replay.seconds.clamp(5, 900);
         self.ui.dock_height = if self.ui.dock_height.is_finite() && self.ui.dock_height > 0.0 {
             self.ui.dock_height.clamp(100.0, 2000.0)
         } else {

@@ -212,7 +212,7 @@ pub struct MainView {
     /// Escena en pantalla y la anterior, para «volver a la escena de antes».
     scene_now: u64,
     scene_before: Option<u64>,
-    /// Entradas de audio adicionales y aviso de micro silenciado.
+    /// Repetición y entradas de audio adicionales.
     pub tools: LiveTools,
     _subs: Vec<Subscription>,
 }
@@ -361,7 +361,7 @@ impl MainView {
         // destinos: sólo se rehacen las vistas que los muestran (`live_signal`).
         // La barra de estado (CPU, memoria, fps) sigue a `ticker`. El resto de
         // la ventana sólo al empezar o terminar el directo o si cambia otra cosa.
-        let tools_changed = self.tick_tools();
+        let tools_changed = self.tick_tools(cx);
         let live = stats.streaming || stats.recording || self.stats.streaming || self.stats.recording;
         let changed = tools_changed
             || stats.streaming != self.stats.streaming
@@ -605,7 +605,8 @@ impl MainView {
     }
 
     pub fn is_live(&self) -> bool {
-        self.engine.is_streaming() || self.engine.is_recording()
+        // La repetición también codifica: mientras corre no se cambia el tamaño del lienzo.
+        self.engine.is_streaming() || self.engine.is_recording() || self.engine.is_replaying()
     }
 
     pub fn has_chat_accounts(&self) -> bool {
@@ -932,6 +933,7 @@ impl MainView {
                     self.show_chat_highlight(None, cx);
                 }
             }
+            MouseAction::SaveReplay => self.save_replay(cx),
         }
     }
 
@@ -1615,6 +1617,7 @@ impl Shell {
             (config.twitch.clone(), config.youtube.clone())
         };
         let handle = window.window_handle();
+        main.update(cx, |m, _| m.tools.window = Some(handle));
         twitch.update(cx, |t, cx| t.start(twitch_account, handle, cx));
         youtube.update(cx, |y, cx| y.start(youtube_account, handle, cx));
         let updater = main.read(cx).updater.clone();

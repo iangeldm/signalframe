@@ -11,6 +11,7 @@ pub mod gpu;
 pub mod media;
 pub mod output;
 pub mod recorder;
+pub mod replay;
 pub mod rtmp;
 pub mod segment;
 pub mod sys;

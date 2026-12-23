@@ -14,6 +14,7 @@ use super::gpu::{EncoderStatus, GpuSampler, GpuStats, Renderer};
 use super::media::VideoControl;
 use super::output::{BroadcastOptions, Broadcaster, DestState, Headers, OutputWorkers, QueueSample};
 use super::recorder::Recorder;
+use super::replay::ReplayBuffer;
 use super::segment::Segmenter;
 use super::sys::PixelBuffer;
 use super::video_encoder::{FrameTick, KeyframeNeed, KeyframeRequester, VideoEncoder, VideoEncoderConfig};
@@ -45,6 +46,7 @@ struct Hub {
     headers: Mutex<Headers>,
     broadcaster: RwLock<Option<Broadcaster>>,
     recorder: RwLock<Option<Recorder>>,
+    replay: RwLock<Option<ReplayBuffer>>,
 }
 
 impl Hub {
@@ -75,10 +77,13 @@ impl Hub {
         if let Some(r) = self.recorder.read().as_ref() {
             r.push(pkt);
         }
+        if let Some(replay) = self.replay.read().as_ref() {
+            replay.push(pkt);
+        }
     }
 
     fn idle(&self) -> bool {
-        self.broadcaster.read().is_none() && self.recorder.read().is_none()
+        self.broadcaster.read().is_none() && self.recorder.read().is_none() && self.replay.read().is_none()
     }
 
     /// Tras instalar un reparto o una grabación con una copia de las cabeceras:
@@ -1471,6 +1476,73 @@ impl Engine {
         self.end_idle_pipelines();
         self.inner.sync_captures();
         path
+    }
+
+    /// Empieza a guardar en memoria los últimos `config.replay.seconds`.
+    /// Comparte el codificador del directo o el de la grabación si ya hay uno.
+    pub fn start_replay(&self, config: &Config) -> Result<()> {
+        if !self.inner.running.load(Ordering::Relaxed) {
+            bail!(tr("SignalFrame se está cerrando", "SignalFrame is closing"));
+        }
+        if self.is_replaying() {
+            return Ok(());
+        }
+        let running = {
+            let guard = self.inner.session.lock();
+            let pipeline = guard.as_ref().and_then(|s| s.pipelines[0].as_ref().or(s.recording.as_ref()));
+            pipeline.map(|p| (p.hub.clone(), p.info.stream_info()))
+        };
+        let (hub, info) = match running {
+            Some(running) => running,
+            None => {
+                let hub = self.ensure_pipeline(Canvas::Main, config)?;
+                let info = self.inner.session.lock().as_ref()
+                    .and_then(|s| s.pipelines[0].as_ref())
+                    .map(|p| p.info.stream_info());
+                let Some(info) = info else { bail!(tr("No hay sesión de codificación", "No encoding session")) };
+                (hub, info)
+            }
+        };
+        *hub.replay.write() = Some(ReplayBuffer::new(info, config.replay.seconds));
+        self.inner.sync_captures();
+        Ok(())
+    }
+
+    pub fn stop_replay(&self) {
+        for hub in self.all_hubs() {
+            *hub.replay.write() = None;
+        }
+        self.end_idle_pipelines();
+        self.inner.sync_captures();
+    }
+
+    pub fn is_replaying(&self) -> bool {
+        self.replay_seconds().is_some()
+    }
+
+    /// Segundos que se podrían guardar ahora (`None`: parada).
+    pub fn replay_seconds(&self) -> Option<u32> {
+        self.all_hubs().iter().find_map(|hub| hub.replay.read().as_ref().map(ReplayBuffer::seconds))
+    }
+
+    /// Escribe la repetición en la carpeta de grabaciones. Bloquea mientras escribe.
+    pub fn save_replay(&self, dir: &str) -> Result<PathBuf> {
+        for hub in self.all_hubs() {
+            let clip = hub.replay.read().as_ref().map(|replay| (replay.info.clone(), replay.snapshot()));
+            if let Some((info, packets)) = clip {
+                if !packets.iter().any(|p| p.keyframe && !p.header) {
+                    bail!(tr("La repetición aún no tiene nada que guardar", "The replay has nothing to save yet"));
+                }
+                let headers = hub.headers.lock().clone();
+                return super::recorder::write_clip(dir, &info, &headers, &packets);
+            }
+        }
+        bail!(tr("La repetición instantánea no está activada", "Instant replay is not running"))
+    }
+
+    fn all_hubs(&self) -> Vec<Arc<Hub>> {
+        let guard = self.inner.session.lock();
+        guard.as_ref().map(|s| s.pipelines.iter().chain([&s.recording]).flatten().map(|p| p.hub.clone()).collect()).unwrap_or_default()
     }
 
     /// Picos de audio desde la última lectura (para los vúmetros).

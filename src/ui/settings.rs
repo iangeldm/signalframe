@@ -1394,6 +1394,7 @@ impl SettingsView {
                 )
                 .child(footnote(summary, app)),
             )
+            .child(self.replay_group(app))
     }
 
     fn mouse_tab(&self, cx: &mut Context<Self>) -> Div {
@@ -1561,6 +1562,7 @@ fn mouse_actions(scenes: &[(u64, String)]) -> Vec<(String, MouseAction)> {
             MouseAction::ToggleCountdowns,
         ),
         (tr("Quitar el mensaje destacado del chat", "Clear the highlighted chat message").into(), MouseAction::ClearChatHighlight),
+        (tr("Guardar la repetición", "Save the replay").into(), MouseAction::SaveReplay),
     ]);
     out
 }

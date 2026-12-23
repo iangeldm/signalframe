@@ -1406,6 +1406,35 @@ impl Dock {
                 body.child(div().w_full().debug_selector(|| "resync-stream".into()).child(resync))
             })
             .child(record)
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap_2()
+                    .child(
+                        Button::new("replay")
+                            .flex_1()
+                            .small()
+                            .secondary()
+                            .icon(AppIcon::RotateCcw.icon())
+                            .label(if m.tools.replaying { tr("Guardar", "Save") } else { tr("Repetición", "Replay") })
+                            .tooltip(if m.tools.replaying {
+                                trf!("Guarda los últimos {} s", "Saves the last {} s", m.config.replay.seconds)
+                            } else {
+                                trf!(
+                                    "Activa la repetición instantánea de {} s (guarda en memoria lo ya codificado)",
+                                    "Turns on the {} s instant replay (keeps what's already encoded in memory)",
+                                    m.config.replay.seconds
+                                )
+                            })
+                            .on_click(on(main, |m, _: &ClickEvent, _, cx| m.save_replay(cx))),
+                    )
+                    .when(m.tools.replaying, |el| {
+                        el.child(
+                            tool("replay-stop", IconName::Close, tr("Parar la repetición", "Stop the replay"))
+                                .on_click(on(main, |m, _: &ClickEvent, _, cx| m.toggle_replay(cx))),
+                        )
+                    }),
+            )
             .child(div().w_full().debug_selector(|| "transition".into()).child(transition_menu))
             .child(div().flex_1())
             .child(div().w_full().text_center().text_xs().text_color(theme.muted_foreground).child(summary))
@@ -1549,6 +1578,13 @@ pub(super) fn status_bar(main: &Entity<MainView>, cx: &App) -> Div {
                     "REC 00:00:00 · 000.0 MB",
                 ),
                 palette::live(),
+            ))
+        })
+        .when(m.tools.replaying, |el| {
+            el.child(item(
+                Some(AppIcon::RotateCcw.icon()),
+                trf!("Repetición {} s", "Replay {} s", m.engine.replay_seconds().unwrap_or(0).min(m.config.replay.seconds)),
+                muted,
             ))
         })
         .when(s.frames_failed > 0, |el| {

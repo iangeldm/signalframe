@@ -1,10 +1,46 @@
-//! Ajustes → Audio: atenuación al hablar.
+//! Ajustes: los grupos de repetición y atenuación.
 
 use super::*;
 
 type Main = Entity<MainView>;
 
 impl SettingsView {
+    pub(super) fn replay_group(&self, cx: &App) -> Div {
+        let main: &Main = &self.main;
+        let replay = main.read(cx).config.replay;
+        let seconds = crate::config::REPLAY_SECONDS.map(|s| {
+            let label = if s < 60 { format!("{s} s") } else { format!("{} min", s / 60) };
+            (label, s)
+        });
+        group(
+            tr("Repetición instantánea", "Instant replay"),
+            [
+                row(
+                    tr("Duración", "Length"),
+                    Some(tr(
+                        "Lo último que ha pasado se guarda en memoria, ya codificado, hasta que pulses Guardar.",
+                        "The last moments stay in memory, already encoded, until you press Save.",
+                    )),
+                    choice("replay-seconds", main, seconds.to_vec(), replay.seconds, false, |m, s, cx| m.set_replay_seconds(s, cx)),
+                    cx,
+                ),
+                row(
+                    tr("Activarla al emitir o grabar", "Turn it on when streaming or recording"),
+                    Some(tr(
+                        "Aprovecha el vídeo del directo: no añade carga al codificador.",
+                        "It reuses the stream's video: no extra encoder load.",
+                    )),
+                    Switch::new("replay-auto").checked(replay.auto).on_change(on(main, |m, on: &bool, _, cx| {
+                        m.config.replay.auto = *on;
+                        m.settings_changed(cx);
+                    })),
+                    cx,
+                ),
+            ],
+            cx,
+        )
+    }
+
     pub(super) fn ducking_group(&self, cx: &App) -> Div {
         let main: &Main = &self.main;
         let ducking = main.read(cx).config.audio.ducking;
