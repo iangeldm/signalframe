@@ -887,6 +887,7 @@ impl Render for LivePanel {
         }
         self.sync_placeholders(window, cx);
         let theme = cx.theme().clone();
+        let chat_left = self.main.read(cx).config.ui.chat_left;
         let (twitch_on, youtube_on) = (self.twitch.read(cx).user.is_some(), self.youtube.read(cx).channel.is_some());
         let reading = self.twitch.read(cx).reading.is_some();
         let dot = |ok: bool, expired: bool| if expired { palette::warn() } else if ok { palette::ok() } else { theme.muted_foreground };
@@ -911,6 +912,22 @@ impl Render for LivePanel {
             .child(div().flex_1().min_w_0().text_sm().font_semibold().child("Chat"))
             .when(twitch_on || reading, |el| el.child(platform(Platform::Twitch, twitch_dot)))
             .when(youtube_on, |el| el.child(platform(Platform::YouTube, youtube_dot)))
+            .child(
+                Button::new("chat-panel-move")
+                    .debug_selector(|| "chat-panel-move".into())
+                    .ghost()
+                    .xsmall()
+                    .icon(super::lucide(if chat_left { "panel-right" } else { "panel-left" }))
+                    .tooltip(if chat_left {
+                        tr("Mover el chat a la derecha", "Move the chat to the right")
+                    } else {
+                        tr("Mover el chat a la izquierda", "Move the chat to the left")
+                    })
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.main.update(cx, |m, cx| m.move_chat_panel(cx));
+                        cx.notify();
+                    })),
+            )
             .child(
                 Button::new("chat-panel-close")
                     .ghost()
@@ -941,7 +958,7 @@ impl Render for LivePanel {
             .h_full()
             .min_h_0()
             .bg(palette::panel())
-            .border_l_1()
+            .map(|el| if chat_left { el.border_r_1() } else { el.border_l_1() })
             .border_color(cx.theme().border)
             .child(header)
             .child(div().flex_none().child(tabs))
@@ -1023,6 +1040,26 @@ mod tests {
         // Antes quedaba justo debajo de la zona de mensajes, pintado encima del dock.
         assert_eq!(notice, area, "el aviso ocupa la zona de mensajes: {notice:?} vs {area:?}");
         main.update(&mut cx, |m, _| m.engine.shutdown());
+    }
+
+    #[gpui_kit::test]
+    #[cfg_attr(not(debug_assertions), ignore = "los selectores de depuración sólo existen en debug")]
+    fn the_chat_can_go_on_either_side(cx: &mut TestAppContext) {
+        let (handle, shell) = open_shell(cx, config_with_accounts(), None);
+        let main = shell.read_with(cx, |s, _| s.main().clone());
+        cx.update_window(handle, |_, window, cx| frame(window, cx)).unwrap();
+        let mut cx = VisualTestContext::from_window(handle, cx);
+        let width = cx.update(|window, _| window.viewport_size().width);
+        let right = cx.debug_bounds("chat-messages").expect("chat a la derecha");
+        assert_eq!(right.right(), width, "por defecto, pegado a la derecha");
+        let button = cx.debug_bounds("chat-panel-move").expect("botón de mover");
+        cx.simulate_click(button.center(), Modifiers::default());
+        let left = cx.debug_bounds("chat-messages").expect("chat a la izquierda");
+        assert_eq!((left.left(), left.size.width), (px(0.), right.size.width));
+        main.update(&mut cx, |m, _| {
+            assert!(m.config.ui.chat_left);
+            m.engine.shutdown();
+        });
     }
 
     #[gpui_kit::test]

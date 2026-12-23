@@ -1996,6 +1996,8 @@ pub struct UiSettings {
     pub dock_height: f32,
     /// Panel lateral de Twitch (chat e información del stream) visible.
     pub twitch_panel: bool,
+    /// El chat va a la izquierda del preview (por defecto, a la derecha).
+    pub chat_left: bool,
     /// Pasos del 10 % que se ha agrandado (o reducido) la letra del chat.
     pub chat_zoom: i32,
     /// Insignias de Twitch (suscriptor, moderador…) junto a cada mensaje del chat.

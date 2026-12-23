@@ -622,6 +622,12 @@ impl MainView {
         }
     }
 
+    /// Pasa el panel del chat al otro lado del preview.
+    pub fn move_chat_panel(&mut self, cx: &mut Context<Self>) {
+        self.config.ui.chat_left = !self.config.ui.chat_left;
+        self.settings_changed(cx);
+    }
+
     /// Agranda (o reduce) la letra del chat.
     pub fn zoom_chat(&mut self, steps: i32, cx: &mut Context<Self>) {
         self.config.ui.chat_zoom = (self.config.ui.chat_zoom + steps).clamp(-3, 10);
@@ -1948,7 +1954,7 @@ impl Render for Shell {
             .child(
                 div()
                     .flex()
-                    .flex_row()
+                    .map(|el| if main.read(cx).config.ui.chat_left { el.flex_row_reverse() } else { el.flex_row() })
                     .flex_1()
                     .min_h(px(PREVIEW_MIN_HEIGHT))
                     .w_full()
