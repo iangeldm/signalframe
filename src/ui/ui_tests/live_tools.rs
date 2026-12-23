@@ -143,6 +143,25 @@ fn templates_fill_both_canvases(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_restored_config_replaces_everything_but_the_accounts(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, test_config());
+    let main = shell.read_with(cx, |shell, _| shell.main().clone());
+    let mut other = test_config();
+    other.scenes[0].name = "Restaurada".into();
+    other.audio.mic_volume = 0.5;
+    cx.update_window(handle, |_, window, cx| {
+        main.update(cx, |m, cx| m.replace_config(other, window, cx));
+        frame(window, cx);
+    })
+    .unwrap();
+    main.update(cx, |m, _| {
+        assert_eq!(m.config.active_scene().name, "Restaurada");
+        assert!(!m.can_undo());
+        m.engine.shutdown();
+    });
+}
+
+#[gpui_kit::test]
 fn a_channel_shows_its_chat_without_an_account(cx: &mut TestAppContext) {
     let mut config = test_config();
     config.twitch_chat_channel = "midudev".into();

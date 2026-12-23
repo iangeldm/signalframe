@@ -13,6 +13,7 @@ use crate::engine::devices::{self, DeviceInfo};
 use super::White as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::notification::Notification;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{
@@ -44,6 +45,8 @@ pub struct SettingsView {
     /// Client ID de Twitch y canal cuyo chat se lee sin cuenta.
     twitch_client: Entity<InputState>,
     twitch_channel: Entity<InputState>,
+    /// Resolución a mano: «1600x900».
+    resolution: Entity<InputState>,
     /// Aplicaciones abiertas al abrir Ajustes (escenas automáticas).
     apps: Vec<String>,
     /// Idioma de los textos de ejemplo de los campos (se puede cambiar con Ajustes abierto).
@@ -126,7 +129,7 @@ fn section_lead(ix: usize) -> &'static str {
         4 => tr("Dónde y con qué calidad se guardan las grabaciones.", "Where recordings go, and at what quality."),
         6 => tr("Qué hace SignalFrame solo mientras juegas.", "What SignalFrame does on its own while you play."),
         7 => tr("Teclas que funcionan con el juego delante.", "Keys that work with the game in front."),
-        _ => tr("Idioma, notificaciones y botones del ratón.", "Language, notifications and mouse buttons."),
+        _ => tr("Idioma, copia de la configuración y botones del ratón.", "Language, configuration backup and mouse buttons."),
     }
 }
 
@@ -329,6 +332,20 @@ impl SettingsView {
             InputEvent::PressEnter { .. } | InputEvent::Blur => this.read_twitch_channel(cx),
             _ => {}
         }));
+        let resolution = cx.new(|cx| InputState::new(window, cx).placeholder("1600x900"));
+        subs.push(cx.subscribe(&resolution, |this: &mut Self, state, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::PressEnter { .. })
+                && let Some((w, h)) = parse_resolution(&state.read(cx).value())
+            {
+                this.main.update(cx, |m, cx| {
+                    if !m.is_live() {
+                        m.config.video.width = w;
+                        m.config.video.height = h;
+                        m.video_changed(cx);
+                    }
+                });
+            }
+        }));
         // Listar ventanas puede tardar: fuera del hilo de la interfaz.
         if !cfg!(test) {
             let load = cx.background_spawn(async { super::audio_filters::open_apps() });
@@ -353,6 +370,7 @@ impl SettingsView {
             youtube_client,
             twitch_client,
             twitch_channel,
+            resolution,
             apps: Vec::new(),
             english: crate::i18n::is_english(),
             _subs: subs,
@@ -1244,6 +1262,12 @@ impl SettingsView {
                         cx,
                     ),
                     row(
+                        tr("Otra resolución", "Another resolution"),
+                        Some(tr("Ancho x alto; Intro la aplica.", "Width x height; Enter applies it.")),
+                        div().w(px(130.)).child(Input::new(&self.resolution).small().disabled(live)),
+                        cx,
+                    ),
+                    row(
                         tr("Fotogramas por segundo", "Frames per second"),
                         None,
                         choice(
@@ -1477,6 +1501,7 @@ impl SettingsView {
     }
 
     fn mouse_tab(&self, cx: &mut Context<Self>) -> Div {
+        let config_group = self.config_group(cx);
         let main = &self.main;
         let m = main.read(cx);
         let bindings = m.config.mouse_buttons.clone();
@@ -1575,6 +1600,7 @@ impl SettingsView {
                 ],
                 cx,
             ))
+            .child(config_group)
             .child(
                 v_flex()
                     .gap_2()
@@ -1612,6 +1638,14 @@ impl SettingsView {
                     }),
             )
     }
+}
+
+/// «1600x900» (o con ×), dentro de lo que admite el lienzo.
+fn parse_resolution(text: &str) -> Option<(u32, u32)> {
+    let (w, h) = text.trim().split_once(['x', 'X', '×', '*'])?;
+    let (w, h): (u32, u32) = (w.trim().parse().ok()?, h.trim().parse().ok()?);
+    // El vídeo NV12 necesita medidas pares.
+    ((160..=7680).contains(&w) && (90..=4320).contains(&h)).then_some((w & !1, h & !1))
 }
 
 /// Nombre de un botón del ratón por su número (la numeración de macOS, que guarda la configuración).
@@ -1702,5 +1736,19 @@ impl Render for SettingsView {
                         .id(("settings-body", tab)),
                 ),
             )
+    }
+}
+
+#[cfg(test)]
+mod resolution_tests {
+    use super::parse_resolution;
+
+    #[test]
+    fn custom_resolutions_are_even_and_within_limits() {
+        assert_eq!(parse_resolution("1600x900"), Some((1600, 900)));
+        assert_eq!(parse_resolution(" 2561 × 1081 "), Some((2560, 1080)));
+        for bad in ["", "1600", "1600x", "10x10", "99999x900", "axb"] {
+            assert_eq!(parse_resolution(bad), None, "{bad}");
+        }
     }
 }

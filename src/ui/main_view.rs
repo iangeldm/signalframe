@@ -813,6 +813,36 @@ impl MainView {
         cx.notify();
     }
 
+    /// Sustituye toda la configuración (copia restaurada, importada de OBS). Las
+    /// cuentas conectadas siguen siendo las de ahora. No en directo.
+    pub fn replace_config(&mut self, mut config: Config, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_live() {
+            return;
+        }
+        config.twitch = self.config.twitch.take();
+        config.youtube = self.config.youtube.take();
+        config.normalize();
+        let volumes = [(&self.mic_slider, config.audio.mic_volume), (&self.system_slider, config.audio.system_volume)];
+        for (slider, volume) in volumes {
+            slider.update(cx, |s, cx| s.set_value(volume, window, cx));
+        }
+        self.config = config;
+        crate::twitch::set_client_id(&self.config.twitch_client_id);
+        self.tools.on_break = None;
+        self.tools.extra_sliders.clear();
+        self.selected = None;
+        self.drag = None;
+        self.history = History::new(&self.config.scenes, self.config.active_scene);
+        self.set_language(self.config.ui.language, cx);
+        self.apply_mouse_buttons(cx);
+        self.apply_hotkeys(cx);
+        self.set_transition(None, None, cx);
+        self.video_changed(cx);
+        self.vertical_changed(cx);
+        self.extras_changed(cx);
+        self.scene_changed(cx);
+    }
+
     fn audio_volume_dragging(&mut self, cx: &mut Context<Self>) {
         self.engine.apply_audio(&self.config.audio);
         self.dirty = true;

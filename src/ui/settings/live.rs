@@ -312,4 +312,138 @@ impl SettingsView {
             cx,
         )
     }
+
+    /// Copia de la configuración e importación de OBS.
+    pub(super) fn config_group(&self, cx: &mut Context<Self>) -> Div {
+        let live = self.main.read(cx).is_live();
+        let export = Button::new("config-export").white().small().label(tr("Guardar copia…", "Save a copy…")).on_click(cx.listener(
+            |this, _: &ClickEvent, window, cx| {
+                let dir = crate::ui::pick_path(cx, true, tr("Guardar aquí", "Save here"));
+                let config = this.main.read(cx).config.clone();
+                cx.spawn_in(window, async move |_, cx| {
+                    let Some(dir) = dir.await else { return };
+                    let name = format!("SignalFrame-{}.json", chrono::Local::now().format("%Y%m%d-%H%M%S"));
+                    let path = dir.join(name);
+                    let result = serde_json::to_vec_pretty(&config)
+                        .map_err(anyhow::Error::from)
+                        .and_then(|data| Ok(std::fs::write(&path, data)?));
+                    cx.update(|window, cx| {
+                        let notification = match result {
+                            Ok(()) => Notification::success(path.to_string_lossy().to_string())
+                                .title(tr("Copia guardada", "Copy saved")),
+                            Err(e) => Notification::error(format!("{e:#}"))
+                                .title(tr("No se pudo guardar la copia", "Couldn't save the copy")),
+                        };
+                        window.push_notification(notification, cx);
+                    })
+                    .ok();
+                })
+                .detach();
+            },
+        ));
+        let restore = Button::new("config-restore").white().small().disabled(live).label(tr("Restaurar…", "Restore…")).on_click(
+            cx.listener(|this, _: &ClickEvent, window, cx| {
+                let file = crate::ui::pick_path(cx, false, tr("Restaurar", "Restore"));
+                let load = async move {
+                    let path = file.await?;
+                    let read = || -> anyhow::Result<Config> { Ok(serde_json::from_slice(&std::fs::read(&path)?)?) };
+                    Some(read().map(|config| (config, Vec::new())))
+                };
+                this.load_config(load, window, cx);
+            }),
+        );
+        let obs = Button::new("config-obs").white().small().disabled(live).label(tr("Importar de OBS", "Import from OBS")).on_click(
+            cx.listener(|this, _: &ClickEvent, window, cx| {
+                let base = this.main.read(cx).config.clone();
+                let import = cx.background_spawn(async move {
+                    crate::obs_import::import(&crate::obs_import::default_dir(), &base, &crate::obs_import::System)
+                });
+                this.load_config(async move { Some(import.await.map(|i| (i.config, i.notes))) }, window, cx);
+            }),
+        );
+        let cx: &App = cx;
+        group(
+            tr("Configuración", "Configuration"),
+            [
+                row(
+                    tr("Copia de seguridad", "Backup"),
+                    Some(tr(
+                        "Escenas, audio, atajos y destinos. Las claves van cifradas y sólo se pueden leer en este usuario de Windows.",
+                        "Scenes, audio, hotkeys and destinations. Keys are encrypted and can only be read by this Windows user.",
+                    )),
+                    h_flex().gap_2().child(export).child(restore),
+                    cx,
+                ),
+                row(
+                    tr("Traer lo de OBS Studio", "Bring your OBS Studio setup"),
+                    Some(tr(
+                        "Sustituye las escenas por las del perfil activo de OBS y añade sus destinos. Antes se guarda una copia.",
+                        "Replaces the scenes with those of the active OBS profile and adds its destinations. A copy is saved first.",
+                    )),
+                    obs,
+                    cx,
+                ),
+            ],
+            cx,
+        )
+    }
+
+    /// Aplica la configuración que dé `load` (`None`: cancelado), con una copia antes de la actual.
+    fn load_config(
+        &mut self,
+        load: impl Future<Output = Option<anyhow::Result<(Config, Vec<String>)>>> + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let main = self.main.clone();
+        cx.spawn_in(window, async move |_, cx| {
+            let Some(loaded) = load.await else { return };
+            cx.update(|window, cx| {
+                let applied = loaded.and_then(|(config, notes)| {
+                    main.update(cx, |m, cx| {
+                        if m.is_live() {
+                            anyhow::bail!(tr(
+                                "Detén la emisión, la grabación y la repetición antes.",
+                                "Stop streaming, recording and the replay first.",
+                            ));
+                        }
+                        m.config.save()?;
+                        let path = Config::path();
+                        let backup = path.with_extension(format!("json.backup-{}", crate::config::now_ms() / 1000));
+                        std::fs::copy(&path, &backup)?;
+                        m.replace_config(config, window, cx);
+                        Ok(())
+                    })?;
+                    Ok(notes)
+                });
+                match applied {
+                    Ok(notes) => {
+                        // Los campos de Ajustes muestran lo anterior: se cierra.
+                        window.close_dialog(cx);
+                        let text = if notes.is_empty() {
+                            tr("Todo está en su sitio.", "Everything is in place.").to_string()
+                        } else {
+                            for note in &notes {
+                                log::info!("Importación: {note}");
+                            }
+                            let more = notes.len().saturating_sub(4);
+                            let mut text = notes[..notes.len().min(4)].join("\n");
+                            if more > 0 {
+                                text.push_str(&trf!("\n… y {more} avisos más en el registro", "\n… and {more} more notes in the log"));
+                            }
+                            text
+                        };
+                        let title = tr("Configuración aplicada", "Configuration applied");
+                        window.push_notification(Notification::success(text).title(title), cx);
+                    }
+                    Err(e) => {
+                        let title = tr("No se pudo aplicar la configuración", "Couldn't apply the configuration");
+                        window.push_notification(Notification::error(format!("{e:#}")).title(title), cx);
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
 }
