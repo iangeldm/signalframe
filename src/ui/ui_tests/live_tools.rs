@@ -191,6 +191,29 @@ fn only_microphones_can_be_listened_to(cx: &mut TestAppContext) {
     main.update(&mut cx, |m, _| m.engine.shutdown());
 }
 
+/// Lo que falta se arregla desde donde se avisa: el destino sin clave y la escena vacía.
+#[gpui_kit::test]
+#[cfg_attr(not(debug_assertions), ignore = "los selectores de depuración sólo existen en debug")]
+fn the_panels_lead_to_what_is_missing(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, test_config());
+    let main = shell.read_with(cx, |shell, _| shell.main().clone());
+    let mut cx = gpui_kit::VisualTestContext::from_window(handle, cx);
+    cx.update(|window, cx| frame(window, cx));
+    for id in ["dest-setup-0", "stream-summary"] {
+        let bounds = cx.debug_bounds(id).unwrap_or_else(|| panic!("no está {id}"));
+        cx.simulate_click(bounds.center(), gpui_kit::Modifiers::none());
+        cx.update(|window, cx| {
+            assert!(window.has_active_dialog(cx), "{id} no abre Ajustes");
+            window.close_dialog(cx);
+            frame(window, cx);
+        });
+    }
+    main.update(&mut cx, |m, cx| m.add_scene(cx));
+    cx.update(|window, cx| frame(window, cx));
+    assert!(cx.debug_bounds("source-add-first").is_some());
+    main.update(&mut cx, |m, _| m.engine.shutdown());
+}
+
 /// Un preajuste pisa los filtros que hubiera: se puede deshacer hasta el siguiente cambio.
 #[gpui_kit::test]
 #[cfg_attr(not(debug_assertions), ignore = "los selectores de depuración sólo existen en debug")]

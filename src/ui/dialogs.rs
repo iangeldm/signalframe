@@ -336,7 +336,7 @@ pub fn rename_scene(m: &mut MainView, window: &mut Window, cx: &mut Context<Main
     let current = m.config.active_scene().name.clone();
     let input = cx.new(|cx| InputState::new(window, cx).default_value(current).placeholder(tr("Nombre de la escena", "Scene name")));
     let main = cx.entity().downgrade();
-    input.update(cx, |state, cx| state.focus(window, cx));
+    let field = input.clone();
     window.open_dialog(cx, move |dialog, _, _| {
         let (input2, main) = (input.clone(), main.clone());
         dialog
@@ -354,6 +354,8 @@ pub fn rename_scene(m: &mut MainView, window: &mut Window, cx: &mut Context<Main
                 true
             })
     });
+    // Después de abrir: el diálogo se queda con el foco al aparecer.
+    field.update(cx, |state, cx| state.focus(window, cx));
 }
 
 /// Duración libre de la repetición instantánea, con la memoria que ocupará.

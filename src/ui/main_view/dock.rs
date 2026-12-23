@@ -4,6 +4,7 @@
 //! Panel inferior: escenas, fuentes, mezclador, destinos y barra de estado.
 
 use super::*;
+use super::super::White as _;
 use crate::config::{REPLAY_SECONDS, duration_label};
 
 pub(super) struct Dock {
@@ -363,6 +364,10 @@ pub(super) fn column(ix: usize, width: Option<f32>, content: Div) -> ResizablePa
         .child(content.flex_1())
 }
 
+/// Lo que ocupa la barra de desplazamiento de un panel: sin este hueco tapa los
+/// botones y los interruptores del borde derecho.
+const SCROLL_GUTTER: Pixels = px(10.);
+
 /// `title` y `title_en`: el título en español y en inglés. El selector de los
 /// tests usa siempre el español.
 pub(super) fn panel(
@@ -666,7 +671,7 @@ impl Dock {
                     move |menu, _, _| scene_menu(menu, &weak, id, can_paste, can_delete)
                 })
         });
-        let list = v_flex().size_full().p_1().gap_0p5().overflow_y_scrollbar().children(rows);
+        let list = v_flex().size_full().p_1().pr(SCROLL_GUTTER).gap_0p5().overflow_y_scrollbar().children(rows);
         let body = div().id("scenes-list").size_full().child(list).context_menu({
             let weak = main.downgrade();
             move |menu, _, _| {
@@ -682,8 +687,9 @@ impl Dock {
         let theme = cx.theme();
         let has_selection = m.selected.is_some();
         let weak = main.downgrade();
-        let add = Button::new("source-add").ghost().xsmall().icon(IconName::Plus).tooltip(tr("Añadir fuente", "Add source")).dropdown_menu(
-            move |menu, _, _| {
+        let add = |button: Button| {
+            let weak = weak.clone();
+            button.icon(IconName::Plus).dropdown_menu(move |menu, _, _| {
                 let item = |label: &'static str, icon: Icon, kind: dialogs::NewSource| {
                     let weak = weak.clone();
                     PopupMenuItem::new(label).icon(icon.mr_1()).on_click(move |_, window, cx| {
@@ -703,11 +709,11 @@ impl Dock {
                     .item(item(tr("Chat individual", "Chat message"), AppIcon::MessageSquare.icon(), dialogs::NewSource::Chat))
                     .item(item(tr("Alertas de Twitch", "Twitch alerts"), super::super::twitch_glyph(), dialogs::NewSource::TwitchAlerts))
                     .item(item(tr("Navegador (web)", "Browser (web)"), lucide("globe"), dialogs::NewSource::Browser))
-            },
-        );
+            })
+        };
         let actions = h_flex()
             .gap_0p5()
-            .child(add)
+            .child(add(Button::new("source-add").ghost().xsmall().tooltip(tr("Añadir fuente", "Add source"))))
             .child(
                 tool("source-up", IconName::ArrowUp, tr("Traer adelante", "Bring forward"))
                     .disabled(!has_selection)
@@ -841,8 +847,28 @@ impl Dock {
                     move |menu, _, _| source_menu(menu, &weak, id, can_paste)
                 })
         });
-        let list = v_flex().size_full().p_1().gap_0p5().overflow_y_scrollbar().children(rows);
-        let body = div().id("sources-list").size_full().child(list).context_menu({
+        let list = v_flex().size_full().p_1().pr(SCROLL_GUTTER).gap_0p5().overflow_y_scrollbar().children(rows);
+        let empty = m.config.active_scene().sources.is_empty().then(|| {
+            v_flex()
+                .absolute()
+                .inset_0()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .px_4()
+                .text_center()
+                .child(div().text_sm().font_medium().child(tr("Escena vacía", "Empty scene")))
+                .child(div().text_xs().text_color(theme.muted_foreground).child(tr(
+                    "Añade la pantalla, un juego, tu cámara o un texto.",
+                    "Add your screen, a game, your camera or some text.",
+                )))
+                .child(
+                    div()
+                        .debug_selector(|| "source-add-first".into())
+                        .child(add(Button::new("source-add-first").small().white().label(tr("Añadir fuente", "Add source")))),
+                )
+        });
+        let body = div().id("sources-list").relative().size_full().child(list).children(empty).context_menu({
             let weak = main.downgrade();
             move |menu, _, _| menu.item(menu_item(&weak, tr("Pegar", "Paste"), |m, _, cx| m.paste(cx)).action(Box::new(PasteItem)).disabled(!can_paste))
         });
@@ -1012,6 +1038,7 @@ impl Dock {
         let extras = audio.extras.iter().map(|extra| self.extra_channel(extra, m, cx));
         let body = v_flex()
             .size_full()
+            .pr(SCROLL_GUTTER)
             .overflow_y_scrollbar()
             .when(talking_muted, |el| {
                 el.child(
@@ -1242,12 +1269,20 @@ impl Dock {
             })
             .child(
                 h_flex()
+                    .id(("dest-setup", ix))
+                    .debug_selector(move || format!("dest-setup-{ix}"))
                     .flex_1()
                     .min_w_0()
                     .gap_2()
-                    // Desactivado: logo y textos atenuados; el interruptor queda nítido.
-                    .when(!dest.enabled, |el| el.opacity(0.4))
-                    .child(super::super::platform_logo(dest.platform, theme.muted_foreground))
+                    .cursor_pointer()
+                    .on_click(on(main, move |m, _: &ClickEvent, window, cx| settings::open_destination(m, id, window, cx)))
+                    // Desactivado: logo atenuado y nombre en gris, que se siguen leyendo.
+                    .child(
+                        div()
+                            .flex_none()
+                            .when(!dest.enabled, |el| el.opacity(0.4))
+                            .child(super::super::platform_logo(dest.platform, theme.muted_foreground)),
+                    )
                     .child(
                         v_flex()
                             .flex_1()
@@ -1256,7 +1291,13 @@ impl Dock {
                                 h_flex()
                                     .gap_1p5()
                                     .min_w_0()
-                                    .child(div().text_sm().truncate().child(dest.name.clone()))
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .truncate()
+                                            .when(!dest.enabled, |el| el.text_color(theme.muted_foreground))
+                                            .child(dest.name.clone()),
+                                    )
                                     .when(canvas == Canvas::Vertical, |el| {
                                         el.child(
                                             div()
@@ -1296,7 +1337,7 @@ impl Dock {
             );
         let rows: Vec<_> =
             m.config.destinations.iter().enumerate().map(|(ix, d)| self.destination_row(ix, d, m, cx)).collect();
-        panel("Destinos", "Destinations", actions, v_flex().size_full().p_1().overflow_y_scrollbar().children(rows), cx)
+        panel("Destinos", "Destinations", actions, v_flex().size_full().p_1().pr(SCROLL_GUTTER).overflow_y_scrollbar().children(rows), cx)
     }
 
     /// `hold`: fracción rellena del botón de emisión, que se mantiene pulsado.
@@ -1310,7 +1351,7 @@ impl Dock {
             "toggle-stream",
             if streaming { Icon::new(IconName::Square) } else { AppIcon::Radio.icon() },
             if streaming { tr("Detener transmisión", "Stop streaming") } else { tr("Iniciar transmisión", "Start streaming") },
-                        hold,
+            hold,
             dock,
         );
         // Parar una grabación no necesita confirmación: se detiene al hacer clic.
@@ -1375,14 +1416,24 @@ impl Dock {
             .child(div().w_full().debug_selector(|| "toggle-stream".into()).child(stream))
             .child(
                 div()
+                    .id("stream-summary")
+                    .debug_selector(|| "stream-summary".into())
                     .w_full()
                     .text_center()
                     .text_xs()
                     .text_color(if self.hold_hint || active == 0 { palette::warn() } else { theme.muted_foreground })
+                    // Sin destinos no se puede emitir: el aviso lleva a donde se arregla.
+                    .when(active == 0 && !self.hold_hint, |el| {
+                        el.cursor_pointer()
+                            .hover(|s| s.underline())
+                            .on_click(on(main, |m, _: &ClickEvent, window, cx| settings::open(m, window, cx)))
+                    })
                     .child(match active {
                         _ if self.hold_hint && streaming => tr("Mantén pulsado para detener", "Hold to stop").to_string(),
                         _ if self.hold_hint => tr("Mantén pulsado para iniciar", "Hold to start").to_string(),
-                        0 => tr("Ningún destino activo", "No active destinations").to_string(),
+                        0 => tr("Configura un destino para emitir", "Set up a destination to stream").to_string(),
+                        1 if streaming => tr("Emitiendo a 1 destino", "Streaming to 1 destination").to_string(),
+                        n if streaming => trf!("Emitiendo a {n} destinos a la vez", "Streaming to {n} destinations at once"),
                         1 => tr("Emitirás a 1 destino", "You'll stream to 1 destination").to_string(),
                         n => trf!("Emitirás a {n} destinos a la vez", "You'll stream to {n} destinations at once"),
                     }),
@@ -1398,7 +1449,7 @@ impl Dock {
                     } else {
                         tr("Pausar directo", "Take a break")
                     })
-                    .map(|b| if m.tools.on_break.is_some() { b.danger() } else { b.secondary() })
+                    .map(|b| if m.tools.on_break.is_some() { b.danger() } else { b.outline() })
                     .tooltip(tr(
                         "Pasa a la escena de descanso y silencia el micro; al volver lo deja todo como estaba",
                         "Switches to the break scene and mutes the mic; coming back puts everything as it was",
@@ -1426,6 +1477,7 @@ impl Dock {
                 let resync = super::super::white_button(resync, !ready);
                 body.child(div().w_full().debug_selector(|| "resync-stream".into()).child(resync))
             })
+            .child(div().flex_none().h(px(1.)).w_full().my_0p5().bg(theme.border))
             .child(record)
             .child(
                 h_flex()
@@ -1438,7 +1490,7 @@ impl Dock {
                             .small()
                             .icon(if m.stats.record_paused { AppIcon::Play.icon() } else { AppIcon::Pause.icon() })
                             .label(if m.stats.record_paused { tr("Reanudar", "Resume") } else { tr("Pausar", "Pause") })
-                            .map(|b| if m.stats.record_paused { b.danger() } else { b.secondary() })
+                            .map(|b| if m.stats.record_paused { b.danger() } else { b.outline() })
                             .disabled(!recording)
                             .tooltip(if m.stats.record_paused {
                                 tr("Seguir grabando en el mismo vídeo", "Keep recording to the same video")
@@ -1454,7 +1506,8 @@ impl Dock {
                         Button::new("replay")
                             .flex_1()
                             .small()
-                            .secondary()
+                            // En marcha es una acción que se busca deprisa: en blanco.
+                            .map(|b| if m.tools.replaying { b.secondary().font_semibold() } else { b.outline() })
                             .icon(AppIcon::RotateCcw.icon())
                             .label(if m.tools.replaying { tr("Guardar", "Save") } else { tr("Repetición", "Replay") })
                             .tooltip(if m.tools.replaying {
@@ -1495,18 +1548,22 @@ impl Dock {
                         )
                     }),
             )
-            .child(div().w_full().debug_selector(|| "transition".into()).child(transition_menu))
             .child(div().flex_1())
-            .child(div().w_full().text_center().text_xs().text_color(theme.muted_foreground).child(summary))
             .child(
-                Button::new("controls-settings")
-                    .ghost()
-                    .small()
+                h_flex()
                     .w_full()
-                    .icon(IconName::Settings)
-                    .label(tr("Ajustes", "Settings"))
-                    .on_click(on(main, |m, _: &ClickEvent, window, cx| settings::open(m, window, cx))),
+                    .gap_1()
+                    .child(div().flex_1().min_w_0().debug_selector(|| "transition".into()).child(transition_menu))
+                    .child(
+                        Button::new("controls-settings")
+                            .ghost()
+                            .small()
+                            .icon(IconName::Settings)
+                            .tooltip(tr("Ajustes", "Settings"))
+                            .on_click(on(main, |m, _: &ClickEvent, window, cx| settings::open(m, window, cx))),
+                    ),
             )
+            .child(div().w_full().text_center().text_xs().text_color(theme.muted_foreground).child(summary))
             // Si la columna es demasiado estrecha y el texto ocupa más líneas, se desplaza en vez de recortarse.
             .overflow_y_scrollbar();
         panel("Controles", "Controls", div(), body, cx)

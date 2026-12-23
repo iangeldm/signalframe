@@ -87,7 +87,7 @@ Ya existe y se amplía, no se rehace: chat Twitch + YouTube, espectadores en la 
 
 Va al final para cubrir también lo nuevo. **Los colores no cambian** y se mantiene la identidad de `DESIGN.md`. Se usa Impeccable (`critique`, `layout`, `clarify`, `polish`) sobre capturas de la app, y te enseño antes y después.
 
-- [ ] **30 · Ventana principal.** Jerarquía de Controles (emitir, grabar, herramientas), barra superior, cabeceras de panel, estados vacíos que explican qué hacer y textos claros.
+- [x] **30 · Ventana principal.** Jerarquía de Controles (emitir, grabar, herramientas), barra superior, cabeceras de panel, estados vacíos que explican qué hacer y textos claros.
 - [x] **31 · Filtros de audio.** Lista de filtros a la izquierda y ajustes a la derecha, medidor en vivo, preajustes visibles, explicación de cada filtro y botón «Escuchar» destacado.
 - [ ] **32 · Ajustes.** Secciones reagrupadas por tarea, buscador, opciones avanzadas plegadas y filas uniformes. Mismos componentes en los demás diálogos.
 - Actualizar `DESIGN.md` y la captura del README.
