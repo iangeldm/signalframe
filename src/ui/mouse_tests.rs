@@ -82,6 +82,70 @@ fn dragging_in_the_preview_selects_moves_and_resizes(cx: &mut TestAppContext) {
     main.update(&mut cx, |m, _| m.engine.shutdown());
 }
 
+/// Un overlay bloqueado a pantalla completa no impide coger lo que hay debajo,
+/// y la fuente seleccionada se mueve aunque otra la tape.
+#[gpui_kit::test]
+fn sources_under_others_can_be_moved_and_resized(cx: &mut TestAppContext) {
+    let (mut config, id) = config_with_box();
+    let canvas = (config.video.width, config.video.height);
+    let (cw, ch) = (canvas.0 as f32, canvas.1 as f32);
+    let mut add = |name: &str, rect: (f32, f32, f32, f32), locked: bool| {
+        let mut source = Source::new(name, SourceKind::Color { rgb: 0x00FF00 }, canvas);
+        (source.x, source.y, source.w, source.h) = rect;
+        source.locked = locked;
+        let id = source.id;
+        config.scenes[0].sources.push(source);
+        id
+    };
+    let top = add("Encima", (400., 200., 300., 270.), false);
+    let overlay = add("Overlay", (0., 0., cw, ch), true);
+    let (handle, shell) = open_shell(cx, config, Some(size(px(1320.), px(860.))));
+    let main = shell.read_with(cx, |shell, _| shell.main().clone());
+    for _ in 0..2 {
+        cx.update_window(handle, |_, window, cx| frame(window, cx)).unwrap();
+    }
+    let rect = shell.read_with(cx, |shell, cx| shell.preview_video_rect(cx)).expect("preview laid out");
+    let k = cw / f32::from(rect.size.width);
+    let mut cx = VisualTestContext::from_window(handle, cx);
+    let none = Modifiers::default();
+    let drag = |cx: &mut VisualTestContext, from: gpui_kit::Point<Pixels>, dx: f32, dy: f32| {
+        let to = point(from.x + px(dx), from.y + px(dy));
+        cx.simulate_mouse_down(from, MouseButton::Left, none);
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), none);
+        cx.simulate_mouse_up(to, MouseButton::Left, none);
+    };
+    let rect_of = |cx: &VisualTestContext, id| main.read_with(cx, |m, _| m.source(id).unwrap().rect());
+
+    // 1) El clic atraviesa el overlay bloqueado.
+    drag(&mut cx, on_screen(rect, canvas, 250., 300.), 0., 60.);
+    main.read_with(&cx, |m, _| assert_eq!(m.selected, Some(id)));
+    let moved = rect_of(&cx, id);
+    assert!((moved.1 - (200. + 60. * k)).abs() <= 2., "y = {}", moved.1);
+
+    // 2) Seleccionada, se arrastra también desde donde otra la tapa.
+    let covered = on_screen(rect, canvas, 500., moved.1 + 20.);
+    drag(&mut cx, covered, 0., 50.);
+    main.read_with(&cx, |m, _| assert_eq!(m.selected, Some(id)));
+    let again = rect_of(&cx, id);
+    assert!((again.1 - (moved.1 + 50. * k)).abs() <= 2., "y = {}", again.1);
+    assert_eq!(rect_of(&cx, top), (400., 200., 300., 270.), "la de encima no se mueve");
+
+    // 3) Y se agranda por su esquina.
+    drag(&mut cx, on_screen(rect, canvas, again.0 + again.2, again.1 + again.3), 40., 0.);
+    assert!((rect_of(&cx, id).2 - (again.2 + 40. * k)).abs() <= 2.);
+
+    // 4) Un clic sin arrastrar (aunque tiemble el pulso) selecciona la de encima.
+    drag(&mut cx, on_screen(rect, canvas, 500., again.1 + 20.), 1., 1.);
+    main.read_with(&cx, |m, _| assert_eq!(m.selected, Some(top)));
+    assert_eq!(rect_of(&cx, id).1, again.1, "un clic no mueve nada");
+
+    // 5) Donde sólo está el overlay se selecciona, pero no se mueve.
+    drag(&mut cx, on_screen(rect, canvas, 1500., 900.), 30., 30.);
+    main.read_with(&cx, |m, _| assert_eq!(m.selected, Some(overlay)));
+    assert_eq!(rect_of(&cx, overlay), (0., 0., cw, ch));
+    main.update(&mut cx, |m, _| m.engine.shutdown());
+}
+
 #[gpui_kit::test]
 #[cfg_attr(no_hw_encoder, ignore = "necesita un codificador por hardware")]
 fn stream_shortcut_starts_and_stops_the_broadcast(cx: &mut TestAppContext) {

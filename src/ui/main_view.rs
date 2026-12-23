@@ -153,6 +153,8 @@ struct Drag {
     start_mouse: (f32, f32),
     start_rect: Rect,
     start_crop: Crop,
+    /// Fuente que tapa a la arrastrada en ese punto: si al final fue un clic, se selecciona.
+    covered_by: Option<u64>,
 }
 
 /// Estado de la aplicación y toda la lógica de edición. No es una vista.
@@ -1461,39 +1463,49 @@ impl MainView {
                     start_mouse: pos,
                     start_rect: source.rect(),
                     start_crop: source.crop,
+                    covered_by: None,
                 });
                 return;
             }
         }
-        // 2) Fuente bajo el cursor, de delante hacia atrás.
+        // 2) Fuente bajo el cursor, de delante hacia atrás. Las bloqueadas (un
+        // fondo, un overlay a pantalla completa) sólo cuentan si no hay otra.
         let canvas = self.editing_canvas();
-        let hit = self.config.active_scene().sources.iter().rev().find_map(|source| {
+        let under = |source: &&Source| {
             let l = source.layout(canvas);
-            (l.visible && pos.0 >= l.x && pos.0 <= l.x + l.w && pos.1 >= l.y && pos.1 <= l.y + l.h)
-                .then_some((source.id, source.locked, (l.x, l.y, l.w, l.h), l.crop))
+            l.visible && pos.0 >= l.x && pos.0 <= l.x + l.w && pos.1 >= l.y && pos.1 <= l.y + l.h
+        };
+        let sources = &self.config.active_scene().sources;
+        let top = sources.iter().rev().filter(under).find(|s| !s.locked).or_else(|| sources.iter().rev().find(under));
+        // Dentro de la seleccionada se arrastra ésa, aunque otra la tape.
+        let selected = sources.iter().find(|s| Some(s.id) == self.selected && !s.locked).filter(under);
+        let hit = selected.or(top);
+        self.drag = hit.filter(|s| !s.locked).map(|source| {
+            let l = source.layout(canvas);
+            Drag {
+                id: source.id,
+                kind: DragKind::Move,
+                start_mouse: pos,
+                start_rect: (l.x, l.y, l.w, l.h),
+                start_crop: l.crop,
+                covered_by: top.map(|s| s.id).filter(|id| *id != source.id),
+            }
         });
-        match hit {
-            Some((id, locked, rect, crop)) => {
-                self.selected = Some(id);
-                self.drag = (!locked).then_some(Drag {
-                    id,
-                    kind: DragKind::Move,
-                    start_mouse: pos,
-                    start_rect: rect,
-                    start_crop: crop,
-                });
-            }
-            None => {
-                self.selected = None;
-                self.drag = None;
-            }
-        }
+        self.selected = hit.map(|s| s.id);
         cx.notify();
     }
 
     fn preview_mouse_move(&mut self, pos: (f32, f32), free: bool, snap: f32, cx: &mut Context<Self>) {
-        let Some(drag) = &self.drag else { return };
+        let Some(drag) = &mut self.drag else { return };
         let (dx, dy) = (pos.0 - drag.start_mouse.0, pos.1 - drag.start_mouse.1);
+        if drag.covered_by.is_some() {
+            // Aún puede ser un clic en la de encima: un temblor no cuenta como arrastre.
+            if dx.hypot(dy) <= snap / 2. {
+                return;
+            }
+            drag.covered_by = None;
+        }
+        let Some(drag) = &self.drag else { return };
         let (sx, sy, sw, sh) = drag.start_rect;
         let (cw, ch) = (self.canvas().0 as f32, self.canvas().1 as f32);
         let mut crop = drag.start_crop;
@@ -1545,7 +1557,12 @@ impl MainView {
     }
 
     fn preview_mouse_up(&mut self, cx: &mut Context<Self>) {
-        if self.drag.take().is_some() {
+        if let Some(drag) = self.drag.take() {
+            if let Some(id) = drag.covered_by {
+                self.selected = Some(id);
+                cx.notify();
+                return;
+            }
             // Cada arrastre es un paso propio de deshacer.
             self.history.record(&self.config.scenes, self.config.active_scene, false);
             self.dirty = true;

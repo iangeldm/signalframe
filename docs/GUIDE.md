@@ -5,7 +5,7 @@
 ## Getting started
 
 1. Open **Settings → Stream** (`Ctrl+,`), paste the stream key of each platform and turn it on. For Twitch and YouTube, **Connect** fills it in for you.
-2. Add sources with **+** in the Sources panel. Drag them in the preview to move and resize (they snap to edges and center; hold `Shift` to resize freely).
+2. Add sources with **+** in the Sources panel. Drag them in the preview to move and resize (they snap to edges and center; hold `Shift` to resize freely). Dragging inside the selected source moves it even if another one covers it; a click without dragging selects the one in front. Clicks go through locked sources, such as a fullscreen overlay, to whatever is under them.
 3. Hold **Start Streaming** until it fills up (or press `Ctrl+Shift+S`). Stopping works the same way.
 
 Windows needs camera and microphone access turned on for desktop apps (**Settings → Privacy & security → Camera / Microphone**). Screen capture needs no permission.

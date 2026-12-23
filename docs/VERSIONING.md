@@ -31,6 +31,7 @@ History:
 - `v0.7.0` — first public release.
 - `v0.7.1` — security fixes in two dependencies.
 - `v0.8.0` — change what a source shows from its properties.
+- `v0.8.1` — sources under a locked overlay can be moved and resized in the preview.
 
 ## Publishing a version
 
@@ -42,7 +43,7 @@ History:
    ```
 
    It writes the version in `Cargo.toml` and `Cargo.lock`, makes the commit `chore(release): v0.9.0` and pushes it.
-3. The [Release workflow](../.github/workflows/release.yml) runs every CI check, builds on Windows, creates the tag `v0.9.0` and publishes the GitHub release with the zip, its SHA-256 and the notes from the commits since the previous tag.
+3. The [CI workflow](../.github/workflows/ci.yml) runs every check and then its **Release** job builds on Windows, creates the tag `v0.9.0` and publishes the GitHub release with the zip, its SHA-256 and the notes from the commits since the previous tag.
 
 `./scripts/release.ps1 -DryRun` only builds and packages the current version into `dist/`, without publishing.
 
