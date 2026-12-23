@@ -23,6 +23,22 @@ At 50 or 60 fps, **Eco preview** limits the preview to 30 fps while streaming an
 | Arrows | Nudge the selected source |
 | `Ctrl++` / `Ctrl+-` | Chat text size |
 
+**Global hotkeys** (Settings → Hotkeys) work with a game in front: push to talk, mute, scenes, break, save the replay, stream markers, start or stop streaming and recording. They read the keyboard without a hook, so they add no latency; the key also reaches the game, so pick one it doesn't use. Windows doesn't deliver keys typed into a program running as administrator unless SignalFrame runs as administrator too.
+
+## Audio
+
+- Each mixer channel has a **filters** button: noise suppression (RNNoise), gate, expander, high/low-pass, 3-band equalizer, de-esser, compressor, gain, limiter, delay, mono and polarity. Reorder them, turn them off or start from a preset (clear voice, noisy room, broadcast voice).
+- **+** in the mixer adds the sound of one app (Discord, music, the game) or another microphone, each with its own volume, mute and filters. An app also plays in *System audio*: mute that channel to control them separately.
+- **Lower the game while talking** (Settings → Audio) ducks system and app sound while you speak.
+- The mixer warns you if you talk while muted during a stream or recording.
+
+## Playing while live
+
+- **Game mode** (Settings → Scenes and game, on by default): with a fullscreen game in front the preview drops to 5 fps. Streaming and recording are not affected.
+- **Automatic scenes**: pick a scene for each app and SignalFrame switches when you change to it.
+- **Break** (Controls) switches to a break scene and mutes the mic; pressing it again restores both. The **+** in Scenes also adds ready-made scenes (starting soon, be right back, thanks for watching).
+- **Instant replay** (Controls) keeps the last 15 s to 10 min in memory, already encoded, and saves them as a video in the recordings folder. While it runs the canvas size can't change.
+
 ## Destinations
 
 | Platform | Where to find the key | Notes |
@@ -40,7 +56,7 @@ The **Destinations** switches work mid-stream: turning one on joins it right awa
 
 All the destinations on a canvas share one encode (except Twitch with Enhanced Broadcasting, which has its own), so its bitrate drops to the lowest limit among the ones turned on: with LinkedIn on, the whole horizontal canvas goes out at 6000 kbps at most.
 
-**LinkedIn** shows a private preview when Midulive's signal arrives; nobody sees you until you click **Go live** in Media Studio. To finish, click **End live** there first, then stop streaming in Midulive.
+**LinkedIn** shows a private preview when SignalFrame's signal arrives; nobody sees you until you click **Go live** in Media Studio. To finish, click **End live** there first, then stop streaming in SignalFrame.
 
 ## Vertical canvas
 
@@ -51,6 +67,8 @@ Turn it on in **Settings → Video** (1080×1920, 720×1280 or 4:5). It has its 
 ## Twitch
 
 - **Connect to Twitch** (Settings → Stream → Twitch) opens the browser to authorize SignalFrame; no password is ever typed in the app. The stream key, chat and stream info (title, category, tags, language) appear in the side panel.
+- Builds without a built-in Client ID need one: register an app at dev.twitch.tv/console (client type *Public*) and paste its Client ID in Settings → Stream → Twitch.
+- Without an account you can still read a chat: type the channel name in the same place.
 - **Enhanced Broadcasting**: Twitch picks the qualities it wants for your PC; SignalFrame encodes them all on the GPU's encoder (Twitch supports it on NVIDIA GPUs) and sends them over one connection. With **Dual Format** it also sends the vertical canvas.
 - **Test mode**: Twitch receives the stream (Enhanced Broadcasting included) but doesn't publish it or notify followers. Check the result in Twitch Inspector.
 - Chat moderation commands (`/ban`, `/slow`, `/raid`…) autocomplete as you type.
@@ -67,8 +85,8 @@ Turn it on in **Settings → Video** (1080×1920, 720×1280 or 4:5). It has its 
 
 ## Effects and sources
 
-- **Effects** for any source with an image: rounded or circular mask, border, shadow and **background removal** for cameras (no green screen).
-- **Scenes** switch with a cut, fade or fade through black, from 150 ms to 1.5 s.
+- **Effects** for any source with an image: rounded or circular mask, border, shadow and **background removal** for cameras (no green screen). Also brightness, contrast, saturation, mirror and **chroma key**.
+- **Scenes** switch with a cut, fade, fade through black or slide, from 150 ms to 1.5 s.
 - **Browser source**: any `http(s)` URL or local HTML file, with a transparent background and custom CSS, at 10–60 fps. It only runs while visible in some scene. Page audio (alerts with sound) goes to the mix as one input shared by all pages; turn on **Mute audio** in a source to leave it out. Enable **Reduce FPS when idle** for mostly static pages. Leave it off for time-sensitive alerts, since lower sampling rates can delay or miss brief changes.
 
 ## Recording
@@ -85,7 +103,7 @@ Turn it on in **Settings → Video** (1080×1920, 720×1280 or 4:5). It has its 
 
 ## Importing from OBS
 
-With SignalFrame closed:
+From the app: Settings → General → **Import from OBS**. Or, with SignalFrame closed:
 
 ```sh
 SignalFrame.exe --import-obs --dry-run   # preview
@@ -97,4 +115,5 @@ Imports the active OBS profile and scene collection: canvas, encoder, bitrates, 
 ## Files
 
 - Settings: `%APPDATA%\SignalFrame\config.json` (inside your user profile: it holds your stream keys).
+- Settings → General saves a copy of the settings anywhere and restores it. Keys stay encrypted for your Windows user. Before restoring or importing, the current settings are copied next to `config.json`.
 - Log: `%LOCALAPPDATA%\SignalFrame\Logs\signalframe.log`.

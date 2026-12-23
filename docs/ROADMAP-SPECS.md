@@ -42,6 +42,8 @@ Lista de specs del proyecto: los ya implementados y los `/spec` que quedan por l
 | [10](../specs/10-refactor-estructura.md) | Refactor de estructura |
 | [11](../specs/11-ci-y-distribucion.md) | CI y versión 0.6.0 |
 | [12](../specs/12-rediseno-interfaz.md) | Rediseño de la interfaz |
+| [13](../specs/13-integrar-midulive-0.5.md) | Integrar Midulive 0.5.0 |
+| [14](../specs/14-directo-y-juego.md) | Audio, atajos y herramientas para jugar en directo |
 
 El punto del fork es el commit `36a3769`. Lo anterior es de Midulive y no tiene spec. Los documentos originales del port se pueden leer con `git show 80b2cd5^:docs/ROADMAP-WINDOWS.md`.
 
@@ -80,7 +82,7 @@ Están en orden recomendado. Dentro de cada fase, respeta las dependencias.
 
 ### Fase 1 — Atajos y audio
 
-- [ ] **R04 · Atajos globales y push-to-talk** (R03)
+- [x] **R04 · Atajos globales y push-to-talk** (R03)
 
   ```
   /spec Atajos globales de teclado configurables para cualquier acción, con push-to-talk y push-to-mute
@@ -98,7 +100,7 @@ Están en orden recomendado. Dentro de cada fase, respeta las dependencias.
   - Cerrar: entradas globales o por escena; qué pasa si la aplicación se cierra; no duplicar el sonido con el audio del sistema; migración de micro y sistema actuales.
   - Hecho cuando: juego y Discord tienen volumen separado en la grabación.
 
-- [ ] **R06 · Cadena de filtros de audio** (R05)
+- [x] **R06 · Cadena de filtros de audio** (R05)
 
   ```
   /spec Cadena de filtros de audio por entrada, ordenable y activable, con ganancia, compresor, limitador, puerta, expansor y ecualizador

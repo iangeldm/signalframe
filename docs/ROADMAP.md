@@ -23,17 +23,17 @@ Reglas para todo lo nuevo:
 
 ## Errores conocidos
 
-- [ ] El selector de codificador muestra «Apple VT H.264 / HEVC» (`EncoderKind::label` en `config.rs`). Debe mostrar el codificador real de Windows (NVENC, Quick Sync, AMF o software).
+- [x] El selector de codificador muestra «Apple VT H.264 / HEVC» (`EncoderKind::label` en `config.rs`). Ahora muestra si usa la GPU o el procesador.
 
 ## Audio
 
 ### Entradas y mezcla
 
-- [ ] Varios micrófonos o entradas de audio, cada uno con su nombre.
-- [ ] Audio por aplicación (juego, Discord, música por separado). La captura por proceso ya existe en `crates/platform/src/capture_win.rs`; falta exponerla como fuente.
+- [x] Varios micrófonos o entradas de audio, cada uno con su nombre.
+- [x] Audio por aplicación (juego, Discord, música por separado).
 - [ ] Monitoreo en auriculares, con salida elegible y modo por pista (solo oír, solo emitir o ambos).
 - [ ] Retardo de sincronía por entrada (cámara frente a micrófono), con un asistente que lo calcule con una palmada.
-- [ ] Balance (paneo), paso a mono e inversión de fase por entrada.
+- [ ] Balance (paneo) por entrada. Mono e inversión de polaridad ya son filtros.
 - [ ] Pistas de audio: elegir qué va al directo, a la grabación y al clip (por ejemplo, música fuera del VOD).
 - [ ] Mezcla distinta por escena (volúmenes y silencios).
 
@@ -41,31 +41,31 @@ Reglas para todo lo nuevo:
 
 Filtros que se añaden, ordenan, activan y desactivan por entrada. Hoy solo hay filtro de graves y compresor fijos.
 
-- [ ] Ganancia.
-- [ ] Supresión de ruido (ligera y con modelo de IA).
-- [ ] Puerta de ruido y expansor.
-- [ ] Compresor con umbral, ratio, ataque, liberación y ganancia de salida.
-- [ ] Limitador.
-- [ ] Ecualizador (de 3 bandas y paramétrico).
-- [ ] De-esser.
+- [x] Ganancia.
+- [x] Supresión de ruido (ligera y con modelo de IA).
+- [x] Puerta de ruido y expansor.
+- [x] Compresor con umbral, ratio, ataque, liberación y ganancia de salida.
+- [x] Limitador.
+- [ ] Ecualizador paramétrico. El de 3 bandas ya está.
+- [x] De-esser.
 - [ ] Reducción de eco (para quien usa altavoces).
-- [ ] Ducking: la música baja sola cuando hablas.
+- [x] Ducking: la música baja sola cuando hablas.
 - [ ] Efectos de voz (tono, reverberación).
 - [ ] Plugins VST3.
-- [ ] Presets de micrófono (voz natural, radio, sala ruidosa) y presets propios.
+- [ ] Presets de micrófono propios. Los tres de serie (voz clara, habitación ruidosa, voz de radio) ya están.
 
 ### Control y avisos
 
 - [ ] Asistente de micrófono: graba unos segundos y propone ganancia y filtros.
 - [ ] Medidor de sonoridad (LUFS) con objetivo recomendado.
-- [ ] Aviso si el micro satura, lleva tiempo en silencio o hablas silenciado.
+- [ ] Aviso si el micro lleva tiempo en silencio. Los de saturación y «hablas silenciado» ya están.
 - [ ] Grabar una prueba de voz y escucharla antes del directo.
 - [ ] Soundboard con atajos globales.
 
 ## Vídeo y salida
 
 - [ ] Resolución de salida distinta de la del lienzo, con filtro de escalado elegible.
-- [ ] Resolución y fps personalizados.
+- [x] Resolución y fps personalizados.
 - [ ] Preset del codificador (rendimiento o calidad), B-frames, look-ahead y ajuste psicovisual.
 - [ ] Modos CQP y VBR además de CBR y ABR.
 - [ ] Codificación AV1.
@@ -78,14 +78,14 @@ Filtros que se añaden, ordenan, activan y desactivan por entrada. Hoy solo hay 
 
 ## Grabación
 
-- [ ] Replay buffer (guardar los últimos N segundos).
+- [x] Replay buffer (guardar los últimos N segundos).
 - [ ] Grabación multipista.
 - [ ] Pausar y reanudar.
 - [ ] Plantilla para el nombre de archivo y carpetas por fecha o juego.
 - [ ] Dividir por duración o tamaño.
 - [ ] Grabar también el lienzo vertical.
 - [ ] Capturas de pantalla del programa con un atajo.
-- [ ] Marcadores durante el directo, con archivo de tiempos para editar.
+- [ ] Archivo de tiempos con los marcadores, para editar. Los marcadores de Twitch ya están.
 
 ## Fuentes
 
@@ -118,8 +118,8 @@ Filtros que se añaden, ordenan, activan y desactivan por entrada. Hoy solo hay 
 
 - [ ] Rotación, voltear y valores numéricos de posición y tamaño.
 - [ ] Alinear y distribuir, guías, cuadrícula y zonas seguras de cada plataforma.
-- [ ] Chroma key y clave de color.
-- [ ] Brillo, contraste, saturación, tono, gamma y LUT.
+- [x] Chroma key y clave de color.
+- [ ] Tono, gamma y LUT. Brillo, contraste y saturación ya están.
 - [ ] Desenfoque, pixelado y nitidez.
 - [ ] Fondo desenfocado o sustituido en la cámara, no solo recortado.
 - [ ] Encuadre automático que sigue la cara.
@@ -130,12 +130,12 @@ Filtros que se añaden, ordenan, activan y desactivan por entrada. Hoy solo hay 
 ## Escenas y transiciones
 
 - [ ] Modo estudio (preparar una escena antes de mostrarla).
-- [ ] Más transiciones: deslizar, zoom y vídeo de transición (stinger).
+- [ ] Más transiciones: zoom y vídeo de transición (stinger). Deslizar ya está.
 - [ ] Transición distinta por escena.
 - [ ] Miniaturas de escenas en una vista múltiple.
-- [ ] Escenas de plantilla: «Empezamos pronto», «Ahora vuelvo», «Fin».
+- [x] Escenas de plantilla: «Empezamos pronto», «Ahora vuelvo», «Fin».
 - [ ] Perfiles y colecciones de escenas, para cambiar de configuración completa.
-- [ ] Cambio automático de escena según la ventana activa.
+- [x] Cambio automático de escena según la ventana activa.
 - [ ] Automatizaciones: «al empezar el directo», «al llegar a cero la cuenta atrás», «a tal hora».
 
 ## Paquetes de escenas (exportar e importar)
@@ -170,7 +170,7 @@ Importar:
 
 OBS ya se puede importar por línea de órdenes (`--import-obs`, con `--dry-run`).
 
-- [ ] Asistente en la interfaz, también en el primer arranque, con el informe de lo que no se pudo traer.
+- [ ] Asistente en el primer arranque. Importar desde Ajustes → General ya se puede.
 - [ ] Elegir perfil y colección, y añadir sin sustituir lo que ya hay.
 - [ ] Traer lo que hoy se omite: grupos, escenas anidadas, listas VLC, captura de audio de aplicación y la mayoría de los filtros.
 - [ ] Volver a importar solo los cambios de escenas, para mantener ambos programas al día.
@@ -178,8 +178,8 @@ OBS ya se puede importar por línea de órdenes (`--import-obs`, con `--dry-run`
 
 ## Interacción en directo
 
-- [ ] Atajos globales de teclado y push-to-talk. Hoy solo los botones extra del ratón funcionan con la app en segundo plano.
-- [ ] Atajos configurables para cualquier acción.
+- [x] Atajos globales de teclado y push-to-talk.
+- [x] Atajos configurables para cualquier acción.
 - [ ] Stream Deck y API WebSocket, compatible con obs-websocket si es viable.
 - [ ] Mando desde el móvil en la red local.
 - [ ] Controles MIDI.
@@ -201,7 +201,7 @@ OBS ya se puede importar por línea de órdenes (`--import-obs`, con `--dry-run`
 ## General
 
 - [ ] Asistente de primer arranque: cuenta, cámara, micrófono, calidad e importación.
-- [ ] Copia de seguridad automática de la configuración y restauración.
+- [ ] Copia de seguridad automática. Guardarla y restaurarla a mano ya se puede (Ajustes → General).
 - [ ] Temas, tamaño de la interfaz y disposición de paneles.
 - [ ] Iniciar con Windows, minimizar a la bandeja y confirmar antes de cerrar en directo.
 - [ ] Más idiomas.
@@ -218,7 +218,7 @@ OBS ya se puede importar por línea de órdenes (`--import-obs`, con `--dry-run`
 - [ ] Script de medición reproducible (`scripts/bench.ps1`) para detectar regresiones.
 - [ ] Revisar el número de hilos (206 en la última medición publicada).
 - [ ] Quitar el fondo: el objetivo era subir menos de 5 puntos de CPU y sube unos 10. Ideas: segmentar un frame de cada dos a 60 fps, entrada en GPU sin pasar por CPU, modelo fp16.
-- [ ] Modo de bajo consumo para jugar: preview apagado y prioridad para el juego.
+- [x] Modo de bajo consumo para jugar: preview a 5 fps con un juego a pantalla completa.
 
 ## Estructura
 
