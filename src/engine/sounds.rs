@@ -243,12 +243,15 @@ mod tests {
         let mut sounds = Sounds::default();
         sounds.play(&sound, false);
         let clip = sounds.cache[&sound.id].clip.clone();
-        for _ in 0..500 {
+        // Con el equipo cargado, abrir el decodificador puede tardar varios segundos.
+        for _ in 0..3_000 {
             if clip.done.load(Ordering::Acquire) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
+        assert!(clip.done.load(Ordering::Acquire), "la lectura no ha terminado");
+        assert!(sounds.take_failed().is_empty(), "no se ha podido leer");
         assert_eq!(clip.samples.lock().len(), 9_600);
         let mut mix = vec![0f32; BLOCK_FRAMES * CHANNELS];
         sounds.mix_into(&mut mix, None);

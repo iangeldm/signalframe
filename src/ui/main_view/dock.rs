@@ -1685,30 +1685,6 @@ pub(super) fn status_bar(main: &Entity<MainView>, cx: &App) -> Div {
             ))
         })
         .child(div().flex_1())
-        .when(m.viewers != Viewers::default(), |el| {
-            let viewers = m.viewers;
-            let count = |platform: Platform, n: u64| {
-                h_flex()
-                    .gap_1()
-                    .child(super::super::platform_logo_sized(platform, 12., muted))
-                    .child(format_count(n))
-            };
-            el.child(
-                h_flex()
-                    .id("viewers")
-                    .gap_2()
-                    .text_color(theme.foreground)
-                    .child(Icon::new(IconName::Eye).xsmall().text_color(muted))
-                    .when_some(viewers.twitch, |el, n| el.child(count(Platform::Twitch, n)))
-                    .when_some(viewers.youtube, |el, n| el.child(count(Platform::YouTube, n)))
-                    .when_some(viewers.kick, |el, n| el.child(count(Platform::Kick, n)))
-                    .tooltip(move |window, cx| {
-                        let total = [viewers.twitch, viewers.youtube, viewers.kick].into_iter().flatten().sum();
-                        Tooltip::new(trf!("Espectadores en directo: {}", "Live viewers: {}", format_count(total)))
-                            .build(window, cx)
-                    }),
-            )
-        })
         .children(s.bitrates.iter().filter(|b| b.current < b.target).map(|b| {
             let canvas = if m.config.vertical.enabled { format!(" ({})", b.canvas.label().to_lowercase()) } else { String::new() };
             item(

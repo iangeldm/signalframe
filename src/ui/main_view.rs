@@ -64,8 +64,9 @@ use dock::*;
 pub use dock::preflight_problems;
 pub use live_tools::combo_name;
 use live_tools::{LiveTools, SceneTemplate};
+pub use dock::format_count;
 #[cfg(test)]
-pub use dock::{HOLD_TO_TOGGLE, format_count};
+pub use dock::HOLD_TO_TOGGLE;
 use preview::*;
 use top_bar::*;
 

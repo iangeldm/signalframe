@@ -102,6 +102,8 @@ pub struct LivePanel {
     search_seq: u64,
     loaded_revision: u64,
     form_error: Option<String>,
+    /// Los que se enseñan junto a cada plataforma.
+    viewers: super::viewers::Shown,
     /// Sugerencia de comando seleccionada y si el usuario cerró la lista (Esc).
     suggestion_ix: usize,
     suggestions_dismissed: bool,
@@ -137,6 +139,14 @@ impl LivePanel {
                 this.view.apply(change, &chat, &names, cx);
             }),
             cx.observe(&kick, |_, _, cx| cx.notify()),
+            // `MainView` avisa de muchas cosas: el chat sólo se repinta si cambian los espectadores.
+            cx.observe(&main, |this: &mut Self, main, cx| {
+                let viewers = main.read(cx).viewers_shown(cx);
+                if viewers != this.viewers {
+                    this.viewers = viewers;
+                    cx.notify();
+                }
+            }),
             cx.subscribe(&search, |this: &mut Self, search, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change) {
                     let query = search.read(cx).value().trim().to_lowercase();
@@ -189,6 +199,7 @@ impl LivePanel {
             search_seq: 0,
             loaded_revision: 0,
             form_error: None,
+            viewers: Vec::new(),
             suggestion_ix: 0,
             suggestions_dismissed: false,
             placeholders_english: crate::i18n::is_english(),
@@ -1075,6 +1086,9 @@ impl Render for LivePanel {
                 .gap_1()
                 .child(super::platform_logo_sized(platform, 16., theme.muted_foreground))
                 .child(div().size(px(6.)).rounded_full().bg(color))
+                .when_some(self.viewers.iter().find(|(p, _)| *p == platform), |el, (_, count)| {
+                    el.child(div().text_xs().text_color(theme.muted_foreground).child(super::viewers::short(*count)))
+                })
         };
         let header = h_flex()
             .flex_none()
@@ -1285,6 +1299,13 @@ mod tests {
         cx.simulate_click(clear.center(), Modifiers::default());
         assert_eq!(panel.read_with(&cx, |p, _| p.view.len()), 5);
         assert!(cx.debug_bounds("chat-filter-clear").is_none());
+
+        // Sus espectadores salen en la barra superior y junto a su logo, y un cambio repinta el panel.
+        assert!(cx.debug_bounds("viewers").is_none(), "sin datos no se enseña nada");
+        main.update(&mut cx, |m, cx| m.set_viewers(Platform::Kick, Some(1234), cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("viewers").is_some());
+        assert_eq!(panel.read_with(&cx, |p, _| p.viewers.clone()), [(Platform::Kick, Some(1234))]);
 
         // Quitar el canal quita sus mensajes.
         kick.update(&mut cx, |k, cx| k.read_channel("", cx));

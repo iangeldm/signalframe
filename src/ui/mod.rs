@@ -18,6 +18,7 @@ mod chat;
 mod live_panel;
 mod twitch;
 mod update;
+mod viewers;
 mod youtube;
 #[cfg(test)]
 mod mouse_tests;

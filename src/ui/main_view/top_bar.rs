@@ -143,6 +143,7 @@ impl Render for TopBar {
                     .gap_2()
                     .pr_2()
                     .children(super::super::update::button(&m.updater, cx))
+                    .children(super::super::viewers::summary(m.viewers_shown(cx), cx))
                     .when(stats.streaming, |el| {
                         el.child(badge(trf!("EN VIVO  {}", "LIVE  {}", format_clock(stats.stream_secs)), palette::live()))
                     })
