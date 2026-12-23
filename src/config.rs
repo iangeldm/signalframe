@@ -508,16 +508,20 @@ pub enum TransitionKind {
     Fade,
     /// La escena saliente se funde a negro y la entrante aparece desde negro.
     FadeToBlack,
+    /// La escena entrante empuja a la saliente hacia la izquierda.
+    Slide,
 }
 
 impl TransitionKind {
-    pub const ALL: [TransitionKind; 3] = [TransitionKind::Cut, TransitionKind::Fade, TransitionKind::FadeToBlack];
+    pub const ALL: [TransitionKind; 4] =
+        [TransitionKind::Cut, TransitionKind::Fade, TransitionKind::FadeToBlack, TransitionKind::Slide];
 
     pub fn label(self) -> &'static str {
         match self {
             TransitionKind::Cut => tr("Corte", "Cut"),
             TransitionKind::Fade => tr("Fundido", "Fade"),
             TransitionKind::FadeToBlack => tr("Fundido a negro", "Fade to black"),
+            TransitionKind::Slide => tr("Deslizar", "Slide"),
         }
     }
 }
@@ -1032,6 +1036,33 @@ pub struct Effects {
     pub border_width: f32,
     pub border_rgb: u32,
     pub shadow: bool,
+    /// Croma: el color que se vuelve transparente.
+    pub chroma: Option<ChromaKey>,
+    /// Corrección de color. −1 a 1; 0 no cambia nada.
+    pub brightness: f32,
+    pub contrast: f32,
+    pub saturation: f32,
+    /// Espejo horizontal (la cámara, como en un espejo).
+    pub mirror: bool,
+}
+
+/// Croma de una fuente (0 a 1 cada ajuste).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChromaKey {
+    pub rgb: u32,
+    /// Cuánto puede alejarse un color del de croma y seguir siendo fondo.
+    pub similarity: f32,
+    /// Anchura del borde entre fondo y figura.
+    pub smoothness: f32,
+    /// Quita el reflejo del color de croma en la figura.
+    pub spill: f32,
+}
+
+impl Default for ChromaKey {
+    fn default() -> Self {
+        Self { rgb: 0x00B140, similarity: 0.4, smoothness: 0.08, spill: 0.1 }
+    }
 }
 
 impl Default for Effects {
@@ -1044,6 +1075,11 @@ impl Default for Effects {
             border_width: 0.0,
             border_rgb: 0xFFFFFF,
             shadow: false,
+            chroma: None,
+            brightness: 0.0,
+            contrast: 0.0,
+            saturation: 0.0,
+            mirror: false,
         }
     }
 }
@@ -2080,6 +2116,16 @@ impl Config {
                 }
                 source.effects.radius = finite_clamp(source.effects.radius, effects.radius, 0.0, 8192.0);
                 source.effects.border_width = finite_clamp(source.effects.border_width, effects.border_width, 0.0, 512.0);
+                let fx = &mut source.effects;
+                for value in [&mut fx.brightness, &mut fx.contrast, &mut fx.saturation] {
+                    *value = finite_clamp(*value, 0.0, -1.0, 1.0);
+                }
+                if let Some(key) = &mut fx.chroma {
+                    let default = ChromaKey::default();
+                    key.similarity = finite_clamp(key.similarity, default.similarity, 0.0, 1.0);
+                    key.smoothness = finite_clamp(key.smoothness, default.smoothness, 0.0, 1.0);
+                    key.spill = finite_clamp(key.spill, default.spill, 0.0, 1.0);
+                }
                 match &mut source.kind {
                     SourceKind::Text { size, .. } => *size = finite_clamp(*size, 48.0, 4.0, 2000.0),
                     SourceKind::Chat(style) => style.size = finite_clamp(style.size, ChatOverlayStyle::SIZE, 8.0, 500.0),

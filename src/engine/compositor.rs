@@ -52,6 +52,9 @@ struct Uniforms {
     quad: [f32; 4],
     border: [f32; 4],
     fx: [i32; 4],
+    key: [f32; 4],
+    grade: [f32; 4],
+    mods: [i32; 4],
 }
 
 impl Uniforms {
@@ -69,7 +72,7 @@ impl Uniforms {
     /// máscara ni sombra, sustituye cada píxel. Un BGRA puede ser transparente.
     fn hides_what_is_below(&self) -> bool {
         let [x0, y0, x1, y1] = self.rect;
-        self.modes[0] == 2 && self.decode[3] >= 1.0 && self.fx[..3] == [0; 3]
+        self.modes[0] == 2 && self.decode[3] >= 1.0 && self.fx[..3] == [0; 3] && self.mods[2] == 0
             && x0 <= -1.0 && y0 >= 1.0 && x1 >= 1.0 && y1 <= -1.0
     }
 }
@@ -132,7 +135,48 @@ struct LayerFx {
     shadow: Option<(f32, f32)>,
     /// Coordenadas verticales locales (0..1) del borde transparente y el opaco.
     fade: Option<(f32, f32)>,
+    grade: Grade,
 }
+
+/// Espejo, croma y corrección de color de una fuente. Se calculan en el mismo
+/// shader que dibuja la capa: no añaden ninguna pasada.
+#[derive(Clone, Copy, Default)]
+struct Grade {
+    mirror: bool,
+    /// Brillo, contraste y saturación (−1 a 1).
+    color: [f32; 3],
+    chroma: Option<crate::config::ChromaKey>,
+}
+
+impl Grade {
+    fn of(effects: &crate::config::Effects) -> Self {
+        Self {
+            mirror: effects.mirror,
+            color: [effects.brightness, effects.contrast, effects.saturation],
+            chroma: effects.chroma,
+        }
+    }
+
+    fn apply(&self, uniforms: &mut Uniforms) {
+        uniforms.mods[0] = i32::from(self.mirror);
+        if self.color != [0.0; 3] {
+            let [brightness, contrast, saturation] = self.color;
+            // El contraste positivo crece más deprisa: de 0 a 4 veces.
+            let contrast = if contrast < 0.0 { 1.0 + contrast } else { 1.0 + contrast * 3.0 };
+            uniforms.mods[1] = 1;
+            uniforms.grade = [brightness * 0.5, contrast, 1.0 + saturation, 0.0];
+        }
+        if let Some(key) = self.chroma {
+            let [r, g, b] = platform::draw::rgb_components(key.rgb).map(|c| c as f32);
+            // El color, sin su luminosidad: las sombras del fondo son el mismo verde.
+            let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            uniforms.mods[2] = 1;
+            uniforms.key = [(b - luma) / 1.8556, (r - luma) / 1.5748, key.similarity * 0.5, key.smoothness.max(0.001) * 0.5];
+            uniforms.grade[3] = key.spill.max(0.001) * 0.5;
+        }
+    }
+}
+
 /// Una capa ya resuelta: contenido + rectángulo de destino en coordenadas de lienzo.
 #[derive(Clone)]
 pub struct Layer {
@@ -153,6 +197,11 @@ impl Layer {
     /// `content` entero en un rectángulo del lienzo, sin efectos.
     fn at(content: LayerContent, x: f32, y: f32, w: f32, h: f32, opacity: f32) -> Self {
         Self { content, x, y, w, h, opacity, region: FULL_REGION, fx: LayerFx::default() }
+    }
+
+    /// Desplaza la capa en horizontal (px de lienzo).
+    pub fn shift(&mut self, dx: f32) {
+        self.x += dx;
     }
 }
 
@@ -641,7 +690,8 @@ impl Compositor {
             // El círculo es de verdad un círculo, centrado en la imagen (no una cápsula).
             let (shape_w, shape_h) = if effects.mask == Mask::Circle { (w.min(h), w.min(h)) } else { (w, h) };
             let shape = Shape { w: shape_w, h: shape_h, radius, border, border_rgb: effects.border_rgb };
-            if effects.shadow {
+            // Con croma no hay silueta de la que sacar la sombra: saldría la de la caja.
+            if effects.shadow && effects.chroma.is_none() {
                 let blur = (w.min(h) * 0.05).clamp(6.0, 48.0);
                 let dy = blur * 0.45;
                 // La silueta de la persona proyecta su sombra en el mismo rectángulo;
@@ -659,7 +709,7 @@ impl Compositor {
                     h: sh,
                     opacity: source.opacity,
                     region,
-                    fx: LayerFx { person: person.clone(), shape: Some(shape), shadow: Some((blur, 0.5)), fade: None },
+                    fx: LayerFx { person: person.clone(), shape: Some(shape), shadow: Some((blur, 0.5)), fade: None, grade: Grade::default() },
                 });
             }
             let shaped = effects.mask != Mask::None || border > 0.0;
@@ -671,7 +721,7 @@ impl Compositor {
                 h,
                 opacity: source.opacity,
                 region,
-                fx: LayerFx { person, shape: shaped.then_some(shape), shadow: None, fade: None },
+                fx: LayerFx { person, shape: shaped.then_some(shape), shadow: None, fade: None, grade: Grade::of(effects) },
             });
         }
         // Con la animación acabada, esto ya es su estado final.
@@ -1081,7 +1131,11 @@ impl Compositor {
                 quad: [layer.w * k, layer.h * k, 0.0, 0.0],
                 border: [0.0; 4],
                 fx: [0, 0, 0, i32::from(layer.region != FULL_REGION)],
+                key: [0.0; 4],
+                grade: [0.0, 1.0, 1.0, 1.0],
+                mods: [0; 4],
             };
+            layer.fx.grade.apply(&mut uniforms);
             if let Some(shape) = layer.fx.shape {
                 uniforms.fx[0] = layer.fx.shadow.is_none() as i32;
                 uniforms.shape = [shape.w * k, shape.h * k, shape.radius * k, shape.border * k];

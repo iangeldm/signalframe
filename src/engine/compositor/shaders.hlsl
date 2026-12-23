@@ -12,6 +12,9 @@ cbuffer Uniforms : register(b0) {
     float4 quad;   // quad en px de destino: ancho, alto; sombra: desenfoque (px), opacidad
     float4 border; // color del borde (rgb)
     int4 fx;       // x: forma (1) o fundido vertical (2), y: máscara de persona (textura 2), z: capa de sombra; w: hay recorte de UV
+    float4 key;    // croma: Cb y Cr del color, similitud, anchura del borde
+    float4 grade;  // brillo, contraste, saturación; croma: alcance del reflejo que se quita
+    int4 mods;     // x: espejo, y: corrección de color, z: croma
 };
 
 Texture2D<float4> tex0 : register(t0);
@@ -33,7 +36,8 @@ VertexOut layer_vertex(uint vid : SV_VertexID) {
     float2 p = unit[vid];
     VertexOut o;
     o.position = float4(lerp(rect.x, rect.z, p.x), lerp(rect.y, rect.w, p.y), 0.0, 1.0);
-    o.uv = lerp(region.xy, region.zw, p);
+    float2 q = float2(mods.x == 1 ? 1.0 - p.x : p.x, p.y);
+    o.uv = lerp(region.xy, region.zw, q);
     o.local = p;
     return o;
 }
@@ -199,6 +203,25 @@ float4 layer_fragment(VertexOut i) : SV_Target {
         }
         rgb = saturate(v) * opacity;
         alpha = opacity;
+    }
+
+    // Croma y corrección de color, sobre el color sin premultiplicar.
+    if ((mods.y | mods.z) != 0 && alpha > 0.0001) {
+        const float3 k709 = float3(0.2126, 0.7152, 0.0722);
+        float3 c = rgb / alpha;
+        if (mods.z == 1) {
+            float luma = dot(k709, c);
+            float2 chroma = float2((c.b - luma) / 1.8556, (c.r - luma) / 1.5748);
+            float past = distance(chroma, key.xy) - key.z;
+            alpha *= smoothstep(0.0, key.w, past);
+            // Cerca del color de croma se apaga: sin halo verde en el pelo.
+            c = lerp(luma.xxx, c, smoothstep(0.0, grade.w, past));
+        }
+        if (mods.y == 1) {
+            c = (c - 0.5) * grade.y + 0.5 + grade.x;
+            c = lerp(dot(k709, c).xxx, c, grade.z);
+        }
+        rgb = saturate(c) * alpha;
     }
 
     // Quitar el fondo: la máscara deja sólo a la persona.

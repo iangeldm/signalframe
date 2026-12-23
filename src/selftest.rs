@@ -49,6 +49,15 @@ pub fn run(args: &[String]) -> i32 {
     scene.sources.push(Source::new("Fondo", SourceKind::Color { rgb: 0x1E3A8A }, canvas));
     let mut bar = Source::new("Barra", SourceKind::Color { rgb: 0xFF0000 }, canvas);
     (bar.x, bar.y, bar.w, bar.h) = (0.0, 0.0, 200.0, 200.0);
+    // --effects: el verde de croma desaparece y lo demás sale en gris.
+    if flag(args, "--effects") {
+        let mut screen = Source::new("Croma", SourceKind::Color { rgb: 0x00B140 }, canvas);
+        (screen.x, screen.y, screen.w, screen.h) = (400.0, 0.0, 200.0, 200.0);
+        screen.effects.chroma = Some(Default::default());
+        scene.sources.push(screen);
+        bar.effects.saturation = -1.0;
+        bar.effects.mirror = true;
+    }
     scene.sources.push(bar);
     let text = SourceKind::Text { text: "SignalFrame selftest".into(), size: 96.0, rgb: 0xFFFFFF };
     scene.sources.push(Source::new("Texto", text, canvas));

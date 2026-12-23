@@ -402,6 +402,30 @@ struct EffectsFields {
     radius: Entity<InputState>,
     border_width: Entity<InputState>,
     border_color: Entity<InputState>,
+    chroma_color: Entity<InputState>,
+    /// Brillo, contraste y saturación; similitud, suavizado y reflejo del croma.
+    sliders: [Entity<SliderState>; 6],
+}
+
+/// Valor de cada deslizador de `EffectsFields` y su mínimo.
+fn effect_values(fx: &Effects) -> [(f32, f32); 6] {
+    let key = fx.chroma.unwrap_or_default();
+    [
+        (fx.brightness, -1.), (fx.contrast, -1.), (fx.saturation, -1.),
+        (key.similarity, 0.), (key.smoothness, 0.), (key.spill, 0.),
+    ]
+}
+
+fn set_effect_value(fx: &mut Effects, ix: usize, value: f32) {
+    match (ix, &mut fx.chroma) {
+        (0, _) => fx.brightness = value,
+        (1, _) => fx.contrast = value,
+        (2, _) => fx.saturation = value,
+        (3, Some(key)) => key.similarity = value,
+        (4, Some(key)) => key.smoothness = value,
+        (5, Some(key)) => key.spill = value,
+        _ => {}
+    }
 }
 
 /// Campos de la fuente «Chat» (el resto son menús e interruptores).
@@ -556,6 +580,18 @@ impl SourceEditor {
             }));
             slider
         });
+        let mut fx_ix = 0;
+        let fx_sliders = effect_values(&source.effects).map(|(value, min)| {
+            let ix = fx_ix;
+            fx_ix += 1;
+            let slider = cx.new(|_| SliderState::new().min(min).max(1.).step(0.01).default_value(value));
+            subs.push(cx.subscribe(&slider, move |this: &mut Self, _, ev: &SliderEvent, cx| {
+                let (SliderEvent::Change(v) | SliderEvent::Release(v)) = ev;
+                let value = v.start();
+                this.update_effects(|fx| set_effect_value(fx, ix, value), cx);
+            }));
+            slider
+        });
         let mut field = |value: String, placeholder: &'static str, cx: &mut Context<Self>| {
             let state = cx.new(|cx| InputState::new(window, cx).default_value(value).placeholder(placeholder));
             subs.push(cx.subscribe_in(&state, window, |this: &mut Self, _, ev: &InputEvent, window, cx| {
@@ -574,6 +610,8 @@ impl SourceEditor {
                 radius: field(format!("{:.0}", fx.radius), "32", cx),
                 border_width: field(format!("{:.0}", fx.border_width), "0", cx),
                 border_color: field(format!("#{:06X}", fx.border_rgb), "#RRGGBB", cx),
+                chroma_color: field(format!("#{:06X}", fx.chroma.unwrap_or_default().rgb), "#RRGGBB", cx),
+                sliders: fx_sliders,
             }
         });
         match &source.kind {
@@ -742,7 +780,8 @@ impl SourceEditor {
         });
         let opacity = self.opacity.read(cx).value().start();
         let effect_fields = self.effects.as_ref().map(|f| {
-            (number(&f.radius, cx), number(&f.border_width, cx), parse_hex_color(&read(&f.border_color, cx)))
+            let colors = [&f.border_color, &f.chroma_color].map(|s| parse_hex_color(&read(s, cx)));
+            (number(&f.radius, cx), number(&f.border_width, cx), colors)
         });
         let countdown = self.countdown.as_ref().map(|f| CountdownInput {
             duration: parse_duration(f.duration.each_ref().map(|s| read(s, cx))),
@@ -813,7 +852,10 @@ impl SourceEditor {
                         source.h = v;
                     }
                     source.opacity = opacity.clamp(0., 1.);
-                    if let Some((radius, border, border_rgb)) = effect_fields {
+                    if let Some((radius, border, [border_rgb, chroma_rgb])) = effect_fields {
+                        if let (Some(key), Some(rgb)) = (&mut source.effects.chroma, chroma_rgb) {
+                            key.rgb = rgb;
+                        }
                         let fx = &mut source.effects;
                         if let Some(v) = radius.filter(|v| (0.0..=2000.0).contains(v)) {
                             fx.radius = v;
@@ -1258,6 +1300,55 @@ impl SourceEditor {
                 app,
             ),
         ];
+        let slider = |ix: usize, label: &'static str| {
+            let value = effect_values(fx)[ix].0;
+            h_flex()
+                .gap_2()
+                .text_xs()
+                .child(div().w(px(76.)).flex_none().text_color(app.theme().muted_foreground).child(label))
+                .child(div().flex_1().child(Slider::new(&fields.sliders[ix])))
+                .child(div().w(px(36.)).flex_none().text_right().child(format!("{:.0}", value * 100.)))
+        };
+        rows.push(row(
+            "Color",
+            v_flex()
+                .gap_1()
+                .child(slider(0, tr("Brillo", "Brightness")))
+                .child(slider(1, tr("Contraste", "Contrast")))
+                .child(slider(2, tr("Saturación", "Saturation")))
+                .child(
+                    flag("fx-mirror", fx.mirror, cx, |this, on, _, cx| this.update_effects(|fx| fx.mirror = on, cx))
+                        .label(tr("Espejo", "Mirror")),
+                ),
+            app,
+        ));
+        rows.push(row(
+            tr("Croma", "Chroma key"),
+            v_flex()
+                .gap_1()
+                .child(
+                    flag("fx-chroma", fx.chroma.is_some(), cx, |this, on, window, cx| {
+                        this.update_effects(|fx| fx.chroma = on.then(Default::default), cx);
+                        // El color y los deslizadores vuelven a los de serie.
+                        if let Some(fields) = &this.effects {
+                            let key = crate::config::ChromaKey::default();
+                            let (color, sliders) = (fields.chroma_color.clone(), fields.sliders.clone());
+                            color.update(cx, |s, cx| s.set_value(format!("#{:06X}", key.rgb), window, cx));
+                            for (slider, value) in sliders[3..].iter().zip([key.similarity, key.smoothness, key.spill]) {
+                                slider.update(cx, |s, cx| s.set_value(value, window, cx));
+                            }
+                        }
+                    })
+                    .label(tr("Quitar un color (tela verde)", "Remove a color (green screen)")),
+                )
+                .when(fx.chroma.is_some(), |el| {
+                    el.child(color_input(&fields.chroma_color, app))
+                        .child(slider(3, tr("Similitud", "Similarity")))
+                        .child(slider(4, tr("Suavizado", "Smoothness")))
+                        .child(slider(5, tr("Reflejo", "Spill")))
+                }),
+            app,
+        ));
         if kind.supports_background_removal() {
             rows.push(row(
                 tr("Fondo", "Background"),

@@ -1811,6 +1811,22 @@ fn submit_scene(
             let (shown, opacity) = if t < 0.5 { (from, 1.0 - ease(t * 2.0)) } else { (scene, ease(t * 2.0 - 1.0)) };
             (shown.layers(comp, now_ms), None, opacity)
         }
+        TransitionKind::Slide => {
+            // Las dos escenas en una sola pasada: más barato que un fundido.
+            let width = scene.size.0 as f32;
+            let t = ease(t);
+            let mut layers = from.layers(comp, now_ms);
+            comp.take_twitch_layers();
+            layers.iter_mut().for_each(|layer| layer.shift(-width * t));
+            let mut incoming = scene.layers(comp, now_ms);
+            incoming.iter_mut().for_each(|layer| layer.shift(width * (1.0 - t)));
+            layers.append(&mut incoming);
+            on_top_in_preview(comp, target, &mut layers);
+            let pending = comp
+                .submit_frame(&layers, target, preview_size)
+                .or_else(|| preview_size.and_then(|_| comp.submit_frame(&layers, target, None)))?;
+            return Some((pending, Some(layers)));
+        }
         TransitionKind::Fade | TransitionKind::Cut => {
             (from.layers(comp, now_ms), Some(scene.layers(comp, now_ms)), ease(t))
         }
