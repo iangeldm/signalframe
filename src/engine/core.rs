@@ -154,7 +154,30 @@ impl Pipeline {
     /// Abre el codificador de `cfg` volcando en un reparto nuevo, que ya lleva
     /// los metadatos del flujo. Abrirlo y precalentarlo tarda: se hace fuera de
     /// `session.lock()` para no bloquear las estadísticas de la interfaz.
+    ///
+    /// El codificador por hardware depende de la GPU (y NVIDIA limita las sesiones a
+    /// la vez). Si falta el pedido se usa el siguiente que haya, HEVC → H.264 →
+    /// software, en vez de quedarse sin emitir o sin grabar.
     fn open(cfg: &VideoEncoderConfig, audio_kbps: u32, governed: bool) -> Result<Self> {
+        let error = match Self::open_exact(cfg, audio_kbps, governed) {
+            Err(error) => error,
+            opened => return opened,
+        };
+        let next = match cfg.kind {
+            EncoderKind::HevcHardware => EncoderKind::H264Hardware,
+            EncoderKind::H264Hardware => EncoderKind::H264Software,
+            EncoderKind::H264Software => return Err(error),
+        };
+        log::warn!("{error:#}; se usa {}", next.label());
+        let mut pipeline = Self::open(&VideoEncoderConfig { kind: next, ..cfg.clone() }, audio_kbps, governed)?;
+        if next == EncoderKind::H264Software {
+            // Para el diagnóstico sigue siendo el de hardware, que va por CPU sin pedirlo.
+            pipeline.kind = EncoderKind::H264Hardware;
+        }
+        Ok(pipeline)
+    }
+
+    fn open_exact(cfg: &VideoEncoderConfig, audio_kbps: u32, governed: bool) -> Result<Self> {
         let info = SessionInfo {
             width: cfg.width,
             height: cfg.height,

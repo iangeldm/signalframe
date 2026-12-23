@@ -1,6 +1,8 @@
 //! Implementación de la captura en Windows (ver `capture`).
 
-use crate::capture::{Device, Permission, SampleHandler, StreamOptions, StreamTarget, USER_STOPPED, Window};
+use crate::capture::{
+    Device, Permission, SampleHandler, StreamOptions, StreamTarget, USER_STOPPED, VideoFormat, VideoFormats, Window,
+};
 use crate::media::{HostClock, SampleBuffer, MediaTime};
 use crate::buffer::{BufferPool, ColorMatrix, PixelBuffer, PIXEL_BGRA, PIXEL_NV12_VIDEO};
 use crate::gfx::Device as GpuDevice;
@@ -60,10 +62,8 @@ pub(crate) fn windows() -> Vec<Window> {
             if cloaked != 0 {
                 return true.into();
             }
-            let len = GetWindowTextLengthW(hwnd);
-            if len <= 0 {
-                return true.into();
-            }
+            // Las hay sin título (el cliente de League of Legends, otras apps CEF).
+            let len = GetWindowTextLengthW(hwnd).max(0);
             let mut title = vec![0u16; len as usize + 1];
             GetWindowTextW(hwnd, &mut title);
             let mut rect = RECT::default();
@@ -806,6 +806,104 @@ impl Session {
 
 const FIRST_VIDEO_STREAM: u32 = 0xFFFF_FFFC;
 
+/// Suelta la cámara por cualquier salida: si no, la siguiente apertura la
+/// encontraría ocupada.
+struct OpenCamera(IMFMediaSource);
+
+impl Drop for OpenCamera {
+    fn drop(&mut self) {
+        // SAFETY: fuente válida; cerrarla dos veces sólo devuelve un error.
+        let _ = unsafe { self.0.Shutdown() };
+    }
+}
+
+/// Formatos de cada cámara por su id. Leerlos obliga a activar el dispositivo: se
+/// hace una vez y, si la captura la abre, los publica ella (con el activo).
+static FORMATS: Mutex<std::collections::BTreeMap<String, VideoFormats>> = Mutex::new(std::collections::BTreeMap::new());
+
+/// Nombre del formato de píxel de un tipo de Media Foundation: los cuatro
+/// caracteres de su FOURCC (o el de los RGB, que usan un número de D3DFORMAT).
+fn subtype_name(subtype: windows::core::GUID) -> String {
+    match subtype.data1 {
+        20 => "RGB24".into(),
+        21 | 22 => "RGB32".into(),
+        code => {
+            let text: String =
+                code.to_le_bytes().iter().map(|&b| if b.is_ascii_graphic() || b == b' ' { b as char } else { '?' }).collect();
+            text.trim_end().to_string()
+        }
+    }
+}
+
+fn ratio((num, den): (u32, u32)) -> f64 {
+    if den > 0 { f64::from(num) / f64::from(den) } else { 0.0 }
+}
+
+/// Ancho, alto, fps y formato de píxel de un tipo de vídeo.
+fn describe_type(kind: &IMFMediaType) -> Option<(u32, u32, f64, String)> {
+    // SAFETY: tipo de Media Foundation válido; sólo se leen sus atributos.
+    unsafe {
+        let (width, height) = unpack(kind.GetUINT64(&MF_MT_FRAME_SIZE).ok()?);
+        let fps = ratio(unpack(kind.GetUINT64(&MF_MT_FRAME_RATE).unwrap_or(0)));
+        let pixel = kind.GetGUID(&MF_MT_SUBTYPE).map(subtype_name).unwrap_or_default();
+        (width > 0 && height > 0).then_some((width, height, fps, pixel))
+    }
+}
+
+/// Formatos nativos que ofrece un lector ya abierto.
+fn native_formats(reader: &IMFSourceReader) -> Vec<VideoFormat> {
+    (0..)
+        // SAFETY: lector válido; el índice que se pasa del final devuelve error.
+        .map_while(|i| unsafe { reader.GetNativeMediaType(FIRST_VIDEO_STREAM, i) }.ok())
+        .filter_map(|kind| describe_type(&kind))
+        .map(|(width, height, fps, pixel_format)| VideoFormat { width, height, pixel_format, rates: vec![(fps, fps)] })
+        .collect()
+}
+
+/// Formatos que ofrece una cámara conectada (la predeterminada sin `id`).
+pub(crate) fn video_formats(id: Option<&str>) -> VideoFormats {
+    let list = cameras();
+    let camera = match id {
+        Some(id) => list.into_iter().find(|c| c.device.id == id),
+        None => list.into_iter().next(),
+    };
+    let Some(camera) = camera else { return VideoFormats::default() };
+    let known = FORMATS.lock().get(&camera.device.id).cloned();
+    if let Some(known) = known {
+        return known;
+    }
+    // SAFETY: fuente creada, consultada y cerrada en este hilo.
+    let formats = unsafe {
+        let Ok(source) = camera.activate.ActivateObject::<IMFMediaSource>() else { return VideoFormats::default() };
+        let formats = MFCreateSourceReaderFromMediaSource(&source, None).map(|reader| native_formats(&reader)).unwrap_or_default();
+        let _ = source.Shutdown();
+        VideoFormats { formats, active: None }
+    };
+    if !formats.formats.is_empty() {
+        // La captura pudo publicarlos entretanto, con el formato activo.
+        FORMATS.lock().entry(camera.device.id).or_insert_with(|| formats.clone());
+    }
+    formats
+}
+
+/// Anota el formato en uso de una cámara mientras vive.
+struct ActiveFormat(String);
+
+impl ActiveFormat {
+    fn publish(id: &str, formats: Vec<VideoFormat>, active: Option<(u32, u32, Option<f64>)>) -> Self {
+        FORMATS.lock().insert(id.to_string(), VideoFormats { formats, active });
+        Self(id.to_string())
+    }
+}
+
+impl Drop for ActiveFormat {
+    fn drop(&mut self) {
+        if let Some(formats) = FORMATS.lock().get_mut(&self.0) {
+            formats.active = None;
+        }
+    }
+}
+
 fn unpack(value: u64) -> (u32, u32) {
     ((value >> 32) as u32, value as u32)
 }
@@ -817,6 +915,11 @@ fn camera_loop(id: &str, canvas: Option<(u32, u32)>, _format: u32, handler: Arc<
     // búferes se bloquean y desbloquean en pareja.
     unsafe {
         let source: IMFMediaSource = camera.activate.ActivateObject().map_err(|e| e.to_string())?;
+        let open = OpenCamera(source.clone());
+        // Abrirla puede tardar segundos: quizá ya no haga falta.
+        if stop.load(Ordering::Acquire) {
+            return Ok(());
+        }
         let mut attrs = None;
         MFCreateAttributes(&mut attrs, 2).map_err(|e| e.to_string())?;
         let attrs = attrs.ok_or("atributos")?;
@@ -853,6 +956,8 @@ fn camera_loop(id: &str, canvas: Option<(u32, u32)>, _format: u32, handler: Arc<
         if let Some((_, native)) = &best {
             let _ = reader.SetCurrentMediaType(FIRST_VIDEO_STREAM, None, native);
         }
+        let in_use = best.as_ref().and_then(|(_, native)| describe_type(native)).map(|(w, h, fps, _)| (w, h, (fps > 0.0).then_some(fps)));
+        let _active = ActiveFormat::publish(id, native_formats(&reader), in_use);
         let out = MFCreateMediaType().map_err(|e| e.to_string())?;
         out.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(|e| e.to_string())?;
         out.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12).map_err(|e| e.to_string())?;
@@ -907,7 +1012,7 @@ fn camera_loop(id: &str, canvas: Option<(u32, u32)>, _format: u32, handler: Arc<
             let sample = SampleBuffer::image(frame, pts, MediaTime::INVALID);
             crate::from_system(|| handler.video(&sample, Some(&clock)));
         }
-        let _ = source.Shutdown();
+        drop(open);
     }
     Ok(())
 }

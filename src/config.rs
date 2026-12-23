@@ -33,11 +33,12 @@ pub enum Platform {
     TikTok,
     X,
     Facebook,
+    LinkedIn,
     Custom,
 }
 
 impl Platform {
-    pub const ALL: [Platform; 8] = [
+    pub const ALL: [Platform; 9] = [
         Platform::YouTube,
         Platform::Twitch,
         Platform::Kick,
@@ -45,6 +46,7 @@ impl Platform {
         Platform::TikTok,
         Platform::X,
         Platform::Facebook,
+        Platform::LinkedIn,
         Platform::Custom,
     ];
 
@@ -57,6 +59,7 @@ impl Platform {
             Platform::TikTok => "TikTok",
             Platform::X => "X",
             Platform::Facebook => "Facebook",
+            Platform::LinkedIn => "LinkedIn",
             Platform::Custom => tr("RTMP personalizado", "Custom RTMP"),
         }
     }
@@ -72,6 +75,8 @@ impl Platform {
             Platform::X => "rtmps://va.pscp.tv:443/x",
             // Sólo acepta RTMPS: por RTMP sin cifrar rechaza la conexión.
             Platform::Facebook => "rtmps://live-api-s.facebook.com:443/rtmp",
+            // Cada evento tiene su propio servidor.
+            Platform::LinkedIn => "",
             Platform::Custom => "",
         }
     }
@@ -103,6 +108,10 @@ impl Platform {
                 "Live Producer → Software de streaming → Clave de transmisión",
                 "Live Producer → Streaming software → Stream key",
             ),
+            Platform::LinkedIn => tr(
+                "LinkedIn → Eventos → tu evento → Media Studio → URL de ingesta y clave (cambian con cada evento)",
+                "LinkedIn → Events → your event → Media Studio → Ingest URL and stream key (they change with each event)",
+            ),
             Platform::Custom => tr("Cualquier servidor RTMP o RTMPS", "Any RTMP or RTMPS server"),
         }
     }
@@ -120,6 +129,7 @@ impl Platform {
             Platform::TikTok => Some("https://livecenter.tiktok.com/producer"),
             Platform::X => Some("https://x.com/i/live-studio"),
             Platform::Facebook => Some("https://www.facebook.com/live/producer"),
+            Platform::LinkedIn => Some("https://www.linkedin.com/events-admin/?ownerType=member"),
             Platform::Custom => None,
         }
     }
@@ -135,6 +145,7 @@ impl Platform {
             Platform::X => 12_000,
             // Lo que recomienda Facebook para 1080p a 60 fps.
             Platform::Facebook => 9_000,
+            Platform::LinkedIn => 6_000,
             Platform::Custom => u32::MAX,
         }
     }
@@ -150,6 +161,16 @@ impl Platform {
 
     pub fn supports_hevc(self) -> bool {
         matches!(self, Platform::YouTube | Platform::Custom)
+    }
+
+    /// Formato que admite la plataforma, si este vídeo se sale de él (`None`:
+    /// lo acepta). LinkedIn puede rechazar la señal que no lo cumple.
+    pub fn video_limits_exceeded(self, (width, height): (u32, u32), fps: u32) -> Option<&'static str> {
+        let fits = match self {
+            Platform::LinkedIn => width * 9 == height * 16 && height <= 1080 && fps <= 30,
+            _ => true,
+        };
+        (!fits).then(|| tr("16:9, hasta 1080p y 30 fps", "16:9, up to 1080p and 30 fps"))
     }
 
     /// Plataformas pensadas para vídeo vertical.
@@ -277,7 +298,7 @@ impl Destination {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EncoderKind {
-    /// H.264 por hardware (Media Foundation, Apple Silicon / Intel QSV).
+    /// H.264 por hardware (Media Foundation: NVENC, AMF o Quick Sync).
     H264Hardware,
     /// H.264 por software (Media Foundation, sin aceleración).
     H264Software,
@@ -291,9 +312,9 @@ impl EncoderKind {
 
     pub fn label(self) -> &'static str {
         match self {
-            EncoderKind::H264Hardware => "Apple VT H.264 (hardware)",
-            EncoderKind::H264Software => "Apple VT H.264 (software)",
-            EncoderKind::HevcHardware => "Apple VT HEVC (hardware, Enhanced RTMP)",
+            EncoderKind::H264Hardware => "H.264 (GPU: NVENC / AMF / Quick Sync)",
+            EncoderKind::H264Software => tr("H.264 (procesador)", "H.264 (CPU)"),
+            EncoderKind::HevcHardware => "HEVC (GPU, Enhanced RTMP)",
         }
     }
 
@@ -1015,7 +1036,6 @@ impl Effects {
     pub fn is_default(&self) -> bool {
         *self == Effects::default()
     }
-
 }
 
 /// Posición, tamaño, recorte y visibilidad de una fuente en un lienzo.

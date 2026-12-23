@@ -116,7 +116,7 @@ fn post_body(key: &str, canvases: &[CanvasInfo]) -> serde_json::Value {
         "client": {
             "name": "signalframe",
             "version": env!("CARGO_PKG_VERSION"),
-            "supported_codecs": ["h264", "h265"],
+            "supported_codecs": if super::video_encoder::hevc_available() { &["h264", "h265"][..] } else { &["h264"] },
         },
         "capabilities": {
             "cpu": {

@@ -353,8 +353,9 @@ pub fn list_shareable() -> ShareableContent {
             let own_pid = std::process::id() as i32;
             for window in content.windows() {
                 let Some((app, pid)) = window.app else { continue };
+                // Sin filtrar por título: hay ventanas normales sin él (el cliente de
+                // League of Legends, otras apps CEF); el selector usa el nombre de la app.
                 if window.layer != 0
-                    || window.title.is_empty()
                     || window.width < 120.0
                     || window.height < 80.0
                     || pid == own_pid
@@ -392,6 +393,88 @@ fn to_info(device: platform::capture::Device) -> DeviceInfo {
 
 pub fn list_cameras() -> Vec<DeviceInfo> {
     platform::capture::list_devices(true).into_iter().map(to_info).collect()
+}
+
+/// Una resolución que ofrece una cámara, con sus fps y formatos de píxel.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CameraMode {
+    pub width: u32,
+    pub height: u32,
+    /// Rangos de fps (mínimo, máximo), sin repetir y de más a menos fps.
+    pub rates: Vec<(f64, f64)>,
+    /// Formatos de píxel con nombre legible (NV12, YUY2, MJPEG…), sin repetir.
+    pub pixel_formats: Vec<String>,
+}
+
+/// Lo que puede capturar una cámara y cómo está configurada ahora.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CameraModes {
+    /// De mayor a menor resolución.
+    pub modes: Vec<CameraMode>,
+    /// Formato activo: ancho, alto y fps (si la cámara los fija).
+    pub active: Option<(u32, u32, Option<f64>)>,
+}
+
+/// Formatos que ofrece la cámara `device_id` (vacío: la predeterminada).
+pub fn camera_modes(device_id: &str) -> CameraModes {
+    let id = Some(device_id).filter(|id| !id.is_empty());
+    group_camera_modes(platform::capture::video_formats(id))
+}
+
+fn group_camera_modes(formats: platform::capture::VideoFormats) -> CameraModes {
+    let mut modes: Vec<CameraMode> = Vec::new();
+    for format in formats.formats {
+        let index = match modes.iter().position(|m| (m.width, m.height) == (format.width, format.height)) {
+            Some(index) => index,
+            None => {
+                modes.push(CameraMode { width: format.width, height: format.height, rates: Vec::new(), pixel_formats: Vec::new() });
+                modes.len() - 1
+            }
+        };
+        let mode = &mut modes[index];
+        for (min, max) in format.rates {
+            let same = |&(a, b): &(f64, f64)| (a - min).abs() < 0.01 && (b - max).abs() < 0.01;
+            if !mode.rates.iter().any(same) {
+                mode.rates.push((min, max));
+            }
+        }
+        let name = pixel_format_name(&format.pixel_format);
+        if !mode.pixel_formats.contains(&name) {
+            mode.pixel_formats.push(name);
+        }
+    }
+    for mode in &mut modes {
+        mode.rates.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.0.total_cmp(&a.0)));
+    }
+    modes.sort_by_key(|m| std::cmp::Reverse((u64::from(m.width) * u64::from(m.height), m.width)));
+    CameraModes { modes, active: formats.active }
+}
+
+/// Nombre habitual de un formato de píxel de cámara (su código si no se conoce).
+fn pixel_format_name(code: &str) -> String {
+    match code {
+        "420v" | "420f" => "NV12",
+        "yuvs" => "YUY2",
+        "2vuy" => "UYVY",
+        "dmb1" | "jpeg" | "MJPG" => "MJPEG",
+        "avc1" | "H264" => "H.264",
+        "hvc1" | "HEVC" => "HEVC",
+        "BGRA" => "BGRA",
+        other => other,
+    }
+    .to_string()
+}
+
+/// fps legibles: «30», «29,97» o «59,94» (con coma o punto según el idioma).
+pub fn format_fps(rate: f64) -> String {
+    let rounded = rate.round();
+    let text = if (rate - rounded).abs() < 0.005 { format!("{rounded:.0}") } else { format!("{rate:.2}") };
+    if crate::i18n::is_english() { text } else { text.replace('.', ",") }
+}
+
+/// Un rango de fps legible: «60» o «1–30».
+pub fn format_fps_range((min, max): (f64, f64)) -> String {
+    if (max - min).abs() < 0.01 { format_fps(max) } else { format!("{}–{}", format_fps(min), format_fps(max)) }
 }
 
 pub fn list_microphones() -> Vec<DeviceInfo> {
@@ -778,7 +861,8 @@ impl AvCapture {
                 };
                 session.start();
                 // Margen para la primera muestra desde aquí.
-                seen.store(super::sys::now_ns(), Ordering::Relaxed);
+                let warm_up = if video { CAMERA_WARM_UP.as_nanos() as u64 } else { 0 };
+                seen.store(super::sys::now_ns() + warm_up, Ordering::Relaxed);
                 settled.store(super::sys::now_ns(), Ordering::Relaxed);
                 log::info!(
                     "Captura de {} iniciada (running={})",
@@ -819,7 +903,7 @@ impl AvCapture {
                         session.stop();
                     } else {
                         session.start();
-                        seen.store(super::sys::now_ns(), Ordering::Relaxed);
+                        seen.store(super::sys::now_ns() + warm_up, Ordering::Relaxed);
                         paused.store(false, Ordering::Relaxed);
                     }
                     stopped = stop;
@@ -872,6 +956,10 @@ impl AvCapture {
 const REOPEN_AFTER: Duration = Duration::from_secs(3);
 /// Sin muestras durante este tiempo, la captura se da por colgada y se reabre.
 const STALLED_AFTER: Duration = Duration::from_secs(3);
+/// Lo que se añade a `STALLED_AFTER` hasta el primer frame de una cámara: algunas
+/// (Logitech BRIO) tardan más de tres segundos en abrirse, y reabrirlas entonces
+/// las deja sin arrancar nunca.
+const CAMERA_WARM_UP: Duration = Duration::from_secs(9);
 
 impl Drop for AvCapture {
     fn drop(&mut self) {
@@ -903,6 +991,41 @@ mod tests {
         (0..(SAMPLE_RATE as f32 * seconds) as usize)
             .map(|i| if i % cycle < gap { 0.0 } else { (i as f32 * 0.031).sin() * 0.04 + 0.001 })
             .collect()
+    }
+
+    #[test]
+    fn camera_formats_are_grouped_by_resolution() {
+        use platform::capture::{VideoFormat, VideoFormats};
+        let format = |width, height, pixel: &str, rates: &[(f64, f64)]| VideoFormat {
+            width,
+            height,
+            pixel_format: pixel.into(),
+            rates: rates.to_vec(),
+        };
+        let modes = group_camera_modes(VideoFormats {
+            formats: vec![
+                format(1280, 720, "420v", &[(1.0, 30.0)]),
+                format(1920, 1080, "yuvs", &[(30.0, 30.0)]),
+                format(1920, 1080, "420v", &[(60.0, 60.0), (30.0, 30.0)]),
+                format(1920, 1080, "dmb1", &[(59.94, 59.94)]),
+            ],
+            active: Some((1920, 1080, Some(30.0))),
+        });
+        let summary: Vec<_> = modes
+            .modes
+            .iter()
+            .map(|m| (m.width, m.height, m.rates.iter().map(|r| format_fps_range(*r).replace(',', ".")).collect::<Vec<_>>(), m.pixel_formats.clone()))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                (1920, 1080, vec!["60".into(), "59.94".into(), "30".into()], vec!["YUY2".to_string(), "NV12".into(), "MJPEG".into()]),
+                (1280, 720, vec!["1–30".into()], vec!["NV12".into()]),
+            ]
+        );
+        assert_eq!(modes.active, Some((1920, 1080, Some(30.0))));
+        // 30000/1001 (lo que anuncian las capturadoras a «30» fps NTSC).
+        assert_eq!(format_fps(30000.0 / 1001.0).replace(',', "."), "29.97");
     }
 
     #[test]

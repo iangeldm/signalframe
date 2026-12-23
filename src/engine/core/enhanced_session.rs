@@ -637,6 +637,12 @@ pub(super) mod tests {
             keyint_sec: 1,
             divisor: 1,
         };
+        // Un equipo sin HEVC por hardware no lo ofrece a Twitch.
+        let (vertical, vertical_fourcc) = if crate::engine::video_encoder::hevc_available() {
+            (EncoderKind::HevcHardware, *b"hvc1")
+        } else {
+            (EncoderKind::H264Hardware, *b"avc1")
+        };
         let plan = Plan {
             server: format!("rtmp://127.0.0.1:{port}/app"),
             key: "live_test?clientConfigId=abc".into(),
@@ -644,7 +650,7 @@ pub(super) mod tests {
                 track(1920, 1080, EncoderKind::H264Hardware, 6000),
                 // A la mitad de fps: sus keyframes deben coincidir con los de las demás.
                 TrackPlan { divisor: 2, ..track(640, 360, EncoderKind::H264Hardware, 800) },
-                track(1080, 1920, EncoderKind::HevcHardware, 3000),
+                track(1080, 1920, vertical, 3000),
             ],
             warning: None,
         };
@@ -688,7 +694,7 @@ pub(super) mod tests {
                         let (track, header, keyframe, fourcc) = parse_video(&msg.payload);
                         let t = track as usize;
                         assert!(t < 3, "pista {t}");
-                        assert_eq!(&fourcc, if t == 2 { b"hvc1" } else { b"avc1" }, "códec de la pista {t}");
+                        assert_eq!(&fourcc, if t == 2 { &vertical_fourcc } else { b"avc1" }, "códec de la pista {t}");
                         if header {
                             seen_header[t] = true;
                             continue;

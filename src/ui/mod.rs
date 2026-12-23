@@ -150,6 +150,7 @@ const PLATFORM_LOGOS: &[(&str, &[u8])] = &[
     ("signalframe/platforms/tiktok.svg", include_bytes!("../../resources/platforms/tiktok.svg")),
     ("signalframe/platforms/x.svg", include_bytes!("../../resources/platforms/x.svg")),
     ("signalframe/platforms/facebook.svg", include_bytes!("../../resources/platforms/facebook.svg")),
+    ("signalframe/platforms/linkedin.svg", include_bytes!("../../resources/platforms/linkedin.svg")),
 ];
 
 /// Morado de Twitch.
@@ -180,6 +181,7 @@ pub fn platform_logo_sized(platform: Platform, size: f32, muted: Hsla) -> AnyEle
         Platform::TikTok => "signalframe/platforms/tiktok.svg",
         Platform::X => "signalframe/platforms/x.svg",
         Platform::Facebook => "signalframe/platforms/facebook.svg",
+        Platform::LinkedIn => "signalframe/platforms/linkedin.svg",
         Platform::Custom => {
             return div()
                 .flex()

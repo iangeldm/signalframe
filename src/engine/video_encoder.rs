@@ -352,6 +352,27 @@ fn install(shared: &Shared, ctx: &CallbackCtx, (live, generation): (Live, u64)) 
     std::mem::replace(&mut *current, live)
 }
 
+/// ¿Codifica HEVC este equipo por hardware? Depende de la GPU, así que se prueba
+/// (una vez).
+pub fn hevc_available() -> bool {
+    static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        let cfg = VideoEncoderConfig {
+            width: 1280,
+            height: 720,
+            fps: 30,
+            bitrate_kbps: 2500,
+            keyframe_sec: 2,
+            kind: EncoderKind::HevcHardware,
+            profile: H264Profile::High,
+            rate_control: RateControl::Abr,
+            real_time: true,
+            quality: None,
+        };
+        VideoEncoder::new(&cfg, Box::new(|_| {})).is_ok()
+    })
+}
+
 impl VideoEncoder {
     pub fn new(cfg: &VideoEncoderConfig, sink: PacketSink) -> Result<Self> {
         Self::new_track(cfg, 0, (cfg.width, cfg.height), sink)
@@ -692,6 +713,9 @@ fn encoders_emit_periodic_keyframes_in_media_time() {
     let pool = BufferPool::new(320, 180, PIXEL_NV12_VIDEO, ColorMatrix::Bt709).unwrap();
     let frame = pool.next().unwrap();
     for kind in [EncoderKind::H264Hardware, EncoderKind::HevcHardware] {
+        if kind.is_hevc() && !hevc_available() {
+            continue;
+        }
         let cfg = VideoEncoderConfig {
             width: 320, height: 180, fps: 4, bitrate_kbps: 400, keyframe_sec: 1,
             kind, profile: H264Profile::High, rate_control: RateControl::Cbr,

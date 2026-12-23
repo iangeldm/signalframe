@@ -111,7 +111,7 @@ fn section_lead(ix: usize) -> &'static str {
         0 => tr("Adónde va el directo y con qué clave.", "Where your stream goes, and with which key."),
         1 => tr("Cómo se codifican el vídeo y el audio de la emisión.", "How the stream's video and audio are encoded."),
         2 => tr("Resolución, fotogramas y lienzo vertical.", "Resolution, frame rate and the vertical canvas."),
-        3 => tr("Micrófono y sonido del Mac.", "Microphone and Mac sound."),
+        3 => tr("Micrófono, sonido del equipo y mezcla.", "Microphone, computer sound and mix."),
         4 => tr("Dónde y con qué calidad se guardan las grabaciones.", "Where recordings go, and at what quality."),
         _ => tr("Idioma, notificaciones y botones del ratón.", "Language, notifications and mouse buttons."),
     }
@@ -222,7 +222,7 @@ impl SettingsView {
                     if m.mouse_learning {
                         m.learn_mouse_button(false, cx);
                     }
-                })
+                });
             }),
         ];
         // Bitrate de vídeo del lienzo principal y del vertical.
@@ -1249,7 +1249,7 @@ impl SettingsView {
                 cx,
             ))
             .child(group(
-                tr("Sonido del Mac", "Mac sound"),
+                tr("Sonido del equipo", "Computer sound"),
                 [row(
                     tr("Audio del sistema", "System audio"),
                     Some(tr(

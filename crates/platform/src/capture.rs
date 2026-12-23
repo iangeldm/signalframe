@@ -204,6 +204,31 @@ pub fn connected_device_id(video: bool, id: Option<&str>) -> Option<String> {
     }
 }
 
+/// Un formato de vídeo que ofrece una cámara o capturadora.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VideoFormat {
+    pub width: u32,
+    pub height: u32,
+    /// Código del formato de píxel (p. ej. «NV12», «YUY2», «MJPG»).
+    pub pixel_format: String,
+    /// Rangos de fps admitidos: (mínimo, máximo).
+    pub rates: Vec<(f64, f64)>,
+}
+
+/// Formatos de vídeo de una cámara y el que tiene activo ahora mismo.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VideoFormats {
+    pub formats: Vec<VideoFormat>,
+    /// Activo: ancho, alto y fps (`None` si nadie la tiene abierta).
+    pub active: Option<(u32, u32, Option<f64>)>,
+}
+
+/// Formatos de vídeo que ofrece la cámara `id` (o la predeterminada). Vacío si no
+/// está conectada. Puede tardar: fuera del hilo de la interfaz.
+pub fn video_formats(id: Option<&str>) -> VideoFormats {
+    crate::capture_win::video_formats(id)
+}
+
 /// Sesión de captura de cámara o micrófono.
 pub struct CaptureSession {
     inner: crate::capture_win::Session,

@@ -27,4 +27,4 @@ Out of scope:
 - Anything that needs access to your PC or your user account already. Settings live in `%APPDATA%\SignalFrame\config.json`, inside your user profile; stream keys and tokens are encrypted there with Windows DPAPI, which any program running as you can also decrypt.
 - The OAuth client IDs, and the YouTube desktop client secret, built into the app. Apps installed on your own machine can't keep those secret, and Twitch and Google don't treat them as secrets.
 - Builds that don't come from this repository's releases, and forks.
-- Twitch, YouTube, Kick, TikTok, Instagram, X, Facebook and any other platform. Report their problems to them.
+- Twitch, YouTube, Kick, TikTok, Instagram, X, Facebook, LinkedIn and any other platform. Report their problems to them.
