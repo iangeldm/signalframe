@@ -95,7 +95,11 @@ Assets (Windows 10), 10 px.
 - Barra superior de 40 px, preview flexible, panel inferior de 268 px (redimensionable) y barra
   de estado de 28 px.
 - Panel inferior en columnas: Escenas, Fuentes, Mezclador, Destinos y Controles.
-- Ajustes: diálogo de 880 × 640 px con barra lateral de 208 px.
+- Los paneles con desplazamiento dejan a la derecha el hueco de la barra (`SCROLL_GUTTER`): nunca
+  tapa un botón ni un interruptor.
+- Ajustes: diálogo de 880 × 640 px con barra lateral de 208 px. La barra lleva el buscador y las
+  secciones agrupadas por tarea. Buscando, el cuerpo enseña los ajustes que coinciden de todas.
+- Filtros de audio: lista a la izquierda, en el orden en que se aplican; el elegido, a la derecha.
 
 ## Elevation & Depth
 
@@ -112,10 +116,16 @@ zonas grandes.
 - **Botón importante:** rojo sólido, hover `#FF1F2A`. El de transmisión se mantiene pulsado y se
   oscurece de izquierda a derecha con `#8E050C`.
 - **Botón secundario:** blanco, hover `#DCDCDC`, pulsado `#C4C4C4`. Deshabilitado pasa a contorno.
+- **Botón de contorno:** lo que se usa menos que lo de al lado (pausa, repetición). Pasa a blanco
+  mientras está en marcha.
 - **Botón fantasma** (iconos de barra y panel): transparente, hover `#1F1F1F`.
 - **Desplegables y campos:** oscuros, borde `#242424`. No son botones blancos.
 - **Fila seleccionada:** fondo blanco; texto, iconos y botones internos pasan a oscuro.
 - **Bloques de Ajustes:** un bloque `#0C0C0C` sin borde por ajuste, con 2 px de separación.
+  Nombre y explicación a la izquierda, control a la derecha; un control ancho va debajo. Las piezas
+  están en `src/ui/settings/rows.rs`.
+- **Avanzado:** lo que casi nadie toca va plegado en un bloque que resume lo que hay puesto.
+- **Estado vacío:** dice qué falta y ofrece el botón para empezar.
 - **Barra de título:** botones de 46 px de ancho y toda la altura; cerrar con hover `#C42B1C`.
   El hueco central arrastra la ventana.
 

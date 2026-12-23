@@ -366,13 +366,13 @@ impl Render for SoundsEditor {
             .when(!rows.is_empty(), |el| el.child(v_flex().max_h(px(420.)).children(rows).overflow_y_scrollbar()))
             .when(taken, |el| {
                 el.child(div().text_xs().text_color(palette::warn()).child(tr(
-                    "Esa tecla ya tiene otra acción. Cámbiala en Ajustes → Atajos o elige otra.",
-                    "That key already has another action. Change it in Settings → Hotkeys or pick another one.",
+                    "Esa tecla ya tiene otra acción. Cámbiala en Ajustes → Atajos y ratón o elige otra.",
+                    "That key already has another action. Change it in Settings → Hotkeys and mouse or pick another one.",
                 )))
             })
             .child(div().text_xs().text_color(muted).child(tr(
-                "Repetir la tecla vuelve a empezar el sonido. Suena hasta cinco minutos de cada archivo. Para cortarlos todos hay una acción en Ajustes → Atajos.",
-                "Pressing the key again restarts the sound. Up to five minutes of each file play. There's an action to stop them all in Settings → Hotkeys.",
+                "Repetir la tecla vuelve a empezar el sonido. Suena hasta cinco minutos de cada archivo. Para cortarlos todos hay una acción en Ajustes → Atajos y ratón.",
+                "Pressing the key again restarts the sound. Up to five minutes of each file play. There's an action to stop them all in Settings → Hotkeys and mouse.",
             )))
     }
 }

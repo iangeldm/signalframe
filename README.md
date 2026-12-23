@@ -18,19 +18,21 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshot.png" alt="SignalFrame with a horizontal and a vertical canvas, streaming to YouTube, Twitch, Kick and TikTok">
+  <img src="docs/screenshot.png" alt="SignalFrame with a horizontal and a vertical canvas, ready to stream to YouTube, Twitch, Kick and TikTok">
 </p>
 
 ## Features
 
 - **Multistream** to YouTube, Twitch, Kick, Instagram, TikTok, X, Facebook, LinkedIn or any RTMP server. Encoded once, sent everywhere; a dropped destination reconnects on its own.
 - **Horizontal and vertical at the same time**: a second 9:16 canvas with its own layout for TikTok, Instagram and YouTube Shorts.
-- **Twitch and YouTube built in**: sign in and the stream key sets itself. Both chats in one panel, stream title and category without leaving the app, Twitch Enhanced Broadcasting.
-- **Made for playing**: game mode, global hotkeys with push to talk, automatic scenes per app, one-press break and instant replay.
-- **Audio**: a filter chain per input (noise suppression, gate, EQ, compressor…), per-app audio and ducking.
+- **Twitch and YouTube built in**: sign in and the stream key sets itself. Stream title and category without leaving the app, Twitch Enhanced Broadcasting.
+- **One chat for Twitch, YouTube and Kick** (Kick is read-only): filters and search, viewers per platform, a separate window for your second monitor, and any message on stream with one click.
+- **Made for playing**: game mode, global hotkeys with push to talk, automatic scenes per app, one-press break, instant replay from 5 seconds to 15 minutes and a soundboard on your keys.
+- **Audio**: a filter chain per input (noise suppression, gate, EQ, compressor…) that you can hear while you adjust it, per-app audio and ducking.
 - **Sources**: screen, window, camera, mic, images, video, text, countdowns, web pages and on-screen chat.
 - **Camera background removal** without a green screen, on the GPU (Robust Video Matting with DirectML).
-- **Recording** to MP4 straight from the stream, no second encode. The file stays playable even if your PC loses power.
+- **Recording** to MP4 straight from the stream, no second encode. Pause and resume into the same file, which stays playable even if your PC loses power.
+- **Take it to another PC**: one file with your scenes, settings, images and sounds, and your keys too if you set a password.
 - **Built for long streams**: adaptive bitrate when your upload struggles, and cameras, mics and captures that recover by themselves.
 - **Tells you when there's a new version**: an **Update** button shows up in the title bar and opens the download page, and the next time you open the app it shows what changed.
 - In **English and Spanish**.

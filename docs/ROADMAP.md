@@ -189,7 +189,8 @@ OBS ya se puede importar por línea de órdenes (`--import-obs`, con `--dry-run`
 
 ## Chat y plataformas
 
-- [ ] Chat de Kick y TikTok, donde la plataforma lo permita.
+- [x] Chat de Kick, sólo lectura (SPEC 24).
+- [ ] Chat de TikTok, si la plataforma lo permite.
 - [ ] Panel de eventos (seguidores, suscripciones, donaciones, raids).
 - [ ] Alertas propias editables, sin depender de una página externa.
 - [ ] Puntos de canal, encuestas y predicciones de Twitch.

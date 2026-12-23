@@ -89,7 +89,7 @@ Va al final para cubrir también lo nuevo. **Los colores no cambian** y se manti
 
 - [x] **30 · Ventana principal.** Jerarquía de Controles (emitir, grabar, herramientas), barra superior, cabeceras de panel, estados vacíos que explican qué hacer y textos claros.
 - [x] **31 · Filtros de audio.** Lista de filtros a la izquierda y ajustes a la derecha, medidor en vivo, preajustes visibles, explicación de cada filtro y botón «Escuchar» destacado.
-- [ ] **32 · Ajustes.** Secciones reagrupadas por tarea, buscador, opciones avanzadas plegadas y filas uniformes. Mismos componentes en los demás diálogos.
+- [x] **32 · Ajustes.** Secciones reagrupadas por tarea, buscador, opciones avanzadas plegadas y filas uniformes. Mismos componentes en los demás diálogos.
 - Actualizar `DESIGN.md` y la captura del README.
 
 ## Cierre: versión 0.7.0

@@ -214,6 +214,37 @@ fn the_panels_lead_to_what_is_missing(cx: &mut TestAppContext) {
     main.update(&mut cx, |m, _| m.engine.shutdown());
 }
 
+/// La búsqueda enseña ajustes de todas las secciones, y elegir una la quita.
+#[gpui_kit::test]
+#[cfg_attr(not(debug_assertions), ignore = "los selectores de depuración sólo existen en debug")]
+fn settings_are_found_from_any_section(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, test_config());
+    let main = shell.read_with(cx, |shell, _| shell.main().clone());
+    let mut cx = gpui_kit::VisualTestContext::from_window(handle, cx);
+    cx.update(|window, cx| {
+        main.update(cx, |m, cx| crate::ui::settings::open(m, window, cx));
+        frame(window, cx);
+        frame(window, cx);
+    });
+    let click = |cx: &mut gpui_kit::VisualTestContext, id: &'static str| {
+        let bounds = cx.debug_bounds(id).unwrap_or_else(|| panic!("no está {id}"));
+        cx.simulate_click(bounds.center(), gpui_kit::Modifiers::none());
+        cx.update(|window, cx| frame(window, cx));
+    };
+    assert!(cx.debug_bounds("settings-dest-0").is_some());
+    click(&mut cx, "settings-search");
+    // «youtube» deja sólo ese destino: «kick» está en otra fila.
+    cx.simulate_input("youtube");
+    cx.update(|window, cx| frame(window, cx));
+    assert!(cx.debug_bounds("settings-dest-0").is_some());
+    assert!(cx.debug_bounds("settings-dest-2").is_none());
+    // Lo avanzado se abre y se cierra en su sección.
+    click(&mut cx, "settings-section-1");
+    assert!(cx.debug_bounds("settings-dest-0").is_none());
+    click(&mut cx, "output-advanced");
+    main.update(&mut cx, |m, _| m.engine.shutdown());
+}
+
 /// Un preajuste pisa los filtros que hubiera: se puede deshacer hasta el siguiente cambio.
 #[gpui_kit::test]
 #[cfg_attr(not(debug_assertions), ignore = "los selectores de depuración sólo existen en debug")]

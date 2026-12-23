@@ -1,4 +1,4 @@
-//! Ajustes → Escenas y juego, y Ajustes → Atajos.
+//! Ajustes → Escenas y juego, y Ajustes → Atajos y ratón.
 
 use super::*;
 use crate::config::{REPLAY_SECONDS, Sound, duration_label};
@@ -36,7 +36,7 @@ impl SettingsView {
         let learning = m.tools.learning;
         let push_to_talk = m.config.audio.push_to_talk;
         let cx: &App = cx;
-        let mut rows: Vec<AnyElement> = hotkeys
+        let mut rows: Vec<Row> = hotkeys
             .iter()
             .enumerate()
             .map(|(ix, hotkey)| {
@@ -69,15 +69,7 @@ impl SettingsView {
                 .on_click(on(main, |m, _: &ClickEvent, _, cx| m.learn_hotkey(false, cx)));
             rows.push(row(tr("Pulsa la tecla o la combinación…", "Press the key or the combination…"), None, cancel, cx));
         } else if rows.is_empty() {
-            rows.push(
-                div()
-                    .px_4()
-                    .py_3()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(tr("Todavía no hay atajos.", "No hotkeys yet."))
-                    .into_any_element(),
-            );
+            rows.push(row_note(tr("Todavía no hay atajos.", "No hotkeys yet."), cx));
         }
         let talk_key = hotkeys.iter().any(|h| h.action == MouseAction::PushToTalk);
         v_flex()
@@ -128,6 +120,7 @@ impl SettingsView {
                     ))
                 }),
             )
+            .child(self.mouse_group(cx))
     }
 
     pub(super) fn live_tab(&self, cx: &mut Context<Self>) -> Div {

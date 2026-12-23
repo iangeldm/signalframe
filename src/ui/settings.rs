@@ -23,6 +23,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 mod live;
+mod rows;
+
+use rows::*;
 
 struct DestInputs {
     id: u64,
@@ -50,6 +53,10 @@ pub struct SettingsView {
     resolution: Entity<InputState>,
     /// Aplicaciones abiertas al abrir Ajustes (escenas automáticas).
     apps: Vec<String>,
+    /// Búsqueda de la barra lateral: con texto, el cuerpo enseña lo que coincide.
+    search: Entity<InputState>,
+    /// Ajustes avanzados desplegados.
+    advanced: bool,
     /// Idioma de los textos de ejemplo de los campos (se puede cambiar con Ajustes abierto).
     english: bool,
     _subs: Vec<Subscription>,
@@ -99,8 +106,16 @@ fn open_with(m: &mut MainView, tab: usize, expanded: Option<u64>, window: &mut W
 }
 
 const SECTIONS: usize = 8;
-/// Orden en la barra lateral: General va al final aunque su índice sea anterior.
-const NAV_ORDER: [usize; SECTIONS] = [0, 1, 2, 3, 4, 6, 7, 5];
+
+/// Secciones en la barra lateral, juntas según para qué se entra en Ajustes.
+fn nav() -> [(&'static str, &'static [usize]); 4] {
+    [
+        (tr("Directo", "Live"), &[0, 1]),
+        (tr("Imagen y sonido", "Picture and sound"), &[2, 3, 4]),
+        (tr("Mientras juegas", "While you play"), &[6, 7]),
+        (tr("Aplicación", "App"), &[5]),
+    ]
+}
 const DIALOG_WIDTH: f32 = 880.;
 const DIALOG_HEIGHT: f32 = 640.;
 const NAV_WIDTH: f32 = 208.;
@@ -116,7 +131,7 @@ fn tabs() -> [&'static str; SECTIONS] {
         tr("Grabación", "Recording"),
         tr("General", "General"),
         tr("Escenas y juego", "Scenes and game"),
-        tr("Atajos", "Hotkeys"),
+        tr("Atajos y ratón", "Hotkeys and mouse"),
     ]
 }
 
@@ -129,8 +144,8 @@ fn section_lead(ix: usize) -> &'static str {
         3 => tr("Micrófono, sonido del equipo y mezcla.", "Microphone, computer sound and mix."),
         4 => tr("Dónde y con qué calidad se guardan las grabaciones.", "Where recordings go, and at what quality."),
         6 => tr("Qué hace SignalFrame solo mientras juegas.", "What SignalFrame does on its own while you play."),
-        7 => tr("Teclas que funcionan con el juego delante.", "Keys that work with the game in front."),
-        _ => tr("Idioma, copia de la configuración y botones del ratón.", "Language, configuration backup and mouse buttons."),
+        7 => tr("Teclas y botones del ratón que funcionan con el juego delante.", "Keys and mouse buttons that work with the game in front."),
+        _ => tr("Idioma, actualizaciones y copia de la configuración.", "Language, updates and configuration backup."),
     }
 }
 
@@ -156,7 +171,9 @@ struct SettingsNav {
 impl Render for SettingsNav {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = self.view.read(cx);
-        let selected = view.tab;
+        // Mientras se busca, el cuerpo mezcla secciones: no hay ninguna elegida.
+        let selected = view.query(cx).is_empty().then_some(view.tab);
+        let search = view.search.clone();
         let active = view.main.read(cx).config.destinations.iter().filter(|d| d.enabled).count();
         let theme = cx.theme();
         // El diálogo tiene las esquinas redondeadas y un borde de 1 px: el fondo las sigue.
@@ -172,9 +189,16 @@ impl Render for SettingsNav {
             .border_color(theme.border)
             .rounded_tl(radius)
             .rounded_bl(radius)
-            .child(div().px_2().pb_4().text_lg().font_semibold().child(tr("Ajustes", "Settings")))
-            .children(NAV_ORDER.into_iter().map(|ix| {
-                let on = ix == selected;
+            .child(div().px_2().pb_3().text_lg().font_semibold().child(tr("Ajustes", "Settings")))
+            .child(
+                div().debug_selector(|| "settings-search".into()).child(
+                    Input::new(&search).small().cleanable(true).prefix(lucide("search").small().text_color(theme.muted_foreground)),
+                ),
+            )
+            .children(nav().into_iter().flat_map(|(title, sections)| {
+                let heading = div().px_2p5().pt_4().pb_1().text_xs().text_color(theme.muted_foreground).child(title);
+                std::iter::once(heading.into_any_element()).chain(sections.iter().map(|&ix| {
+                let on = Some(ix) == selected;
                 let view = self.view.clone();
                 h_flex()
                     .id(("settings-section", ix))
@@ -207,7 +231,9 @@ impl Render for SettingsNav {
                                 .child(active.to_string()),
                         )
                     })
-                    .on_click(move |_, _, cx| view.update(cx, |this, cx| this.set_tab(ix, cx)))
+                    .on_click(move |_, window, cx| view.update(cx, |this, cx| this.set_tab(ix, window, cx)))
+                .into_any_element()
+                }))
             }))
             .child(div().flex_1())
             .child(div().px_2().text_xs().text_color(theme.muted_foreground).child(concat!("SignalFrame ", env!("CARGO_PKG_VERSION"))))
@@ -363,6 +389,12 @@ impl SettingsView {
                 });
             }
         }));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Buscar un ajuste", "Search settings")));
+        subs.push(cx.subscribe(&search, |_: &mut Self, _, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::Change) {
+                cx.notify();
+            }
+        }));
         // Listar ventanas puede tardar: fuera del hilo de la interfaz.
         if !cfg!(test) {
             let load = cx.background_spawn(async { super::audio_filters::open_apps() });
@@ -390,6 +422,8 @@ impl SettingsView {
             kick_channel,
             resolution,
             apps: Vec::new(),
+            search,
+            advanced: false,
             english: crate::i18n::is_english(),
             _subs: subs,
         };
@@ -462,6 +496,7 @@ impl SettingsView {
                 set(input, text);
             }
         }
+        set(&self.search, tr("Buscar un ajuste", "Search settings"));
         for (input, text) in self.youtube_client.iter().zip(youtube_client_placeholders()) {
             set(input, text);
         }
@@ -492,11 +527,21 @@ impl SettingsView {
         }
     }
 
-    fn set_tab(&mut self, tab: usize, cx: &mut Context<Self>) {
+    /// Va a una sección y deja de buscar.
+    fn set_tab(&mut self, tab: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.query(cx).is_empty() {
+            self.search.update(cx, |s, cx| s.set_value("", window, cx));
+            cx.notify();
+        }
         if self.tab != tab {
             self.tab = tab;
             cx.notify();
         }
+    }
+
+    /// Lo que se busca, sin espacios alrededor.
+    fn query(&self, cx: &App) -> String {
+        self.search.read(cx).value().trim().to_string()
     }
 
     /// Despliega el destino `id` o, si ya lo estaba, lo pliega.
@@ -585,60 +630,12 @@ fn choice<T: Clone + PartialEq + 'static>(
     })
 }
 
-/// Título de un grupo de ajustes, en mayúsculas sobre su tarjeta.
-fn group_title(title: &'static str, cx: &App) -> Div {
-    div().px_1().text_xs().font_semibold().text_color(cx.theme().foreground).child(title.to_uppercase())
-}
-
-/// Un bloque de fondo por ajuste, sin bordes: los separa el hueco.
-fn card(rows: impl IntoIterator<Item = AnyElement>, cx: &App) -> Div {
-    let theme = cx.theme();
-    v_flex()
-        .gap(px(2.))
-        .children(rows.into_iter().map(|row| div().rounded(theme.radius).bg(palette::panel()).child(row)))
-}
-
-/// Grupo de ajustes: su título y la tarjeta con sus filas.
-fn group(title: &'static str, rows: impl IntoIterator<Item = AnyElement>, cx: &App) -> Div {
-    v_flex().gap_2().child(group_title(title, cx)).child(card(rows, cx))
-}
-
-/// Fila de un ajuste: el nombre y su explicación a la izquierda, el control a la derecha.
-fn row(label: impl Into<SharedString>, hint: Option<&'static str>, control: impl IntoElement, cx: &App) -> AnyElement {
-    h_flex()
-        .gap_6()
-        .px_4()
-        .py_3()
-        .min_h(px(52.))
-        .child(row_label(label, hint, cx).flex_1())
-        .child(h_flex().flex_none().max_w(px(340.)).justify_end().child(control))
-        .into_any_element()
-}
-
-/// Fila de un ajuste con un control ancho (una ruta, por ejemplo): va debajo del nombre.
-fn row_stacked(label: impl Into<SharedString>, hint: Option<&'static str>, control: impl IntoElement, cx: &App) -> AnyElement {
-    v_flex().gap_2p5().px_4().py_3().child(row_label(label, hint, cx)).child(control).into_any_element()
-}
-
-fn row_label(label: impl Into<SharedString>, hint: Option<&'static str>, cx: &App) -> Div {
-    v_flex()
-        .min_w_0()
-        .gap_0p5()
-        .child(div().text_sm().child(label.into()))
-        .when_some(hint, |el, hint| el.child(div().text_xs().text_color(cx.theme().muted_foreground).child(hint)))
-}
-
 /// Campo con su nombre encima, dentro de un destino desplegado.
 fn labeled(label: &'static str, control: impl IntoElement, cx: &App) -> Div {
     v_flex()
         .gap_1p5()
         .child(div().text_xs().font_medium().text_color(cx.theme().muted_foreground).child(label))
         .child(control)
-}
-
-/// Nota bajo un grupo.
-fn footnote(text: impl Into<SharedString>, cx: &App) -> Div {
-    div().px_1().text_xs().text_color(cx.theme().muted_foreground).child(text.into())
 }
 
 /// Estado de un destino: listo, le falta la clave o está sin configurar.
@@ -809,21 +806,6 @@ fn twitch_block(ix: usize, dest: &Destination, main: &Entity<MainView>, m: &Main
         })
 }
 
-fn notice(text: &'static str, cx: &App) -> Div {
-    h_flex()
-        .gap_2()
-        .px_3()
-        .py_2p5()
-        .rounded(cx.theme().radius_lg)
-        .border_1()
-        .border_color(palette::warn().opacity(0.25))
-        .bg(palette::warn().opacity(0.08))
-        .text_color(palette::warn())
-        .text_xs()
-        .child(Icon::new(IconName::TriangleAlert).size(px(14.)).flex_none())
-        .child(div().flex_1().child(text))
-}
-
 impl SettingsView {
     fn stream_tab(&self, cx: &mut Context<Self>) -> Div {
         let main = self.main.clone();
@@ -834,7 +816,7 @@ impl SettingsView {
         let has_youtube_vertical = dests.iter().any(|d| d.platform == Platform::YouTube && Some(d.id) != first_youtube);
         let active = dests.iter().filter(|d| d.enabled).count();
         let last = dests.len().saturating_sub(1);
-        let rows: Vec<AnyElement> =
+        let rows: Vec<Row> =
             dests.iter().enumerate().filter_map(|(ix, dest)| self.dest_row(ix, ix == 0, ix == last, dest, cx)).collect();
         let add_custom = Button::new("add-custom")
             .white()
@@ -856,15 +838,15 @@ impl SettingsView {
         v_flex()
             .gap_6()
             .child(
-                v_flex()
-                    .gap_2()
-                    .child(
-                        h_flex()
-                            .child(group_title(tr("Destinos", "Destinations"), cx))
-                            .child(div().flex_1())
-                            .child(footnote(trf!("{active} de {} activos", "{active} of {} on", dests.len()), cx)),
-                    )
-                    .child(card(rows, cx))
+                group_with(
+                    tr("Destinos", "Destinations"),
+                    h_flex()
+                        .child(group_title(tr("Destinos", "Destinations"), cx))
+                        .child(div().flex_1())
+                        .child(footnote(trf!("{active} de {} activos", "{active} of {} on", dests.len()), cx)),
+                    rows,
+                    cx,
+                )
                     .child(h_flex().gap_2().pt_1().child(add_custom).when(!has_youtube_vertical, |el| el.child(add_youtube_vertical))),
             )
             .child(
@@ -896,7 +878,7 @@ impl SettingsView {
 
     /// Fila de un destino: logo, nombre, lienzo, estado e interruptor. Al pulsarla
     /// se despliegan su cuenta, su servidor, su clave y sus opciones.
-    fn dest_row(&self, ix: usize, first: bool, last: bool, dest: &Destination, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn dest_row(&self, ix: usize, first: bool, last: bool, dest: &Destination, cx: &mut Context<Self>) -> Option<Row> {
         let inputs = self.dests.iter().find(|d| d.id == dest.id)?;
         let id = dest.id;
         let expanded = self.expanded == Some(id);
@@ -1079,7 +1061,14 @@ impl SettingsView {
                     )
                 })
         });
-        Some(v_flex().debug_selector(move || format!("settings-dest-block-{ix}")).child(header).children(details).into_any_element())
+        // Se encuentra por su nombre y por lo que se configura dentro.
+        let text = format!(
+            "{} {} {}",
+            dest.name,
+            dest.platform.label(),
+            tr("clave servidor cuenta chat canal", "stream key server account chat channel")
+        );
+        Some(Row::new(text, v_flex().debug_selector(move || format!("settings-dest-block-{ix}")).child(header).children(details)))
     }
 
     fn output_tab(&self, cx: &mut Context<Self>) -> Div {
@@ -1087,6 +1076,15 @@ impl SettingsView {
         let m = main.read(cx);
         let out = m.config.output.clone();
         let live = m.is_live();
+        let toggle = cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.advanced = !this.advanced;
+            cx.notify();
+        });
+        let mut summary = vec![out.rate_control.label().to_string()];
+        if !out.encoder.is_hevc() {
+            summary.push(out.profile.label().to_string());
+        }
+        summary.push(trf!("keyframe cada {} s", "keyframe every {} s", out.keyframe_interval_sec));
         let cx: &App = cx;
         v_flex()
             .gap_6()
@@ -1122,60 +1120,9 @@ impl SettingsView {
                         cx,
                     ),
                     row(
-                        tr("Control de bitrate", "Rate control"),
-                        Some(tr("CBR es lo que piden las plataformas de directo.", "CBR is what streaming platforms ask for.")),
-                        choice(
-                            "rate-control",
-                            main,
-                            RateControl::ALL.iter().map(|e| (e.label().to_string(), *e)).collect(),
-                            out.rate_control,
-                            false,
-                            |m, v, cx| {
-                                m.config.output.rate_control = v;
-                                m.settings_changed(cx);
-                            },
-                        ),
-                        cx,
-                    ),
-                    row(
                         tr("Bitrate (kbps)", "Bitrate (kbps)"),
                         Some("1080p30: 4500–6000 · 1080p60: 6000–9000 · 720p30: 2500–4000"),
                         Input::new(&self.bitrate).small().w(px(120.)),
-                        cx,
-                    ),
-                    row(
-                        tr("Perfil H.264", "H.264 profile"),
-                        out.encoder.is_hevc().then_some(tr("Sólo se aplica con H.264.", "Only applies to H.264.")),
-                        choice(
-                            "profile",
-                            main,
-                            H264Profile::ALL.iter().map(|e| (e.label().to_string(), *e)).collect(),
-                            out.profile,
-                            out.encoder.is_hevc(),
-                            |m, v, cx| {
-                                m.config.output.profile = v;
-                                m.settings_changed(cx);
-                            },
-                        ),
-                        cx,
-                    ),
-                    row(
-                        tr("Intervalo de keyframes", "Keyframe interval"),
-                        Some(tr(
-                            "2 s es el valor recomendado por Twitch, YouTube y Kick.",
-                            "2 s is the value Twitch, YouTube and Kick recommend.",
-                        )),
-                        choice(
-                            "keyframe",
-                            main,
-                            (1..=4u32).map(|s| (format!("{s} s"), s)).collect(),
-                            out.keyframe_interval_sec,
-                            false,
-                            |m, v, cx| {
-                                m.config.output.keyframe_interval_sec = v;
-                                m.settings_changed(cx);
-                            },
-                        ),
                         cx,
                     ),
                 ],
@@ -1215,6 +1162,66 @@ impl SettingsView {
                     ),
                     cx,
                 )],
+                cx,
+            ))
+            .child(advanced(
+                "output-advanced",
+                self.advanced,
+                summary.join(" · "),
+                [
+                    row(
+                        tr("Control de bitrate", "Rate control"),
+                        Some(tr("CBR es lo que piden las plataformas de directo.", "CBR is what streaming platforms ask for.")),
+                        choice(
+                            "rate-control",
+                            main,
+                            RateControl::ALL.iter().map(|e| (e.label().to_string(), *e)).collect(),
+                            out.rate_control,
+                            false,
+                            |m, v, cx| {
+                                m.config.output.rate_control = v;
+                                m.settings_changed(cx);
+                            },
+                        ),
+                        cx,
+                    ),
+                    row(
+                        tr("Perfil H.264", "H.264 profile"),
+                        out.encoder.is_hevc().then_some(tr("Sólo se aplica con H.264.", "Only applies to H.264.")),
+                        choice(
+                            "profile",
+                            main,
+                            H264Profile::ALL.iter().map(|e| (e.label().to_string(), *e)).collect(),
+                            out.profile,
+                            out.encoder.is_hevc(),
+                            |m, v, cx| {
+                                m.config.output.profile = v;
+                                m.settings_changed(cx);
+                            },
+                        ),
+                        cx,
+                    ),
+                    row(
+                        tr("Intervalo de keyframes", "Keyframe interval"),
+                        Some(tr(
+                            "2 s es el valor recomendado por Twitch, YouTube y Kick.",
+                            "2 s is the value Twitch, YouTube and Kick recommend.",
+                        )),
+                        choice(
+                            "keyframe",
+                            main,
+                            (1..=4u32).map(|s| (format!("{s} s"), s)).collect(),
+                            out.keyframe_interval_sec,
+                            false,
+                            |m, v, cx| {
+                                m.config.output.keyframe_interval_sec = v;
+                                m.settings_changed(cx);
+                            },
+                        ),
+                        cx,
+                    ),
+                ],
+                toggle,
                 cx,
             ))
     }
@@ -1535,78 +1542,11 @@ impl SettingsView {
             .child(self.replay_group(app))
     }
 
-    fn mouse_tab(&self, cx: &mut Context<Self>) -> Div {
+    fn general_tab(&self, cx: &mut Context<Self>) -> Div {
         let config_group = self.config_group(cx);
         let main = &self.main;
         let m = main.read(cx);
-        let bindings = m.config.mouse_buttons.clone();
-        let learning = m.mouse_learning;
-        let scenes: Vec<(u64, String)> = m.config.scenes.iter().map(|s| (s.id, s.name.clone())).collect();
         let cx: &App = cx;
-        let theme = cx.theme();
-        let mut rows: Vec<AnyElement> = bindings
-            .iter()
-            .map(|binding| {
-                let button = binding.button;
-                let mut options: Vec<(String, (i64, MouseAction))> =
-                    mouse_actions(&scenes, &m.config.audio.sounds).into_iter().map(|(label, action)| (label, (button, action))).collect();
-                if !options.iter().any(|(_, (_, a))| *a == binding.action) {
-                    options.push((tr("Ya no existe (no hace nada)", "No longer exists (does nothing)").into(), (button, binding.action)));
-                }
-                row(
-                    mouse_button_name(button),
-                    None,
-                    h_flex()
-                        .gap_1()
-                        .child(choice(("mouse-action", button as usize), main, options, (button, binding.action), false, |m, (b, a), cx| {
-                            m.set_mouse_action(b, a, cx)
-                        }))
-                        .child(
-                            Button::new(("mouse-remove", button as usize))
-                                .ghost()
-                                .small()
-                                .icon(IconName::Delete)
-                                .tooltip(tr("Quitar este botón", "Remove this button"))
-                                .on_click(on(main, move |m, _: &ClickEvent, _, cx| m.remove_mouse_button(button, cx))),
-                        ),
-                    cx,
-                )
-            })
-            .collect();
-        if learning {
-            rows.push(
-                h_flex()
-                    .gap_3()
-                    .px_4()
-                    .py_3()
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_sm()
-                            .text_color(theme.primary)
-                            .child(tr("Pulsa el botón del ratón que quieras asignar…", "Press the mouse button you want to assign…")),
-                    )
-                    .child(
-                        Button::new("mouse-learn-cancel")
-                            .white()
-                            .small()
-                            .label(tr("Cancelar", "Cancel"))
-                            .on_click(on(main, |m, _: &ClickEvent, _, cx| m.learn_mouse_button(false, cx))),
-                    )
-                    .into_any_element(),
-            );
-        } else if rows.is_empty() {
-            rows.push(
-                div()
-                    .px_4()
-                    .py_3()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child(tr("Todavía no hay botones asignados.", "No buttons assigned yet."))
-                    .into_any_element(),
-            );
-        }
-        let missing_permission = (learning || !bindings.is_empty()) && !::platform::input::has_permission();
         let language = m.config.ui.language;
         let languages = crate::i18n::Language::ALL.iter().map(|l| (l.label().to_string(), *l)).collect();
         let check_updates = m.config.check_updates;
@@ -1636,10 +1576,72 @@ impl SettingsView {
                 cx,
             ))
             .child(config_group)
-            .child(
-                v_flex()
-                    .gap_2()
-                    .child(group_title(tr("Botones del ratón", "Mouse buttons"), cx))
+    }
+
+    /// Botones extra del ratón y lo que hace cada uno.
+    fn mouse_group(&self, cx: &App) -> Div {
+        let main = &self.main;
+        let m = main.read(cx);
+        let bindings = m.config.mouse_buttons.clone();
+        let learning = m.mouse_learning;
+        let scenes: Vec<(u64, String)> = m.config.scenes.iter().map(|s| (s.id, s.name.clone())).collect();
+        let theme = cx.theme();
+        let mut rows: Vec<Row> = bindings
+            .iter()
+            .map(|binding| {
+                let button = binding.button;
+                let mut options: Vec<(String, (i64, MouseAction))> =
+                    mouse_actions(&scenes, &m.config.audio.sounds).into_iter().map(|(label, action)| (label, (button, action))).collect();
+                if !options.iter().any(|(_, (_, a))| *a == binding.action) {
+                    options.push((tr("Ya no existe (no hace nada)", "No longer exists (does nothing)").into(), (button, binding.action)));
+                }
+                row(
+                    mouse_button_name(button),
+                    None,
+                    h_flex()
+                        .gap_1()
+                        .child(choice(("mouse-action", button as usize), main, options, (button, binding.action), false, |m, (b, a), cx| {
+                            m.set_mouse_action(b, a, cx)
+                        }))
+                        .child(
+                            Button::new(("mouse-remove", button as usize))
+                                .ghost()
+                                .small()
+                                .icon(IconName::Delete)
+                                .tooltip(tr("Quitar este botón", "Remove this button"))
+                                .on_click(on(main, move |m, _: &ClickEvent, _, cx| m.remove_mouse_button(button, cx))),
+                        ),
+                    cx,
+                )
+            })
+            .collect();
+        if learning {
+            rows.push(Row::new(
+                tr("Botones del ratón", "Mouse buttons"),
+                h_flex()
+                    .gap_3()
+                    .px_4()
+                    .py_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_sm()
+                            .text_color(theme.primary)
+                            .child(tr("Pulsa el botón del ratón que quieras asignar…", "Press the mouse button you want to assign…")),
+                    )
+                    .child(
+                        Button::new("mouse-learn-cancel")
+                            .white()
+                            .small()
+                            .label(tr("Cancelar", "Cancel"))
+                            .on_click(on(main, |m, _: &ClickEvent, _, cx| m.learn_mouse_button(false, cx))),
+                    ),
+            ));
+        } else if rows.is_empty() {
+            rows.push(row_note(tr("Todavía no hay botones asignados.", "No buttons assigned yet."), cx));
+        }
+        let missing_permission = (learning || !bindings.is_empty()) && !::platform::input::has_permission();
+        group(tr("Botones del ratón", "Mouse buttons"), rows, cx)
                     .when(missing_permission, |el| {
                         // Windows no pide permiso: si no se pudo instalar el gancho del
                         // ratón, sólo se arregla reiniciando la app.
@@ -1651,7 +1653,6 @@ impl SettingsView {
                             cx,
                         ))
                     })
-                    .child(card(rows, cx))
                     .child(footnote(
                         tr(
                             "Los botones extra del ratón (la rueda y los laterales; nunca el izquierdo ni el derecho) funcionan aunque estés en otra app, y allí dejan de hacer lo que hacían: por ejemplo, atrás y adelante en el navegador.",
@@ -1670,8 +1671,7 @@ impl SettingsView {
                                     .on_click(on(main, |m, _: &ClickEvent, _, cx| m.learn_mouse_button(true, cx))),
                             ),
                         )
-                    }),
-            )
+                    })
     }
 }
 
@@ -1732,12 +1732,9 @@ thread_local! {
     static RENDERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-impl Render for SettingsView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        #[cfg(test)]
-        RENDERS.with(|n| n.set(n.get() + 1));
-        let tab = self.tab;
-        let body = match tab {
+impl SettingsView {
+    fn section(&self, tab: usize, cx: &mut Context<Self>) -> Div {
+        match tab {
             0 => self.stream_tab(cx),
             1 => self.output_tab(cx),
             2 => self.video_tab(cx),
@@ -1745,7 +1742,47 @@ impl Render for SettingsView {
             4 => self.record_tab(cx),
             6 => self.live_tab(cx),
             7 => self.hotkeys_tab(cx),
-            _ => self.mouse_tab(cx),
+            _ => self.general_tab(cx),
+        }
+    }
+
+    /// Los ajustes de todas las secciones que coinciden con `query`, listos para
+    /// cambiarlos: título, entradilla y cuerpo.
+    fn results(&self, query: &str, cx: &mut Context<Self>) -> (String, String, Div) {
+        let mut total = 0;
+        let mut body = v_flex().gap_8();
+        for &ix in nav().iter().flat_map(|(_, sections)| *sections) {
+            let (section, found) = filtered(query, || self.section(ix, cx));
+            if found == 0 {
+                continue;
+            }
+            total += found;
+            let muted = cx.theme().muted_foreground;
+            let heading = h_flex()
+                .gap_2()
+                .child(section_icon(ix).size(px(16.)).text_color(muted))
+                .child(div().text_sm().font_semibold().child(tabs()[ix]));
+            body = body.child(v_flex().gap_4().child(heading).child(section));
+        }
+        let lead = match total {
+            0 => trf!("Ningún ajuste coincide con «{query}». Prueba con otra palabra.", "No setting matches “{query}”. Try another word."),
+            1 => tr("1 ajuste", "1 setting").to_string(),
+            n => trf!("{n} ajustes", "{n} settings"),
+        };
+        (tr("Resultados", "Results").to_string(), lead, body)
+    }
+}
+
+impl Render for SettingsView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        RENDERS.with(|n| n.set(n.get() + 1));
+        let tab = self.tab;
+        let query = self.query(cx);
+        let (title, lead, body) = if query.is_empty() {
+            (tabs()[tab].to_string(), section_lead(tab).to_string(), self.section(tab, cx))
+        } else {
+            self.results(&query, cx)
         };
         let theme = cx.theme();
         // La barra lateral la pinta `SettingsNav` (ver `open_with`): aquí la cabecera y el cuerpo.
@@ -1762,8 +1799,8 @@ impl Render for SettingsView {
                     .pb_4()
                     .border_b_1()
                     .border_color(theme.border)
-                    .child(div().text_xl().font_semibold().child(tabs()[tab]))
-                    .child(div().text_sm().text_color(theme.muted_foreground).child(section_lead(tab))),
+                    .child(div().text_xl().font_semibold().child(title))
+                    .child(div().text_sm().text_color(theme.muted_foreground).child(lead)),
             )
             .child(
                 div().flex_1().min_h_0().child(
@@ -1772,7 +1809,7 @@ impl Render for SettingsView {
                         .child(body.px_8().pt_6().pb_8())
                         .overflow_y_scrollbar()
                         // Cada sección con su desplazamiento: al cambiar de una a otra se empieza arriba.
-                        .id(("settings-body", tab)),
+                        .id(("settings-body", if query.is_empty() { tab } else { SECTIONS })),
                 ),
             )
     }

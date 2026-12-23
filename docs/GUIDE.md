@@ -21,13 +21,15 @@ At 50 or 60 fps, **Eco preview** limits the preview to 30 fps while streaming an
 | `Ctrl+Z` / `Ctrl+Shift+Z` (or `Ctrl+Y`) | Undo / redo |
 | `Ctrl+C` / `Ctrl+V` | Copy / paste a scene or source |
 | Arrows | Nudge the selected source |
-| `Ctrl++` / `Ctrl+-` | Chat text size |
+| `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Chat text size: larger, smaller, normal |
 
-**Global hotkeys** (Settings → Hotkeys) work with a game in front: push to talk, mute, scenes, break, save the replay, stream markers, start or stop streaming and recording. They read the keyboard without a hook, so they add no latency; the key also reaches the game, so pick one it doesn't use. Windows doesn't deliver keys typed into a program running as administrator unless SignalFrame runs as administrator too.
+**Global hotkeys** (Settings → Hotkeys and mouse) work with a game in front: push to talk, mute, scenes, break, save the replay, sounds, stream markers, start or stop streaming and recording, pause the recording. The extra mouse buttons can do the same. They read the keyboard without a hook, so they add no latency; the key also reaches the game, so pick one it doesn't use. Windows doesn't deliver keys typed into a program running as administrator unless SignalFrame runs as administrator too.
 
 ## Audio
 
-- Each mixer channel has a **filters** button: noise suppression (RNNoise), gate, expander, high/low-pass, 3-band equalizer, de-esser, compressor, gain, limiter, delay, mono and polarity. Reorder them, turn them off or start from a preset (clear voice, noisy room, broadcast voice).
+- Each mixer channel has a **filters** button: noise suppression (RNNoise), gate, expander, high/low-pass, 3-band equalizer, de-esser, compressor, gain, limiter, delay, mono and polarity. Reorder them, turn them off or start from a preset (clear voice, noisy room, broadcast voice), which you can undo. Each filter and setting says what it does.
+- **Listen** in the filters of a microphone plays your voice through the default Windows output, after the filters, even while the mic is muted on stream. Wear headphones. It turns off when you close the dialog.
+- **Sounds** (the note icon in the mixer) is the soundboard: MP3, WAV, M4A, AAC, FLAC or WMA files with their own volume and key. They go to the stream, and to you as well if you turn that on.
 - **+** in the mixer adds the sound of one app (Discord, music, the game) or another microphone, each with its own volume, mute and filters. An app also plays in *System audio*: mute that channel to control them separately.
 - **Lower the game while talking** (Settings → Audio) ducks system and app sound while you speak.
 - The mixer warns you if you talk while muted during a stream or recording.
@@ -37,7 +39,7 @@ At 50 or 60 fps, **Eco preview** limits the preview to 30 fps while streaming an
 - **Game mode** (Settings → Scenes and game, on by default): with a fullscreen game in front the preview drops to 5 fps. Streaming and recording are not affected.
 - **Automatic scenes**: pick a scene for each app and SignalFrame switches when you change to it.
 - **Break** (Controls) switches to a break scene and mutes the mic; pressing it again restores both. The **+** in Scenes also adds ready-made scenes (starting soon, be right back, thanks for watching).
-- **Instant replay** (Controls) keeps the last 15 s to 10 min in memory, already encoded, and saves them as a video in the recordings folder. While it runs the canvas size can't change.
+- **Instant replay** (Controls) keeps the last 5 s to 15 min in memory (30 s by default; choose it in the menu next to the button), already encoded, and saves them as a video in the recordings folder. While it runs the canvas size can't change.
 
 ## Destinations
 
@@ -81,8 +83,13 @@ To see and arrange a scene vertically without turning it on, click the phone ico
 
 ## Chat
 
-- Click a message to show it on stream, with its author's picture and emojis. Click it again (or its ✕ in the preview) to hide it.
-- The **Chat** source shows the latest Twitch and/or YouTube messages on the canvas, in one of several styles (bubbles, panel, transparent, light) with adjustable text, colors and spacing. Without a live chat, the preview shows sample messages that never go out on stream.
+- Twitch, YouTube and Kick share one panel. For Kick, type the channel in **Settings → Stream → Kick**: no account needed, read-only. It uses Kick's website, not an official API, so a change there can break it; the rest keeps working.
+- Click the icon next to a message to show it on stream, with its author's picture and emojis. Click it again (or its ✕ in the preview) to hide it. The **Chat message** source has its own font, colors and background, and can hide the message after a while.
+- Filter by platform, moderators and VIPs, subscribers or mentions, or search. Filters only change what you see.
+- Right-click a message to copy it, reply, see only that person's messages and, on Twitch, delete it or time its author out for 10 minutes.
+- The button in the header moves the chat to its own window, which can stay on top and remembers its place, size and text size. Another button switches the panel to the left or right side.
+- The top bar shows the total viewers and the number on each platform; “—” means a platform isn't answering.
+- The **Chat** source shows the latest messages from the platforms you choose on the canvas, in one of several styles (bubbles, panel, transparent, light) with adjustable text, colors and spacing. Without a live chat, the preview shows sample messages that never go out on stream.
 - Messages removed by moderators disappear from the canvas too.
 
 ## Effects and sources
@@ -93,7 +100,9 @@ To see and arrange a scene vertically without turning it on, click the phone ico
 
 ## Recording
 
-`Ctrl+Shift+R` records to MP4 or FLV, reusing the stream's encoded video (no second encode). The MP4 is finalized every few minutes, so a crash or power cut keeps everything up to that point. Recording stops cleanly if less than 2 GB of disk space is left.
+`Ctrl+Shift+R` records to MP4 or FLV, reusing the stream's encoded video (no second encode). The MP4 is finalized every few minutes, so a crash or power cut keeps everything up to that point. **Pause** (Controls) stops writing and continues in the same MP4 with no gap; the stream is not affected.
+
+Recording stops cleanly if less than 2 GB of disk space is left.
 
 ## Staying live
 
@@ -113,6 +122,12 @@ SignalFrame.exe --import-obs             # import
 ```
 
 Imports the active OBS profile and scene collection: canvas, encoder, bitrates, recording folder, stream service, Aitum Multistream outputs, microphone and the main canvas's scenes and sources. Your previous settings are backed up first, and a report lists anything without an equivalent. `--obs-dir <folder>` reads another OBS installation.
+
+## Moving to another PC
+
+**Settings → General → Export…** saves a `.sfpack` file with your settings, scenes, hotkeys, filters, images, videos, sounds and local web pages. **Import…** applies it on the other PC: it shows what it contains first, keeps a copy of what you had, and lists what to check afterwards, such as cameras and microphones.
+
+Stream keys and the Twitch and YouTube sessions are only included if you set a password. The password also encrypts all the settings. Without one, browser source URLs are readable in the file, and some alert services put a private token in them: don't share it.
 
 ## Files
 
