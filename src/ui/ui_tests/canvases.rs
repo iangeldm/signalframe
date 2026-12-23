@@ -230,6 +230,40 @@ fn youtube_vertical_signal_toggles_with_one_switch(cx: &mut TestAppContext) {
     main.update(cx, |m, _| m.engine.shutdown());
 }
 
+/// El vertical se puede ver y colocar sin activarlo: ni destinos ni ajustes cambian.
+#[gpui_kit::test]
+#[cfg_attr(not(debug_assertions), ignore = "los selectores de depuración sólo existen en debug")]
+fn the_vertical_canvas_can_be_previewed_without_enabling_it(cx: &mut TestAppContext) {
+    let (handle, main) = open(cx);
+    let destinations = main.update(cx, |m, cx| {
+        m.add_source("Color".into(), SourceKind::Color { rgb: 0x112233 }, cx);
+        m.config.destinations.clone()
+    });
+    let mut cx = gpui_kit::VisualTestContext::from_window(handle, cx);
+    cx.update(|window, cx| frame(window, cx));
+    let button = cx.debug_bounds("vertical-preview").expect("botón de ver en vertical");
+    cx.simulate_click(button.center(), gpui_kit::Modifiers::none());
+    main.update(&mut cx, |m, cx| {
+        assert_eq!(m.shown_canvases(), Canvas::ALL);
+        assert_eq!(m.canvas(), (1080, 1920), "se edita el vertical");
+        assert!(!m.config.vertical.enabled);
+        assert_eq!(m.config.destinations, destinations);
+        assert!(m.config.destinations.iter().all(|d| m.config.dest_canvas(d) == Canvas::Main));
+        // Lo que se añade mientras se ve también tiene su sitio en el vertical.
+        let id = m.add_source("Otro".into(), SourceKind::Color { rgb: 0 }, cx);
+        assert!(m.config.active_scene().sources.iter().find(|s| s.id == id).unwrap().vertical.is_some());
+        m.toggle_vertical_preview(cx);
+        assert_eq!((m.shown_canvases(), m.canvas()), (&[Canvas::Main][..], (1920, 1080)));
+        // Activarlo de verdad deja sin sentido el modo de sólo ver.
+        m.toggle_vertical_preview(cx);
+        m.set_vertical_enabled(true, cx);
+        assert!(!m.vertical_preview);
+        m.toggle_vertical_preview(cx);
+        assert!(!m.vertical_preview && m.shown_canvases() == Canvas::ALL);
+        m.engine.shutdown();
+    });
+}
+
 /// Con el vertical activado se ven los dos lienzos; se puede ocultar
 /// cualquiera, pero nunca los dos, y el que se vuelve a mostrar pasa a editarse.
 #[gpui_kit::test]

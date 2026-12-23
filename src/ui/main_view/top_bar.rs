@@ -4,6 +4,7 @@
 //! Barra superior.
 
 use super::*;
+use gpui_kit::component::Selectable as _;
 
 pub(super) struct TopBar {
     pub(super) main: Entity<MainView>,
@@ -149,7 +150,7 @@ impl Render for TopBar {
                         el.child(badge(format!("REC  {}", format_clock(stats.record_secs)), palette::live()))
                     })
                     .map(|el| {
-                        if !m.config.vertical.enabled {
+                        if !m.has_vertical() {
                             return el.child(
                                 div().text_xs().text_color(theme.muted_foreground).child(format!("{cw}×{ch}")),
                             );
@@ -205,6 +206,25 @@ impl Render for TopBar {
                                 .border_1()
                                 .border_color(theme.border)
                                 .children(Canvas::ALL.map(segment)),
+                        )
+                    })
+                    .when(!m.config.vertical.enabled, |el| {
+                        el.child(
+                            Button::new("vertical-preview")
+                                .debug_selector(|| "vertical-preview".into())
+                                .ghost()
+                                .small()
+                                .icon(AppIcon::Smartphone.icon())
+                                .selected(m.vertical_preview)
+                                .tooltip(if m.vertical_preview {
+                                    tr("Dejar de ver el lienzo vertical", "Stop previewing the vertical canvas")
+                                } else {
+                                    tr(
+                                        "Ver cómo queda en vertical, sin emitirlo",
+                                        "Preview it vertically, without streaming it",
+                                    )
+                                })
+                                .on_click(on(&main, |m, _: &ClickEvent, _, cx| m.toggle_vertical_preview(cx))),
                         )
                     })
                     .when(m.has_chat_accounts(), |el| {

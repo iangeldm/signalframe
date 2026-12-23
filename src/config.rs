@@ -2421,9 +2421,14 @@ impl Config {
     }
 
     pub fn ensure_vertical_layouts(&mut self) {
-        if !self.vertical.enabled {
-            return;
+        if self.vertical.enabled {
+            self.fill_vertical_layouts();
         }
+    }
+
+    /// Da posición vertical a las fuentes que no la tengan, aunque el lienzo
+    /// vertical esté apagado (para verlo sin activarlo).
+    pub fn fill_vertical_layouts(&mut self) {
         let (main, vertical) = (self.canvas_size(Canvas::Main), self.canvas_size(Canvas::Vertical));
         for source in self.scenes.iter_mut().flat_map(|s| s.sources.iter_mut()) {
             if source.vertical.is_none() {

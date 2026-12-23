@@ -191,6 +191,8 @@ pub struct MainView {
     pub chat_highlight: Option<crate::config::ChatHighlight>,
     /// Lienzo que se edita en el preview (ver `editing_canvas`).
     pub editing: Canvas,
+    /// Se ve el lienzo vertical aunque esté apagado (ver `toggle_vertical_preview`).
+    pub vertical_preview: bool,
     /// Espectadores en directo según cada plataforma (`None`: sin dato).
     pub viewers: Viewers,
     /// Se notifica cada segundo (CPU, memoria y fps de la barra de estado). El
@@ -318,6 +320,7 @@ impl MainView {
             updater,
             chat_highlight: None,
             editing: Canvas::Main,
+            vertical_preview: false,
             viewers: Viewers::default(),
             ticker,
             preview_signal,
@@ -425,11 +428,16 @@ impl MainView {
         if shown.contains(&self.editing) { self.editing } else { shown[0] }
     }
 
-    /// Lienzos que se ven en el preview, en orden: el vertical sólo si está
-    /// activado, y nunca ninguno.
+    /// Hay lienzo vertical: activado en Ajustes o sólo para verlo.
+    pub fn has_vertical(&self) -> bool {
+        self.config.vertical.enabled || self.vertical_preview
+    }
+
+    /// Lienzos que se ven en el preview, en orden: el vertical sólo si lo hay,
+    /// y nunca ninguno.
     pub fn shown_canvases(&self) -> &'static [Canvas] {
         let hidden = &self.config.ui.hidden_canvases;
-        if !self.config.vertical.enabled {
+        if !self.has_vertical() {
             return &[Canvas::Main];
         }
         match (hidden.contains(&Canvas::Main), hidden.contains(&Canvas::Vertical)) {
@@ -456,7 +464,7 @@ impl MainView {
     /// Muestra u oculta un lienzo en el preview. Siempre queda al menos uno y
     /// el que se muestra pasa a ser el que se edita.
     pub fn toggle_canvas_shown(&mut self, canvas: Canvas, cx: &mut Context<Self>) {
-        if !self.config.vertical.enabled {
+        if !self.has_vertical() {
             return;
         }
         let shown = self.shown_canvases();
@@ -479,9 +487,9 @@ impl MainView {
     /// fuentes que no la tengan y avisa al motor.
     pub fn vertical_changed(&mut self, cx: &mut Context<Self>) {
         let vertical = &self.config.vertical;
-        self.engine.set_vertical(vertical.enabled.then_some((vertical.width, vertical.height)));
-        if vertical.enabled {
-            self.config.ensure_vertical_layouts();
+        self.engine.set_vertical(self.has_vertical().then_some((vertical.width, vertical.height)));
+        if self.has_vertical() {
+            self.config.fill_vertical_layouts();
             self.engine.set_scene(self.config.active_scene());
         }
         self.engine.set_preview_canvases(self.shown_canvases());
@@ -491,11 +499,26 @@ impl MainView {
         cx.notify();
     }
 
+    /// Enseña u oculta el lienzo vertical sin activarlo: se puede ver y colocar,
+    /// pero no se emite ni cambian los destinos. No se recuerda entre sesiones.
+    pub fn toggle_vertical_preview(&mut self, cx: &mut Context<Self>) {
+        if self.config.vertical.enabled {
+            return;
+        }
+        self.vertical_preview = !self.vertical_preview;
+        if self.vertical_preview {
+            self.config.ui.hidden_canvases.clear();
+            self.editing = Canvas::Vertical;
+        }
+        self.vertical_changed(cx);
+    }
+
     /// Enciende o apaga el lienzo vertical. Al encenderlo, Instagram y TikTok
     /// pasan a él; al apagarlo, se desactivan los destinos que sólo tienen
     /// sentido en vertical (como una segunda señal de YouTube).
     pub fn set_vertical_enabled(&mut self, on: bool, cx: &mut Context<Self>) {
         self.config.vertical.enabled = on;
+        self.vertical_preview = false;
         for dest in self.config.destinations.iter_mut() {
             if on && dest.platform.is_vertical() {
                 dest.canvas = Canvas::Vertical;
@@ -671,6 +694,11 @@ impl MainView {
     pub fn scene_changed(&mut self, cx: &mut Context<Self>) {
         self.note_scene_switch();
         self.countdowns_on_shown();
+        // Una fuente nueva, o un paso deshecho de antes de haber lienzo
+        // vertical, no tiene posición en él.
+        if self.has_vertical() {
+            self.config.fill_vertical_layouts();
+        }
         self.history.record(&self.config.scenes, self.config.active_scene, true);
         self.engine.set_scenes(&self.config.scenes);
         self.engine.set_scene(self.config.active_scene());
@@ -735,8 +763,6 @@ impl MainView {
         let mut scenes = step.scenes;
         history::keep_countdown_state(&mut scenes, &self.config.scenes);
         let prev = std::mem::replace(&mut self.config.scenes, scenes);
-        // Un paso anterior a activar el lienzo vertical no tiene sus posiciones.
-        self.config.ensure_vertical_layouts();
         let current = (self.config.active_scene, self.selected);
         (self.config.active_scene, self.selected) =
             history::focus_after(&prev, &self.config.scenes, current, step.active_scene);

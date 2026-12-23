@@ -31,7 +31,7 @@ Ya existe y se amplía, no se rehace: chat Twitch + YouTube, espectadores en la 
 - [x] **17 · «Dispositivo de vídeo».** Renombrar «Cámara» en `config.rs`, `dialogs.rs` y `dock.rs`. No cambia `SourceKind::Camera` ni los nombres de tus fuentes.
 - [x] **18 · Chat a izquierda o derecha.** `UiSettings::chat_left`, orden en `Shell::render` y botón en la cabecera del panel.
 - [x] **19 · Duración de la repetición libre.** Campo de 5 a 900 s además de los valores fijos, también desde un menú junto al botón. Por defecto 30 s. Avisar de la memoria estimada (tope actual de 768 MiB).
-- [ ] **20 · Ver en vertical.** Botón en la barra superior que muestra el lienzo vertical aunque esté apagado. Usa `Engine::set_vertical` y `ensure_vertical_layouts` sin tocar `vertical.enabled`, así que no cambia destinos ni emite nada. Al cerrarlo deja de gastar GPU.
+- [x] **20 · Ver en vertical.** Botón en la barra superior que muestra el lienzo vertical aunque esté apagado. Usa `Engine::set_vertical` y `ensure_vertical_layouts` sin tocar `vertical.enabled`, así que no cambia destinos ni emite nada. Al cerrarlo deja de gastar GPU.
 
 ## Tanda 2: grabación y audio
 
@@ -117,3 +117,5 @@ Funciones nuevas suben `MINOR` según `docs/VERSIONING.md`.
 
 - Siguiente paso: la primera casilla sin marcar.
 - Perfil de pruebas: `SIGNALFRAME_CONFIG_DIR` apuntando a una carpeta temporal.
+- Línea base de consumo (0.6.0, `a54baae`): reposo 1,63 % CPU, 277 MB; grabando 2,33 % CPU, 23,4 % GPU, 331 MB. Está en `target/bench-baseline.json`.
+- Si `cargo` no arranca, falta `rustup.exe` en `~/.cargo/bin`: usar `~/.rustup/toolchains/stable-x86_64-pc-windows-msvc/bin`.
