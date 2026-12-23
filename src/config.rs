@@ -1408,7 +1408,7 @@ impl SourceKind {
         match self {
             SourceKind::Display { .. } => tr("Pantalla", "Screen"),
             SourceKind::Window { .. } => tr("Ventana", "Window"),
-            SourceKind::Camera { .. } => tr("Cámara", "Camera"),
+            SourceKind::Camera { .. } => tr("Dispositivo de vídeo", "Video device"),
             SourceKind::Image { .. } => tr("Imagen", "Image"),
             SourceKind::Video { .. } => tr("Vídeo", "Video"),
             SourceKind::Color { .. } => "Color",

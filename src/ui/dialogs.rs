@@ -269,14 +269,14 @@ fn pick_device(m: &mut MainView, kind: NewSource, found: Devices, window: &mut W
                 .collect(),
         ),
         _ => (
-            tr("Cámara", "Camera"),
-            tr("No se encontró ninguna cámara.", "No camera found."),
+            tr("Dispositivo de vídeo", "Video device"),
+            tr("No se encontró ninguna cámara ni capturadora.", "No camera or capture card found."),
             found
                 .cameras
                 .iter()
                 .map(|c| Choice {
                     title: c.name.clone(),
-                    detail: tr("Dispositivo de vídeo", "Video device").into(),
+                    detail: tr("Cámara o capturadora", "Camera or capture card").into(),
                     name: c.name.clone(),
                     kind: SourceKind::Camera { device_id: c.id.clone() },
                 })

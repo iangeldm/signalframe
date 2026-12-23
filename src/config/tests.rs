@@ -125,6 +125,8 @@ fn video_source_defaults_to_looping_with_sound() {
     let kind: SourceKind = serde_json::from_str(r#"{"Video":{"path":"/clip.mp4"}}"#).unwrap();
     assert_eq!(kind, SourceKind::Video { path: "/clip.mp4".into(), looping: true, muted: false });
     assert_eq!(kind.type_label(), "Vídeo");
+    let camera: SourceKind = serde_json::from_str(r#"{"Camera":{"device_id":"1"}}"#).unwrap();
+    assert_eq!(camera.type_label(), "Dispositivo de vídeo", "también son capturadoras");
     assert!(kind.supports_crop());
 }
 
