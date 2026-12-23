@@ -167,6 +167,31 @@ fn the_replay_length_can_be_typed(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+#[cfg_attr(not(debug_assertions), ignore = "los selectores de depuración sólo existen en debug")]
+fn only_microphones_can_be_listened_to(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, test_config());
+    let main = shell.read_with(cx, |shell, _| shell.main().clone());
+    let mut cx = gpui_kit::VisualTestContext::from_window(handle, cx);
+    for (input, listen) in [(AudioInputId::Mic, true), (AudioInputId::System, false)] {
+        cx.update(|window, cx| {
+            main.update(cx, |m, cx| crate::ui::audio_filters::open(m, input, window, cx));
+            frame(window, cx);
+        });
+        let button = cx.debug_bounds("filter-listen");
+        assert_eq!(button.is_some(), listen, "{input:?}");
+        if let Some(button) = button {
+            // Con el micro desactivado no hay nada que oír: avisa y no se queda encendido.
+            cx.simulate_click(button.center(), gpui_kit::Modifiers::none());
+        }
+        cx.update(|window, cx| {
+            window.close_dialog(cx);
+            frame(window, cx);
+        });
+    }
+    main.update(&mut cx, |m, _| m.engine.shutdown());
+}
+
+#[gpui_kit::test]
 fn templates_fill_both_canvases(cx: &mut TestAppContext) {
     let mut config = test_config();
     config.vertical.enabled = true;

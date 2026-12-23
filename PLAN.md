@@ -41,7 +41,7 @@ Ya existe y se amplía, no se rehace: chat Twitch + YouTube, espectadores en la 
   - Al reanudar se pide un keyframe y `Rebase` (`recorder.rs`) resta el hueco: sale **un solo MP4** continuo, sin recodificar. El directo no se entera.
   - Si la grabación comparte codificador con el directo, puede tardar en reanudar hasta el siguiente keyframe (2 s por defecto).
   - `MouseAction::ToggleRecordPause` para atajos. Contador y aviso de pausa visibles.
-- [ ] **22 · Escucharme con los filtros.** Botón «Escuchar» en `audio_filters.rs`.
+- [x] **22 · Escucharme con los filtros.** Botón «Escuchar» en `audio_filters.rs`.
   - Salida WASAPI nueva en `crates/platform`, alimentada en `AudioInput` justo después de los filtros. Funciona aunque el micro esté silenciado en el directo.
   - Se apaga al cerrar el diálogo. Aviso de usar auriculares.
   - **Riesgo principal:** que el audio del sistema vuelva a capturar tu voz. Hay que excluir el sonido del propio proceso de esa captura y probarlo.

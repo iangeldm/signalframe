@@ -19,7 +19,7 @@ use super::segment::Segmenter;
 use super::sys::PixelBuffer;
 use super::video_encoder::{FrameTick, KeyframeNeed, KeyframeRequester, VideoEncoder, VideoEncoderConfig};
 use crate::config::{
-    AudioSettings, Canvas, Config, CountdownState, Destination, EncoderKind, ExtraAudioKind, H264Profile, RateControl, Scene, Source,
+    AudioInputId, AudioSettings, Canvas, Config, CountdownState, Destination, EncoderKind, ExtraAudioKind, H264Profile, RateControl, Scene, Source,
     SourceKind, TransitionKind, TransitionSettings, VideoSettings,
 };
 use crate::i18n::tr;
@@ -978,6 +978,25 @@ impl Engine {
     /// Pico del micro mientras está silenciado (0 si se oye).
     pub fn take_silent_mic_peak(&self) -> f32 {
         self.inner.mixer.mic.take_silent_peak()
+    }
+
+    /// Hace que se oiga una entrada por la salida de audio, con sus filtros y
+    /// aunque esté silenciada (`None`: ninguna). `false` si no se puede: la
+    /// entrada no está en marcha o Windows la metería otra vez en el directo.
+    pub fn listen(&self, input: Option<AudioInputId>) -> bool {
+        let mixer = &self.inner.mixer;
+        let source = {
+            let sessions = self.inner.audio_sessions.lock();
+            let source = match input {
+                Some(AudioInputId::Mic) => sessions.mic.is_some().then(|| mixer.mic.clone()),
+                Some(AudioInputId::Extra(id)) => sessions.extras.get(&id).map(|e| e.input.clone()),
+                // Lo que suena en el equipo ya se oye.
+                Some(AudioInputId::System) | None => None,
+            };
+            source.filter(|_| !(sessions.system.is_some() && platform::playback::leaks_into_system_audio()))
+        };
+        mixer.set_monitored(source.as_ref());
+        source.is_some()
     }
 
     /// Reabre el micrófono y las cámaras cuando su dispositivo deja de ser el

@@ -20,6 +20,7 @@ mod capture_win;
 pub mod props;
 pub mod draw;
 pub mod picture;
+pub mod playback;
 pub mod media;
 pub mod com;
 pub mod keys;

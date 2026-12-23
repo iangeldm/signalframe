@@ -78,6 +78,8 @@ pub struct AudioInput {
     filtered: AtomicBool,
     /// Baja mientras se habla (ver `Ducker`).
     ducked: AtomicBool,
+    /// Se oye por los altavoces o auriculares, ya con sus filtros (ver `Monitor`).
+    monitored: AtomicBool,
     /// Pulsar para hablar: si está activo, si la tecla está pulsada y cuándo se soltó.
     talk_only: AtomicBool,
     talking: AtomicBool,
@@ -229,6 +231,7 @@ impl Default for AudioInput {
             voice_processing: AtomicBool::new(false),
             filtered: AtomicBool::new(false),
             ducked: AtomicBool::new(false),
+            monitored: AtomicBool::new(false),
             talk_only: AtomicBool::new(false),
             talking: AtomicBool::new(false),
             talk_end_ns: AtomicU64::new(0),
@@ -532,12 +535,16 @@ impl AudioInput {
     }
 
     /// Suma un bloque al `mix`. Devuelve true si la entrada aportó muestras a la mezcla.
+    #[cfg(test)]
     fn mix_into(&self, mix: &mut [f32], block_time: Instant) -> bool {
-        self.mix_ducked(mix, block_time, 1.0)
+        self.mix_ducked(mix, block_time, 1.0, None)
     }
 
-    /// Como `mix_into`, bajando la entrada a `duck` (en rampa) si le toca.
-    fn mix_ducked(&self, mix: &mut [f32], block_time: Instant, duck: f32) -> bool {
+    /// Como `mix_into`, bajando la entrada a `duck` (en rampa) si le toca. Si la
+    /// entrada se está escuchando, se suma también a `monitor` (tan largo como
+    /// `mix`), aunque esté silenciada en la mezcla.
+    fn mix_ducked(&self, mix: &mut [f32], block_time: Instant, duck: f32, monitor: Option<&mut [f32]>) -> bool {
+        let monitor = monitor.filter(|_| self.monitored.load(Ordering::Relaxed));
         let (mix, remainder) = mix.as_chunks_mut::<CHANNELS>();
         debug_assert!(remainder.is_empty());
         let mut buf = self.buf.lock();
@@ -580,10 +587,17 @@ impl AudioInput {
                     store_f32(&self.silent_peak, heard);
                 }
             }
+            if let Some(monitor) = monitor {
+                self.process_voice(&mut buf, n);
+                add_scaled(monitor, offset, buf.samples.range(..n), load_f32(&self.volume));
+            }
             buf.samples.drain(..n);
             return false;
         }
         self.process_voice(&mut buf, n);
+        if let Some(monitor) = monitor {
+            add_scaled(monitor, offset, buf.samples.range(..n), gain);
+        }
         let duck = if self.ducked.load(Ordering::Relaxed) { duck } else { 1.0 };
         let from = buf.duck.replace(duck).unwrap_or(duck);
         if from != 1.0 || duck != 1.0 {
@@ -611,6 +625,73 @@ impl AudioInput {
         buf.drain(..n);
         self.peak.raise(peak);
         true
+    }
+}
+
+/// Suma `samples` por `gain` a un bloque intercalado, desde el fotograma `offset`.
+fn add_scaled<'a>(block: &mut [f32], offset: usize, samples: impl Iterator<Item = &'a [f32; CHANNELS]>, gain: f32) {
+    for (out, sample) in block.as_chunks_mut::<CHANNELS>().0[offset..].iter_mut().zip(samples) {
+        for ch in 0..CHANNELS {
+            out[ch] += sample[ch] * gain;
+        }
+    }
+}
+
+/// Lo que se oye por los altavoces o auriculares: las entradas que se escuchan
+/// (`AudioInput::monitored`). Sólo existe mientras hace falta.
+struct Monitor {
+    block: Vec<f32>,
+    queue: Arc<MonitorQueue>,
+    _playback: Option<platform::playback::Playback>,
+}
+
+/// Puente entre el hilo del mezclador y el de la salida de audio.
+#[derive(Default)]
+struct MonitorQueue(Mutex<MonitorBuffer>);
+
+#[derive(Default)]
+struct MonitorBuffer {
+    samples: VecDeque<f32>,
+    /// Hay margen para sonar seguido (si se vacía, se vuelve a esperar a tenerlo).
+    primed: bool,
+}
+
+impl MonitorQueue {
+    /// Margen con el que se empieza a sonar: un bloque y medio del mezclador.
+    const PRIME: usize = BLOCK_FRAMES * CHANNELS * 3 / 2;
+    /// Más de esto es retraso acumulado: se tira lo más antiguo.
+    const MAX: usize = BLOCK_FRAMES * CHANNELS * 4;
+
+    fn push(&self, block: &[f32]) {
+        let mut buffer = self.0.lock();
+        buffer.samples.extend(block.iter().map(|s| soft_clip(*s)));
+        if buffer.samples.len() > Self::MAX {
+            let excess = buffer.samples.len() - Self::PRIME;
+            buffer.samples.drain(..excess & !1);
+        }
+    }
+
+    fn fill(&self, out: &mut [f32]) {
+        let mut buffer = self.0.lock();
+        buffer.primed |= buffer.samples.len() >= Self::PRIME;
+        if !buffer.primed {
+            return;
+        }
+        let n = out.len().min(buffer.samples.len());
+        for (out, sample) in out.iter_mut().zip(buffer.samples.drain(..n)) {
+            *out = sample;
+        }
+        buffer.primed = n == out.len();
+    }
+}
+
+impl Monitor {
+    fn new() -> Self {
+        let queue = Arc::new(MonitorQueue::default());
+        let source = queue.clone();
+        // Los tests no hacen sonar nada.
+        let playback = (!cfg!(test)).then(|| platform::playback::Playback::start(SAMPLE_RATE, move |out| source.fill(out)));
+        Self { block: vec![0.0; BLOCK_FRAMES * CHANNELS], queue, _playback: playback }
     }
 }
 
@@ -838,6 +919,7 @@ pub struct Mixer {
     limiter: Mutex<Limiter>,
     master_peak: PeakMeter,
     ducking: Mutex<Ducker>,
+    monitor: Mutex<Option<Monitor>>,
     running: AtomicBool,
 }
 
@@ -851,6 +933,7 @@ impl Mixer {
             limiter: Mutex::default(),
             master_peak: PeakMeter::default(),
             ducking: Mutex::default(),
+            monitor: Mutex::default(),
             running: AtomicBool::new(true),
         });
         let weak = Arc::downgrade(&mixer);
@@ -893,15 +976,24 @@ impl Mixer {
 
     fn process(&self, mix: &mut [f32], block_time: Instant, discontinuity: bool) {
         mix.fill(0.0);
-        self.mic.mix_into(mix, block_time);
+        let mut monitor = self.monitor.lock();
+        let mut heard = monitor.as_mut().map(|m| {
+            m.block.fill(0.0);
+            m.block.as_mut_slice()
+        });
+        self.mic.mix_ducked(mix, block_time, 1.0, heard.as_deref_mut());
         // En `mix` sólo está el micro: es el momento de medirlo.
         let duck = self.ducking.lock().next_gain(mix);
-        self.system.mix_ducked(mix, block_time, duck);
+        self.system.mix_ducked(mix, block_time, duck, None);
         self.media.lock().retain(|input| {
             let Some(input) = input.upgrade() else { return false };
-            input.mix_ducked(mix, block_time, duck);
+            input.mix_ducked(mix, block_time, duck, heard.as_deref_mut());
             true
         });
+        if let Some(monitor) = monitor.as_ref() {
+            monitor.queue.push(&monitor.block);
+        }
+        drop(monitor);
         // También sin entradas: el limitador retrasa la señal y tiene que
         // soltar lo último que sonó.
         let (frames, _) = mix.as_chunks_mut::<CHANNELS>();
@@ -930,6 +1022,22 @@ impl Mixer {
     /// Añade una entrada a la mezcla mientras siga viva.
     pub fn add_input(&self, input: &Arc<AudioInput>) {
         self.media.lock().push(Arc::downgrade(input));
+    }
+
+    /// Hace que se oiga `input` (y sólo ella) por la salida de audio, con sus
+    /// filtros. `None`: nada, y se cierra la salida.
+    pub fn set_monitored(&self, input: Option<&Arc<AudioInput>>) {
+        let mut monitor = self.monitor.lock();
+        let media: Vec<_> = self.media.lock().iter().filter_map(Weak::upgrade).collect();
+        for candidate in media.iter().chain([&self.mic]) {
+            candidate.monitored.store(input.is_some_and(|i| Arc::ptr_eq(i, candidate)), Ordering::Relaxed);
+        }
+        match input {
+            Some(_) => {
+                monitor.get_or_insert_with(Monitor::new);
+            }
+            None => *monitor = None,
+        }
     }
 
     pub fn set_ducking(&self, settings: Ducking) {
@@ -989,6 +1097,46 @@ impl Mixer {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_monitored_input_is_heard_filtered_even_when_muted() {
+        use crate::config::AudioFilter;
+        let mixer = Mixer::start();
+        mixer.shutdown();
+        std::thread::sleep(Duration::from_millis(60));
+        mixer.mic.set_filters(&[AudioFilter::Gain { db: -20.0 }.into()]);
+        mixer.mic.set_muted(true);
+        mixer.set_monitored(Some(&mixer.mic));
+        let mut mix = vec![0f32; BLOCK_FRAMES * CHANNELS];
+        for _ in 0..12 {
+            mixer.mic.push_interleaved(&vec![0.5; BLOCK_FRAMES * CHANNELS], CHANNELS, None);
+            mixer.process(&mut mix, Instant::now(), false);
+        }
+        assert!(mix.iter().all(|s| *s == 0.0), "silenciado en el directo");
+        let queue = mixer.monitor.lock().as_ref().unwrap().queue.clone();
+        let last = *queue.0.lock().samples.back().unwrap();
+        assert!((last - 0.05).abs() < 0.005, "suena con el filtro puesto: {last}");
+        assert!(queue.0.lock().samples.len() <= MonitorQueue::MAX, "el retraso no crece");
+        mixer.set_monitored(None);
+        assert!(mixer.monitor.lock().is_none() && !mixer.mic.monitored.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn the_monitor_waits_for_a_margin_instead_of_stuttering() {
+        let queue = MonitorQueue::default();
+        let block = vec![0.5f32; BLOCK_FRAMES * CHANNELS];
+        let mut out = vec![0f32; 480 * CHANNELS];
+        queue.push(&block);
+        queue.fill(&mut out);
+        assert!(out.iter().all(|s| *s == 0.0), "aún no hay margen");
+        queue.push(&block);
+        queue.fill(&mut out);
+        assert!(out.iter().all(|s| *s == 0.5));
+        for _ in 0..4 {
+            queue.fill(&mut out);
+        }
+        assert!(!queue.0.lock().primed, "vacía: vuelve a esperar");
+    }
+
     fn encode_noise(bitrate_kbps: u32) -> (usize, usize) {
         let mut enc = aac_encoder(SAMPLE_RATE, bitrate_kbps).expect("encoder");
         let (mut produced, mut bytes) = (0, 0);
@@ -1024,7 +1172,7 @@ mod tests {
     fn aac_reanchors_to_session_time_after_repeated_mixer_stalls() {
         let mixer = Mixer {
             mic: Arc::default(), system: Arc::default(), media: Mutex::default(),
-            encodings: Mutex::default(), limiter: Mutex::default(), master_peak: Default::default(), ducking: Default::default(), running: AtomicBool::new(false),
+            encodings: Mutex::default(), limiter: Mutex::default(), master_peak: Default::default(), ducking: Default::default(), monitor: Mutex::default(), running: AtomicBool::new(false),
         };
         let (tx, rx) = std::sync::mpsc::channel();
         let epoch = mixer.start_encoding(160, Box::new(move |pkt| {
@@ -1054,7 +1202,7 @@ mod tests {
     fn a_second_rate_keeps_the_clock_of_the_first() {
         let mixer = Mixer {
             mic: Arc::default(), system: Arc::default(), media: Mutex::default(),
-            encodings: Mutex::default(), limiter: Mutex::default(), master_peak: Default::default(), ducking: Default::default(), running: AtomicBool::new(false),
+            encodings: Mutex::default(), limiter: Mutex::default(), master_peak: Default::default(), ducking: Default::default(), monitor: Mutex::default(), running: AtomicBool::new(false),
         };
         let (tx, rx) = std::sync::mpsc::channel();
         let tx2 = tx.clone();
@@ -1084,7 +1232,7 @@ mod tests {
         let encode = |resync: bool| {
             let mixer = Mixer {
                 mic: Arc::default(), system: Arc::default(), media: Mutex::default(),
-                encodings: Mutex::default(), limiter: Mutex::default(), master_peak: Default::default(), ducking: Default::default(), running: AtomicBool::new(false),
+                encodings: Mutex::default(), limiter: Mutex::default(), master_peak: Default::default(), ducking: Default::default(), monitor: Mutex::default(), running: AtomicBool::new(false),
             };
             let (tx, rx) = std::sync::mpsc::channel();
             let epoch = mixer.start_encoding(160, Box::new(move |pkt| {
@@ -1282,6 +1430,7 @@ mod tests {
             limiter: Mutex::default(),
             master_peak: PeakMeter::default(),
             ducking: Mutex::default(),
+            monitor: Mutex::default(),
             running: AtomicBool::new(false),
         };
         let input = Arc::new(AudioInput::default());
@@ -1307,6 +1456,7 @@ mod tests {
             limiter: Mutex::default(),
             master_peak: PeakMeter::default(),
             ducking: Mutex::default(),
+            monitor: Mutex::default(),
             running: AtomicBool::new(false),
         };
         let mut mix = vec![0f32; BLOCK_FRAMES * CHANNELS];
@@ -1341,6 +1491,7 @@ mod tests {
             limiter: Mutex::default(),
             master_peak: PeakMeter::default(),
             ducking: Mutex::default(),
+            monitor: Mutex::default(),
             running: AtomicBool::new(false),
         };
         mixer.mic.set_voice_processing(true);

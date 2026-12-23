@@ -31,7 +31,7 @@ Reglas para todo lo nuevo:
 
 - [x] Varios micrófonos o entradas de audio, cada uno con su nombre.
 - [x] Audio por aplicación (juego, Discord, música por separado).
-- [ ] Monitoreo en auriculares, con salida elegible y modo por pista (solo oír, solo emitir o ambos).
+- [ ] Monitoreo en auriculares durante todo el directo (al ajustar los filtros ya se puede), con salida elegible y modo por pista (solo oír, solo emitir o ambos).
 - [ ] Retardo de sincronía por entrada (cámara frente a micrófono), con un asistente que lo calcule con una palmada.
 - [ ] Balance (paneo) por entrada. Mono e inversión de polaridad ya son filtros.
 - [ ] Pistas de audio: elegir qué va al directo, a la grabación y al clip (por ejemplo, música fuera del VOD).

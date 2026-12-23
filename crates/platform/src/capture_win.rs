@@ -152,7 +152,7 @@ const FRIENDLY_NAME: PROPERTYKEY = PROPERTYKEY {
     pid: 14,
 };
 
-fn enumerator() -> Option<IMMDeviceEnumerator> {
+pub(crate) fn enumerator() -> Option<IMMDeviceEnumerator> {
     crate::com::ensure();
     // SAFETY: crea el enumerador de dispositivos de audio del sistema.
     unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok() }
@@ -257,7 +257,7 @@ pub(crate) fn default_device(video: bool) -> Option<Device> {
 // ---------- Audio (WASAPI) ----------
 
 /// Formato float32 intercalado de `channels` canales a `rate`.
-fn float_format(rate: u32, channels: u16) -> WAVEFORMATEXTENSIBLE {
+pub(crate) fn float_format(rate: u32, channels: u16) -> WAVEFORMATEXTENSIBLE {
     let block = channels * 4;
     WAVEFORMATEXTENSIBLE {
         Format: WAVEFORMATEX {
@@ -340,6 +340,9 @@ fn process_loopback_client(pid: u32, include: bool) -> Option<IAudioClient> {
     }
 }
 
+/// El audio del sistema se está capturando sin poder excluir el de SignalFrame.
+pub(crate) static LOOPBACK_HAS_OWN_AUDIO: AtomicBool = AtomicBool::new(false);
+
 /// Hilo que lee de un cliente de audio de WASAPI y entrega bloques float32.
 fn audio_loop(device: IMMDevice, loopback: bool, rate: u32, handler: Arc<dyn SampleHandler>, stop: Arc<AtomicBool>) -> Result<(), String> {
     let format = float_format(rate, 2);
@@ -349,6 +352,9 @@ fn audio_loop(device: IMMDevice, loopback: bool, rate: u32, handler: Arc<dyn Sam
         // El sonido del sistema, sin el de SignalFrame (como en macOS); si Windows
         // no lo admite, el de la salida predeterminada entero.
         let own = if loopback { process_loopback_client(std::process::id(), false) } else { None };
+        if loopback {
+            LOOPBACK_HAS_OWN_AUDIO.store(own.is_none(), Ordering::Relaxed);
+        }
         if loopback && own.is_none() {
             log::info!("Audio del sistema: Windows no permite excluir el de SignalFrame; se captura la salida entera");
         }
@@ -367,6 +373,7 @@ fn audio_loop(device: IMMDevice, loopback: bool, rate: u32, handler: Arc<dyn Sam
             }
             // El cliente sin SignalFrame no aceptó el formato: la salida entera.
             log::info!("Audio del sistema: sin exclusión de SignalFrame ({e})");
+            LOOPBACK_HAS_OWN_AUDIO.store(true, Ordering::Relaxed);
             client = device.Activate(CLSCTX_ALL, None).map_err(|e| e.to_string())?;
             client
                 .Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 1_000_000, 0, (&raw const format).cast(), None)
@@ -402,7 +409,7 @@ fn audio_loop(device: IMMDevice, loopback: bool, rate: u32, handler: Arc<dyn Sam
 }
 
 /// Id de la salida de audio predeterminada (para notar que cambia).
-fn default_render_id() -> Option<String> {
+pub(crate) fn default_render_id() -> Option<String> {
     let enumerator = enumerator()?;
     // SAFETY: consulta del dispositivo predeterminado; la cadena se libera tras copiarla.
     unsafe {
@@ -417,7 +424,17 @@ fn default_render_id() -> Option<String> {
 /// Sonido de `pid` y de sus procesos hijos (el navegador de las fuentes web)
 /// mientras `keep` devuelva `true`.
 pub(crate) fn process_tree_audio(pid: u32, rate: u32, handler: &Arc<dyn SampleHandler>, keep: &dyn Fn() -> bool) -> Result<(), String> {
-    let client = process_loopback_client(pid, true).ok_or("Windows no admite capturar el audio de un proceso")?;
+    loopback_audio(pid, true, rate, handler, keep)
+}
+
+/// Sonido de SignalFrame (`include`) o el de todo lo demás.
+#[cfg(test)]
+pub(crate) fn own_process_audio(include: bool, rate: u32, handler: &Arc<dyn SampleHandler>, keep: &dyn Fn() -> bool) -> Result<(), String> {
+    loopback_audio(std::process::id(), include, rate, handler, keep)
+}
+
+fn loopback_audio(pid: u32, include: bool, rate: u32, handler: &Arc<dyn SampleHandler>, keep: &dyn Fn() -> bool) -> Result<(), String> {
+    let client = process_loopback_client(pid, include).ok_or("Windows no admite capturar el audio de un proceso")?;
     let format = float_format(rate, 2);
     let flags = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
     // SAFETY: el formato vive durante la inicialización.

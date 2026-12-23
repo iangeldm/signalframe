@@ -7,6 +7,7 @@ use crate::config::{AudioFilter, AudioInputId, ExtraAudioKind, FilterPreset, Fil
 use crate::engine::devices;
 use crate::i18n::tr;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::notification::Notification;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
@@ -31,8 +32,15 @@ pub fn open(m: &mut MainView, input: AudioInputId, window: &mut Window, cx: &mut
     let filters = m.config.audio.filters(input).to_vec();
     let main = cx.entity().downgrade();
     let editor = cx.new(|cx| {
-        let mut editor = FilterEditor { main, input, filters, sliders: Vec::new(), _subs: Vec::new() };
+        let mut editor = FilterEditor { main, input, filters, listening: false, sliders: Vec::new(), _subs: Vec::new() };
         editor.rebuild(cx);
+        // Al cerrar el diálogo se deja de oír.
+        cx.on_release(|this: &mut FilterEditor, cx| {
+            if this.listening {
+                this.main.update(cx, |m, _| m.engine.listen(None)).ok();
+            }
+        })
+        .detach();
         editor
     });
     window.open_dialog(cx, move |dialog, _, _| dialog.title(title.clone()).w(px(560.)).child(editor.clone()));
@@ -43,6 +51,8 @@ struct FilterEditor {
     input: AudioInputId,
     /// Copia de los filtros de la entrada: sólo se editan desde aquí.
     filters: Vec<FilterSlot>,
+    /// Se oye la entrada por los auriculares.
+    listening: bool,
     /// Un deslizador por ajuste de cada filtro.
     sliders: Vec<Vec<Entity<SliderState>>>,
     _subs: Vec<Subscription>,
@@ -84,6 +94,35 @@ impl FilterEditor {
                 }
             })
             .ok();
+        cx.notify();
+    }
+
+    /// Se puede escuchar: los micrófonos. Lo que suena en el equipo ya se oye.
+    fn can_listen(&self, cx: &App) -> bool {
+        let Some(main) = self.main.upgrade() else { return false };
+        let audio = &main.read(cx).config.audio;
+        match self.input {
+            AudioInputId::Mic => true,
+            AudioInputId::System => false,
+            AudioInputId::Extra(id) => {
+                audio.extras.iter().any(|e| e.id == id && matches!(e.kind, ExtraAudioKind::Device { .. }))
+            }
+        }
+    }
+
+    fn toggle_listen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let wanted = !self.listening;
+        let input = wanted.then_some(self.input);
+        self.listening = self.main.update(cx, |m, _| m.engine.listen(input)).unwrap_or(false);
+        if wanted && !self.listening {
+            window.push_notification(
+                Notification::warning(tr(
+                    "Activa la entrada en el mezclador para poder escucharla.",
+                    "Enable the input in the mixer to listen to it.",
+                )),
+                cx,
+            );
+        }
         cx.notify();
     }
 
@@ -187,7 +226,23 @@ impl Render for FilterEditor {
         };
         v_flex()
             .gap_3()
-            .child(h_flex().gap_2().child(add).child(presets))
+            .child(h_flex().gap_2().child(add).child(presets).child(div().flex_1()).when(self.can_listen(cx), |el| {
+                el.child(
+                    Button::new("filter-listen")
+                        .debug_selector(|| "filter-listen".into())
+                        .small()
+                        .icon(lucide("headphones"))
+                        .map(|b| if self.listening { b.danger() } else { b.secondary() })
+                        .label(if self.listening { tr("Dejar de escuchar", "Stop listening") } else { tr("Escucharme", "Listen") })
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_listen(window, cx))),
+                )
+            }))
+            .when(self.listening, |el| {
+                el.child(div().text_xs().text_color(palette::warn()).child(tr(
+                    "Usa auriculares: con altavoces, el micro se oiría a sí mismo. Sólo lo oyes tú, con un ligero retraso.",
+                    "Use headphones: with speakers, the mic would pick itself up. Only you hear it, slightly delayed.",
+                )))
+            })
             .child(
                 v_flex()
                     .max_h(px(440.))
