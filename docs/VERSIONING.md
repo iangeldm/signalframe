@@ -43,4 +43,4 @@ History:
 
 `./scripts/release.ps1 -DryRun` only builds and packages the current version into `dist/`, without publishing.
 
-When the version is already set in `Cargo.toml` (as `0.6.0` is now), `release.ps1` with that same number makes an empty `chore(release)` commit instead of a bump.
+When the version is already set in `Cargo.toml` (as `0.7.0` is now), `release.ps1` with that same number makes an empty `chore(release)` commit instead of a bump.
