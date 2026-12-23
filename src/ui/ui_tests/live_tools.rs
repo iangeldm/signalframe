@@ -191,6 +191,37 @@ fn only_microphones_can_be_listened_to(cx: &mut TestAppContext) {
     main.update(&mut cx, |m, _| m.engine.shutdown());
 }
 
+/// Un preajuste pisa los filtros que hubiera: se puede deshacer hasta el siguiente cambio.
+#[gpui_kit::test]
+#[cfg_attr(not(debug_assertions), ignore = "los selectores de depuración sólo existen en debug")]
+fn a_filter_preset_can_be_undone(cx: &mut TestAppContext) {
+    use crate::config::{FilterPreset, FilterSlot};
+    let mut config = test_config();
+    let mine: Vec<FilterSlot> = vec![AudioFilter::Gain { db: 4.0 }.into()];
+    *config.audio.filters_mut(AudioInputId::Mic).unwrap() = mine.clone();
+    let (handle, shell) = open_shell(cx, config);
+    let main = shell.read_with(cx, |shell, _| shell.main().clone());
+    let mut cx = gpui_kit::VisualTestContext::from_window(handle, cx);
+    let filters = |cx: &mut gpui_kit::VisualTestContext| main.read_with(cx, |m, _| m.config.audio.filters(AudioInputId::Mic).to_vec());
+    cx.update(|window, cx| {
+        main.update(cx, |m, cx| crate::ui::audio_filters::open(m, AudioInputId::Mic, window, cx));
+        frame(window, cx);
+    });
+    let click = |cx: &mut gpui_kit::VisualTestContext, id: &'static str| {
+        let bounds = cx.debug_bounds(id).unwrap_or_else(|| panic!("no está {id}"));
+        cx.simulate_click(bounds.center(), gpui_kit::Modifiers::none());
+        cx.update(|window, cx| frame(window, cx));
+    };
+    assert!(cx.debug_bounds("filter-undo").is_none());
+    click(&mut cx, "filter-preset-0");
+    assert_eq!(filters(&mut cx), FilterPreset::Voice.filters());
+    click(&mut cx, "filter-row-2");
+    click(&mut cx, "filter-undo");
+    assert_eq!(filters(&mut cx), mine);
+    assert!(cx.debug_bounds("filter-row-1").is_none());
+    main.update(&mut cx, |m, _| m.engine.shutdown());
+}
+
 #[gpui_kit::test]
 fn sounds_are_added_assigned_to_a_key_and_removed(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, test_config());

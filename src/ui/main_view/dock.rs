@@ -849,21 +849,6 @@ impl Dock {
         panel("Fuentes", "Sources", actions, body, cx)
     }
 
-    /// Tramos de la escala de color de `meters::segments` hasta `db`, con opacidad `alpha`.
-    pub(super) fn meter_scale(db: f32, alpha: f32) -> Div {
-        let segments = meters::segments(db);
-        let last = segments.len().saturating_sub(1);
-        h_flex().size_full().children(segments.into_iter().enumerate().map(|(i, (width, from, to))| {
-            div()
-                .h_full()
-                .w(relative(width))
-                .flex_none()
-                .when(i == 0, |d| d.rounded_l_full())
-                .when(i == last, |d| d.rounded_r_full())
-                .bg(meters::segment_fill(from.opacity(alpha), to.opacity(alpha)))
-        }))
-    }
-
     /// Par de barras L/R (huecos `slot` y `slot + 1` de `meter_slots`). Activas,
     /// el fondo deja ver tenue la escala de color (verde → amarillo → rojo según
     /// la zona de dB) y el nivel la pinta entera encima; desactivadas o en
@@ -874,7 +859,7 @@ impl Dock {
         let bar = |slot: usize| {
             let slots = self.meter_slots.clone();
             let track = div().relative().h(px(4.)).w_full().rounded_full().bg(theme.muted).overflow_hidden();
-            track.when(active, |track| track.child(Self::meter_scale(0., 0.2))).child(
+            track.when(active, |track| track.child(meter_scale(0., 0.2))).child(
                 canvas(
                     move |bounds, window, _| {
                         slots.borrow_mut()[slot] = Some((bounds, window.content_mask().bounds));
@@ -1816,6 +1801,21 @@ impl Render for Dock {
                 ),
         )
     }
+}
+
+/// Tramos de la escala de color de `meters::segments` hasta `db`, con opacidad `alpha`.
+pub fn meter_scale(db: f32, alpha: f32) -> Div {
+    let segments = meters::segments(db);
+    let last = segments.len().saturating_sub(1);
+    h_flex().size_full().children(segments.into_iter().enumerate().map(|(i, (width, from, to))| {
+        div()
+            .h_full()
+            .w(relative(width))
+            .flex_none()
+            .when(i == 0, |d| d.rounded_l_full())
+            .when(i == last, |d| d.rounded_r_full())
+            .bg(meters::segment_fill(from.opacity(alpha), to.opacity(alpha)))
+    }))
 }
 
 /// Pinta el nivel de cada vúmetro sobre su pista (ver `MeterSlots`), igual que

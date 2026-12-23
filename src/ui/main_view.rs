@@ -65,6 +65,7 @@ pub use dock::preflight_problems;
 pub use live_tools::combo_name;
 use live_tools::{LiveTools, SceneTemplate};
 pub use dock::format_count;
+pub use dock::meter_scale;
 #[cfg(test)]
 pub use dock::HOLD_TO_TOGGLE;
 use preview::*;
@@ -202,6 +203,8 @@ pub struct MainView {
     pub editing: Canvas,
     /// Se ve el lienzo vertical aunque esté apagado (ver `toggle_vertical_preview`).
     pub vertical_preview: bool,
+    /// Vúmetros del mezclador, para enseñar el nivel también en otros sitios.
+    pub meters: Option<Entity<Meters>>,
     /// Espectadores en directo según cada plataforma (`None`: sin dato).
     pub viewers: Viewers,
     /// Se notifica cada segundo (CPU, memoria y fps de la barra de estado). El
@@ -334,6 +337,7 @@ impl MainView {
             chat_window: None,
             editing: Canvas::Main,
             vertical_preview: false,
+            meters: None,
             viewers: Viewers::default(),
             ticker,
             preview_signal,
@@ -1782,6 +1786,7 @@ impl Shell {
         let main = cx.new(|cx| MainView::new(config, engine.clone(), cx));
         let top = cx.new(|cx| TopBar::new(main.clone(), cx));
         let meters = cx.new(|cx| Meters::new(engine.clone(), cx));
+        main.update(cx, |m, _| m.meters = Some(meters.clone()));
         let meter_slots = MeterSlots::default();
         let dock = cx.new(|cx| Dock::new(main.clone(), meters.clone(), meter_slots.clone(), cx));
         let status = cx.new(|cx| StatusBar::new(main.clone(), cx));

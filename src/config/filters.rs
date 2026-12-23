@@ -34,6 +34,8 @@ pub enum AudioFilter {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FilterParam {
     pub label: &'static str,
+    /// Qué cambia al moverlo (puede ir vacío si el nombre ya lo dice).
+    pub hint: &'static str,
     pub unit: &'static str,
     pub min: f32,
     pub max: f32,
@@ -76,47 +78,121 @@ impl AudioFilter {
         }
     }
 
+    /// Para qué sirve, en una frase.
+    pub fn hint(&self) -> &'static str {
+        match self {
+            Self::Gain { .. } => tr("Sube o baja el volumen antes del resto de filtros.", "Raises or lowers the volume before the rest of the filters."),
+            Self::HighPass { .. } => tr(
+                "Quita los graves que no son voz: golpes de aire, pisadas y zumbidos.",
+                "Removes the lows that aren't voice: plosives, footsteps and hum.",
+            ),
+            Self::LowPass { .. } => tr("Quita los agudos: siseos y chasquidos.", "Removes the highs: hiss and clicks."),
+            Self::NoiseSuppression { .. } => tr(
+                "Separa tu voz del ruido de fondo, como ventiladores o teclado, mientras hablas.",
+                "Separates your voice from background noise, like fans or a keyboard, while you talk.",
+            ),
+            Self::Gate { .. } => tr(
+                "Silencia la entrada cuando no hablas. Corta de golpe: el expansor es más natural.",
+                "Mutes the input when you're not talking. It cuts abruptly: the expander sounds more natural.",
+            ),
+            Self::Expander { .. } => tr(
+                "Baja poco a poco el ruido que queda entre frases.",
+                "Gradually lowers the noise left between sentences.",
+            ),
+            Self::Equalizer { .. } => tr("Da cuerpo, claridad o brillo a la voz.", "Gives the voice body, clarity or brightness."),
+            Self::Compressor { .. } => tr(
+                "Iguala el volumen: los gritos no saturan y lo que dices bajito se oye.",
+                "Evens out the volume: shouting doesn't clip and quiet words are heard.",
+            ),
+            Self::DeEsser { .. } => tr("Suaviza las eses que pinchan al oído.", "Softens harsh S sounds."),
+            Self::Limiter { .. } => tr(
+                "Un tope que el sonido nunca pasa. Va el último.",
+                "A ceiling the sound never goes over. It goes last.",
+            ),
+            Self::Delay { .. } => tr(
+                "Retrasa el sonido si se oye antes de que se vea.",
+                "Delays the sound if it's heard before it's seen.",
+            ),
+            Self::Mono => tr(
+                "Reparte el sonido por igual en los dos lados. Útil si sólo se oye por uno.",
+                "Spreads the sound evenly across both sides. Useful if it's only heard on one.",
+            ),
+            Self::InvertPolarity => tr(
+                "Da la vuelta a la onda. Prueba si dos micrófonos a la vez suenan huecos.",
+                "Flips the wave. Try it if two microphones together sound hollow.",
+            ),
+        }
+    }
+
+    /// El mismo filtro con sus valores de serie.
+    pub fn reset(&self) -> AudioFilter {
+        let same = |f: &&AudioFilter| std::mem::discriminant(*f) == std::mem::discriminant(self);
+        Self::DEFAULTS.iter().find(same).copied().unwrap_or(*self)
+    }
+
     /// Ajustes del filtro: descripción y valor modificable.
     pub fn params_mut(&mut self) -> Vec<(FilterParam, &mut f32)> {
-        fn p(label: &'static str, unit: &'static str, min: f32, max: f32, step: f32) -> FilterParam {
-            FilterParam { label, unit, min, max, step }
+        fn p(label: &'static str, hint: &'static str, unit: &'static str, min: f32, max: f32, step: f32) -> FilterParam {
+            FilterParam { label, hint, unit, min, max, step }
         }
         let threshold = tr("Umbral", "Threshold");
-        let release = tr("Recuperación", "Release");
+        let ratio_label = tr("Relación", "Ratio");
+        let release = || {
+            p(tr("Recuperación", "Release"), tr("Lo que tarda en volver a la normalidad", "How long it takes to go back to normal"), "ms", 5.0, 1_000.0, 5.0)
+        };
         match self {
-            Self::Gain { db } => vec![(p(tr("Ganancia", "Gain"), "dB", -30.0, 30.0, 0.5), db)],
-            Self::HighPass { hz } => vec![(p(tr("Corte", "Cutoff"), "Hz", 20.0, 400.0, 5.0), hz)],
-            Self::LowPass { hz } => vec![(p(tr("Corte", "Cutoff"), "Hz", 2_000.0, 20_000.0, 100.0), hz)],
-            Self::NoiseSuppression { amount } => vec![(p(tr("Intensidad", "Amount"), "%", 0.0, 100.0, 5.0), amount)],
+            Self::Gain { db } => vec![(p(tr("Ganancia", "Gain"), "", "dB", -30.0, 30.0, 0.5), db)],
+            Self::HighPass { hz } => vec![(
+                p(tr("Corte", "Cutoff"), tr("Quita lo más grave que este tono", "Removes anything lower than this pitch"), "Hz", 20.0, 400.0, 5.0),
+                hz,
+            )],
+            Self::LowPass { hz } => vec![(
+                p(tr("Corte", "Cutoff"), tr("Quita lo más agudo que este tono", "Removes anything higher than this pitch"), "Hz", 2_000.0, 20_000.0, 100.0),
+                hz,
+            )],
+            Self::NoiseSuppression { amount } => vec![(
+                p(
+                    tr("Intensidad", "Amount"),
+                    tr("Bájala si la voz suena metálica", "Lower it if your voice sounds metallic"),
+                    "%",
+                    0.0,
+                    100.0,
+                    5.0,
+                ),
+                amount,
+            )],
             Self::Gate { open_db, close_db, hold_ms, release_ms } => vec![
-                (p(tr("Se abre a", "Opens at"), "dB", -80.0, 0.0, 1.0), open_db),
-                (p(tr("Se cierra a", "Closes at"), "dB", -80.0, 0.0, 1.0), close_db),
-                (p(tr("Espera", "Hold"), "ms", 0.0, 1_000.0, 10.0), hold_ms),
-                (p(release, "ms", 5.0, 1_000.0, 5.0), release_ms),
+                (p(tr("Se abre a", "Opens at"), tr("Más fuerte que esto, se oye", "Louder than this, it's heard"), "dB", -80.0, 0.0, 1.0), open_db),
+                (p(tr("Se cierra a", "Closes at"), tr("Más flojo que esto, se silencia", "Quieter than this, it's muted"), "dB", -80.0, 0.0, 1.0), close_db),
+                (p(tr("Espera", "Hold"), tr("Sigue abierta entre palabras", "Stays open between words"), "ms", 0.0, 1_000.0, 10.0), hold_ms),
+                (release(), release_ms),
             ],
             Self::Expander { threshold_db, ratio, release_ms } => vec![
-                (p(threshold, "dB", -80.0, 0.0, 1.0), threshold_db),
-                (p(tr("Relación", "Ratio"), ":1", 1.0, 20.0, 0.5), ratio),
-                (p(release, "ms", 5.0, 1_000.0, 5.0), release_ms),
+                (p(threshold, tr("Baja lo que suene más flojo que esto", "Lowers anything quieter than this"), "dB", -80.0, 0.0, 1.0), threshold_db),
+                (p(ratio_label, tr("Cuánto lo baja", "How much it lowers it"), ":1", 1.0, 20.0, 0.5), ratio),
+                (release(), release_ms),
             ],
             Self::Equalizer { low_db, mid_db, high_db } => vec![
-                (p(tr("Graves", "Low"), "dB", -20.0, 20.0, 0.5), low_db),
-                (p(tr("Medios", "Mid"), "dB", -20.0, 20.0, 0.5), mid_db),
-                (p(tr("Agudos", "High"), "dB", -20.0, 20.0, 0.5), high_db),
+                (p(tr("Graves", "Low"), tr("Cuerpo", "Body"), "dB", -20.0, 20.0, 0.5), low_db),
+                (p(tr("Medios", "Mid"), tr("Presencia", "Presence"), "dB", -20.0, 20.0, 0.5), mid_db),
+                (p(tr("Agudos", "High"), tr("Brillo", "Brightness"), "dB", -20.0, 20.0, 0.5), high_db),
             ],
             Self::Compressor { threshold_db, ratio, attack_ms, release_ms, makeup_db } => vec![
-                (p(threshold, "dB", -60.0, 0.0, 1.0), threshold_db),
-                (p(tr("Relación", "Ratio"), ":1", 1.0, 32.0, 0.5), ratio),
-                (p(tr("Ataque", "Attack"), "ms", 1.0, 200.0, 1.0), attack_ms),
-                (p(release, "ms", 5.0, 1_000.0, 5.0), release_ms),
-                (p(tr("Compensación", "Makeup"), "dB", -12.0, 24.0, 0.5), makeup_db),
+                (p(threshold, tr("Actúa sobre lo que suene más fuerte que esto", "Acts on anything louder than this"), "dB", -60.0, 0.0, 1.0), threshold_db),
+                (p(ratio_label, tr("Cuánto lo baja", "How much it lowers it"), ":1", 1.0, 32.0, 0.5), ratio),
+                (p(tr("Ataque", "Attack"), tr("Lo que tarda en actuar", "How long it takes to act"), "ms", 1.0, 200.0, 1.0), attack_ms),
+                (release(), release_ms),
+                (p(tr("Compensación", "Makeup"), tr("Recupera el volumen perdido", "Brings back the lost volume"), "dB", -12.0, 24.0, 0.5), makeup_db),
             ],
-            Self::DeEsser { threshold_db } => vec![(p(threshold, "dB", -60.0, 0.0, 1.0), threshold_db)],
+            Self::DeEsser { threshold_db } => vec![(
+                p(threshold, tr("Cuanto más bajo, más suaviza", "The lower, the more it softens"), "dB", -60.0, 0.0, 1.0),
+                threshold_db,
+            )],
             Self::Limiter { ceiling_db, release_ms } => vec![
-                (p(tr("Techo", "Ceiling"), "dB", -30.0, 0.0, 0.5), ceiling_db),
-                (p(release, "ms", 5.0, 1_000.0, 5.0), release_ms),
+                (p(tr("Techo", "Ceiling"), tr("Nada suena más fuerte que esto", "Nothing gets louder than this"), "dB", -30.0, 0.0, 0.5), ceiling_db),
+                (release(), release_ms),
             ],
-            Self::Delay { ms } => vec![(p(tr("Retardo", "Delay"), "ms", 0.0, 2_000.0, 10.0), ms)],
+            Self::Delay { ms } => vec![(p(tr("Retardo", "Delay"), "", "ms", 0.0, 2_000.0, 10.0), ms)],
             Self::Mono | Self::InvertPolarity => Vec::new(),
         }
     }
@@ -171,6 +247,14 @@ impl FilterPreset {
             Self::Voice => tr("Voz clara", "Clear voice"),
             Self::NoisyRoom => tr("Habitación ruidosa", "Noisy room"),
             Self::Broadcast => tr("Voz de radio", "Broadcast voice"),
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::Voice => tr("Limpia y nivelada, para una habitación normal.", "Clean and even, for a normal room."),
+            Self::NoisyRoom => tr("Quita teclado, ventiladores y calle.", "Removes keyboard, fans and street noise."),
+            Self::Broadcast => tr("Cálida, cercana y muy uniforme.", "Warm, close and very even."),
         }
     }
 
@@ -329,6 +413,19 @@ pub enum AudioInputId {
 mod tests {
     use super::super::{AudioSettings, Config};
     use super::*;
+
+    #[test]
+    fn every_filter_explains_itself_and_can_be_reset() {
+        for filter in AudioFilter::DEFAULTS {
+            assert!(!filter.hint().is_empty());
+            assert_eq!(filter.reset(), filter);
+            let mut moved = filter;
+            for (param, value) in moved.params_mut() {
+                *value = param.max;
+            }
+            assert_eq!(moved.reset(), filter);
+        }
+    }
 
     #[test]
     fn filters_survive_saving_and_bad_values_are_repaired() {
