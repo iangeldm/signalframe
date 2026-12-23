@@ -773,8 +773,8 @@ impl LivePanel {
                                     div()
                                         .text_xs()
                                         .child(tr(
-                                            "Haz clic en un mensaje para mostrarlo en el directo",
-                                            "Click a message to show it on stream",
+                                            "El icono junto a cada mensaje lo muestra en el directo",
+                                            "The icon next to each message shows it on stream",
                                         )),
                                 ),
                         )
@@ -1481,7 +1481,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn clicking_anywhere_on_a_message_toggles_it_on_stream(cx: &mut TestAppContext) {
+    fn only_the_icon_of_a_message_toggles_it_on_stream(cx: &mut TestAppContext) {
         let (handle, shell) = open_shell(cx, config_with_accounts(), None);
         let main = shell.read_with(cx, |s, _| s.main().clone());
         let (twitch, chat) = main.read_with(cx, |m, _| (m.twitch.clone(), m.chat.clone()));
@@ -1494,12 +1494,37 @@ mod tests {
         let icon = cx.debug_bounds("chat-on-stream-icon").expect("icono de la línea");
         assert_eq!(icon.size.height, line.size.height, "la caja del icono ocupa la altura de la línea");
         assert!(icon.right() <= line.right() && icon.top() >= line.top(), "{icon:?} dentro de {line:?}");
-        // Sobre el logo, el texto o el icono: cada clic lo quita o lo vuelve a poner.
+        // Sólo el icono lo quita o lo pone: el logo y el texto no hacen nada.
         let y = line.center().y;
-        for (x, shown) in [(line.left() + px(6.), false), (line.center().x, true), (icon.center().x, false)] {
+        let icon_x = icon.center().x;
+        for (x, shown) in [(line.left() + px(6.), true), (line.center().x, true), (icon_x, false), (icon_x, true), (icon_x, false)] {
             cx.simulate_click(point(x, y), Modifiers::default());
             assert_eq!(chat.read_with(&cx, |c, _| c.on_stream == Some(key)), shown, "clic en x = {x:?}");
         }
+        // Con tiempo en su fuente se quita solo; el de ejemplo, al ir a emitir.
+        main.update(&mut cx, |m, cx| {
+            for source in &mut m.config.scenes[0].sources {
+                if let SourceKind::Chat(style) = &mut source.kind {
+                    style.hide_secs = 5;
+                }
+            }
+            m.scene_changed(cx);
+        });
+        let on_stream = |cx: &VisualTestContext| chat.read_with(cx, |c, _| c.on_stream);
+        chat.update(&mut cx, |c, cx| c.toggle_on_stream(key, cx));
+        cx.executor().advance_clock(Duration::from_secs(4));
+        cx.run_until_parked();
+        assert_eq!(on_stream(&cx), Some(key));
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+        assert_eq!(on_stream(&cx), None);
+        assert!(main.read_with(&cx, |m, _| m.chat_highlight.is_none()));
+        chat.update(&mut cx, |c, cx| c.show_sample(cx));
+        assert!(main.read_with(&cx, |m, _| m.chat_highlight.is_some()));
+        main.update(&mut cx, |m, cx| m.hide_chat_sample(cx));
+        cx.run_until_parked();
+        assert_eq!(on_stream(&cx), None);
+        assert!(main.read_with(&cx, |m, _| m.chat_highlight.is_none()));
         // Un enlace se abre sin poner el mensaje en el directo, y no se sale de la fila.
         chat.update(&mut cx, |c, cx| {
             let chat::Line::Message(message) = &c.lines()[1].line else { unreachable!() };

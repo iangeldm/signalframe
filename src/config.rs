@@ -1133,6 +1133,17 @@ impl Layout {
 pub struct ChatOverlayStyle {
     /// Tamaño de letra del mensaje en píxeles de lienzo (el nombre va algo menor).
     pub size: f32,
+    pub font: CountdownFont,
+    pub rgb: u32,
+    /// Color del nombre; sin él, el del autor.
+    pub name_rgb: Option<u32>,
+    /// Logo de la plataforma junto al nombre.
+    pub logo: bool,
+    pub bg_rgb: u32,
+    pub bg_opacity: f32,
+    pub bg_radius: f32,
+    /// Segundos hasta que se quita solo; 0, se queda.
+    pub hide_secs: u32,
 }
 
 impl ChatOverlayStyle {
@@ -1140,11 +1151,23 @@ impl ChatOverlayStyle {
     /// Tamaño por defecto anterior. No se puede cambiar desde la interfaz, así
     /// que una fuente guardada con él se pasa al actual.
     const OLD_SIZE: f32 = 34.0;
+    /// Lo más que puede tardar en quitarse solo.
+    pub const MAX_HIDE_SECS: u32 = 600;
 }
 
 impl Default for ChatOverlayStyle {
     fn default() -> Self {
-        Self { size: ChatOverlayStyle::SIZE }
+        Self {
+            size: ChatOverlayStyle::SIZE,
+            font: CountdownFont::default(),
+            rgb: 0xFFFFFF,
+            name_rgb: None,
+            logo: true,
+            bg_rgb: 0x101116,
+            bg_opacity: 0.92,
+            bg_radius: 22.0,
+            hide_secs: 0,
+        }
     }
 }
 
@@ -1286,6 +1309,7 @@ pub struct ChatHighlight {
     /// Identifica el mensaje: si sólo cambia lo demás (llega el avatar), no
     /// vuelve a animarse.
     pub key: u64,
+    pub platform: Option<Platform>,
     pub name: String,
     pub color: u32,
     /// Super Chat: su color de fondo; todo el texto va entonces en `color`.
@@ -2283,7 +2307,13 @@ impl Config {
                 }
                 match &mut source.kind {
                     SourceKind::Text { size, .. } => *size = finite_clamp(*size, 48.0, 4.0, 2000.0),
-                    SourceKind::Chat(style) => style.size = finite_clamp(style.size, ChatOverlayStyle::SIZE, 8.0, 500.0),
+                    SourceKind::Chat(style) => {
+                        let default = ChatOverlayStyle::default();
+                        style.size = finite_clamp(style.size, default.size, 8.0, 500.0);
+                        style.bg_opacity = finite_clamp(style.bg_opacity, default.bg_opacity, 0.0, 1.0);
+                        style.bg_radius = finite_clamp(style.bg_radius, default.bg_radius, 0.0, 1000.0);
+                        style.hide_secs = style.hide_secs.min(ChatOverlayStyle::MAX_HIDE_SECS);
+                    }
                     SourceKind::ChatFeed(feed) => {
                         let default = ChatFeed::default();
                         feed.size = finite_clamp(feed.size, default.size, 8.0, 400.0);

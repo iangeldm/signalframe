@@ -238,6 +238,7 @@ impl MainView {
     }
 
     fn start_replay(&mut self, cx: &mut Context<Self>) {
+        self.hide_chat_sample(cx);
         if let Err(e) = self.engine.start_replay(&self.config) {
             let title = tr("No se pudo activar la repetición", "Couldn't start instant replay");
             self.toast(Notification::error(format!("{e:#}")).title(title), cx);

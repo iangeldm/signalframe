@@ -207,16 +207,16 @@ impl Layer {
 
 /// Tarjeta (mensaje del chat, alerta) en `rect` con una sombra suave de su
 /// forma debajo, para que se lea sobre lo que tape. `size`: tamaño del texto
-/// en el lienzo, del que salen el radio de las esquinas y el desenfoque.
+/// en el lienzo, del que sale el desenfoque.
 fn push_card(
     layers: &mut Vec<Layer>,
     card: std::rc::Rc<Raster>,
     (x, y, w, h): (f32, f32, f32, f32),
     size: f32,
+    radius: f32,
     opacity: f32,
     shadow_opacity: f32,
 ) {
-    let radius = (size as f64 * CHAT_RADIUS) as f32;
     let blur = (size * 0.6).clamp(6.0, 48.0);
     layers.push(Layer {
         fx: LayerFx {
@@ -903,7 +903,9 @@ impl Compositor {
             }
             let y = y + pose.drop * (h * 0.24).clamp(14.0, 36.0);
             let size = style.size.clamp(8.0, 400.0) * fit;
-            push_card(layers, frame, (x, y, w, h), size, opacity, opacity);
+            // Un Super Chat siempre es opaco.
+            let shadow = if chat.background.is_some() { 1.0 } else { (style.bg_opacity / 0.92).clamp(0.0, 1.0) };
+            push_card(layers, frame, (x, y, w, h), size, style.bg_radius.max(0.0) * fit, opacity, opacity * shadow);
         }
     }
 
@@ -1632,11 +1634,6 @@ impl ChatPose {
     }
 }
 
-/// Fondo de la tarjeta del chat (y color de la inicial del autor).
-const CHAT_BACKGROUND: u32 = 0x101116;
-/// Radio de la tarjeta del chat, en proporción al tamaño de letra.
-const CHAT_RADIUS: f64 = 0.55;
-
 /// Inicial del autor para su círculo: la primera letra o cifra del nombre (sin
 /// la @ de YouTube), en mayúscula.
 fn chat_initial(name: &str) -> Option<String> {
@@ -1680,21 +1677,34 @@ fn rich_text(
 }
 
 /// Tarjeta del mensaje destacado: cabecera con la foto del autor (o un círculo
-/// de su color con su inicial) y su nombre (en ese color, que la interfaz ya aclara), y
-/// debajo el texto partido en líneas de como mucho `max_width` píxeles, todo
-/// sobre una caja redondeada oscura.
+/// de su color con su inicial), su nombre (en ese color, que la interfaz ya aclara,
+/// salvo que el estilo tenga otro) y el logo de su plataforma, y debajo el texto
+/// partido en líneas de como mucho `max_width` píxeles, todo sobre una caja redondeada.
 fn chat_card(chat: &ChatHighlight, style: &ChatOverlayStyle, max_width: f32) -> Option<Card> {
     let size = style.size.clamp(8.0, 400.0) as f64;
     let (pad_x, pad_y) = ((size * 0.7).round(), (size * 0.6).round());
     let avatar = (size * 1.2).round();
     // Entre el círculo y el nombre, y entre la cabecera y el mensaje.
     let (beside, below) = ((size * 0.35).round(), (size * 0.35).round());
-    let name_font = NSFont::bold_system(size * 0.8);
-    let initial_font = NSFont::bold_system(size * 0.62);
-    let text_font = NSFont::system(size, font_weight_medium());
+    let design = match style.font {
+        CountdownFont::System => None,
+        CountdownFont::Mono => Some(platform::keys::font_design_monospaced()),
+        CountdownFont::Rounded => Some(font_design_rounded()),
+        CountdownFont::Serif => Some(font_design_serif()),
+    };
+    let designed = |font: NSFont| design.map_or(font.clone(), |design| font.with_design(design));
+    let name_font = designed(NSFont::bold_system(size * 0.8));
+    let initial_font = designed(NSFont::bold_system(size * 0.62));
+    let text_font = designed(NSFont::system(size, font_weight_medium()));
     let inner = (max_width as f64 - pad_x * 2.0).max(size * 4.0);
-    let (background, text_color) = chat.background.map_or((CHAT_BACKGROUND, 0xFFFFFF), |rgb| (rgb, chat.color));
-    let name = text_block(chat.name.trim(), &name_font, chat.color);
+    // Un Super Chat lleva siempre sus colores.
+    let (background, text_color, name_color) = match chat.background {
+        Some(rgb) => (rgb, chat.color, chat.color),
+        None => (style.bg_rgb, style.rgb, style.name_rgb.unwrap_or(chat.color)),
+    };
+    let name = text_block(chat.name.trim(), &name_font, name_color);
+    let logo = chat.platform.filter(|_| style.logo && name.is_some()).and_then(chat_feed::platform_logo);
+    let logo_size = if logo.is_some() { (size * 0.72).round() } else { 0.0 };
     let (text, emotes) = chat_text(chat);
     let lines = chat_lines(&text, size, inner, 0.0, |text| text_block(text, &text_font, text_color));
     if name.is_none() && lines.is_empty() {
@@ -1703,7 +1713,8 @@ fn chat_card(chat: &ChatHighlight, style: &ChatOverlayStyle, max_width: f32) -> 
     let dims = |block: &TextBlock| (block.extent.size.width.ceil(), block.extent.size.height.ceil());
     let (header_w, header_h) = name.as_ref().map_or((0.0, 0.0), |name| {
         let (w, h) = dims(name);
-        (avatar + beside + w, avatar.max(h))
+        let logo = if logo.is_some() { beside + logo_size } else { 0.0 };
+        (avatar + beside + w + logo, avatar.max(h))
     });
     let lines_w = lines.iter().map(|line| line.width).fold(0.0, f64::max);
     let lines_h: f64 = lines.iter().map(|line| line.height).sum();
@@ -1712,12 +1723,12 @@ fn chat_card(chat: &ChatHighlight, style: &ChatOverlayStyle, max_width: f32) -> 
     // Se coloca de arriba abajo; el origen de la tarjeta está abajo.
     let at = |x: f64, top: f64, height: f64| DrawPoint::new(x, h - top - height);
     // El color de un Super Chat, sin transparencia para que sea el suyo.
-    let mut fills = vec![Fill::whole((w, h), background, if chat.background.is_some() { 1.0 } else { 0.92 }, size * CHAT_RADIUS)];
+    let mut fills = vec![Fill::whole((w, h), background, if chat.background.is_some() { 1.0 } else { style.bg_opacity.clamp(0.0, 1.0) as f64 }, (style.bg_radius.max(0.0) as f64).min(w.min(h) / 2.0))];
     let (mut texts, mut images) = (Vec::new(), Vec::new());
     if let Some(name) = name {
         let circle_top = pad_y + ((header_h - avatar) / 2.0).round();
         let circle = DrawRect::new(at(pad_x, circle_top, avatar), DrawSize::new(avatar, avatar));
-        fills.push(Fill { rect: circle, rgb: chat.color, alpha: 1.0, radius: avatar / 2.0 });
+        fills.push(Fill { rect: circle, rgb: name_color, alpha: 1.0, radius: avatar / 2.0 });
         if let Some(image) = chat.avatar.as_deref().and_then(platform::draw::decode_image) {
             images.push(CardImage { image, rect: circle, radius: avatar / 2.0 });
         } else if let Some(letter) = chat_initial(&chat.name).and_then(|c| text_block(&c, &initial_font, background)) {
@@ -1725,7 +1736,11 @@ fn chat_card(chat: &ChatHighlight, style: &ChatOverlayStyle, max_width: f32) -> 
             let origin = at(pad_x + ((avatar - lw) / 2.0).round(), circle_top + ((avatar - lh) / 2.0).round(), lh);
             texts.push((letter, origin));
         }
-        let nh = dims(&name).1;
+        let (nw, nh) = dims(&name);
+        if let Some(logo) = logo {
+            let origin = at(pad_x + avatar + beside + nw + beside, pad_y + ((header_h - logo_size) / 2.0).round(), logo_size);
+            images.push(CardImage::contained(logo, DrawRect::new(origin, DrawSize::new(logo_size, logo_size))));
+        }
         texts.push((name, at(pad_x + avatar + beside, pad_y + ((header_h - nh) / 2.0).round(), nh)));
     }
     let mut card = Card { size: (w, h), fills, images, texts, shadow: 0.0 };
@@ -1963,6 +1978,15 @@ mod chat_tests {
         let (lw, lh) = chat_size(&long, &style, 600.0).unwrap();
         assert!(sw < 600.0 && lw <= 600.0, "{sw} {lw}");
         assert!(lh > sh * 1.5, "el mensaje largo ocupa varias líneas: {sh} → {lh}");
+        // El logo ensancha la cabecera, salvo que se apague.
+        let short = ChatHighlight { name: "un nombre largo".into(), ..short };
+        let twitch = ChatHighlight { platform: Some(crate::config::Platform::Twitch), ..short.clone() };
+        let width = |chat: &ChatHighlight, style: &ChatOverlayStyle| chat_size(chat, style, 600.0).unwrap().0;
+        assert!(width(&twitch, &style) > width(&short, &style));
+        assert_eq!(width(&twitch, &ChatOverlayStyle { logo: false, ..style.clone() }), width(&short, &style));
+        for font in CountdownFont::ALL {
+            assert!(width(&twitch, &ChatOverlayStyle { font, ..style.clone() }) > 0.0, "{font:?}");
+        }
     }
 
     /// `SIGNALFRAME_CHAT_PNG=/ruta.png cargo test -- --ignored chat_card_png`: guarda la tarjeta para verla.
@@ -1978,6 +2002,7 @@ mod chat_tests {
             name: "midudev".into(),
             color: 0x9146FF,
             text: text.into(),
+            platform: Some(crate::config::Platform::Kick),
             avatar: image.clone(),
             emotes: image.iter().flat_map(|i| text.match_indices(":a:").map(|(at, _)| (at..at + 3, std::sync::Arc::new(i.to_vec())))).collect(),
             ..Default::default()

@@ -684,6 +684,21 @@ impl MainView {
         self.settings_changed(cx);
     }
 
+    /// Antes de emitir o grabar: el mensaje de ejemplo no debe salir.
+    pub fn hide_chat_sample(&mut self, cx: &mut Context<Self>) {
+        if self.chat.read(cx).showing_sample() {
+            self.show_chat_highlight(None, cx);
+            let chat = self.chat.clone();
+            cx.defer(move |cx| chat.update(cx, |c, cx| c.hide_on_stream(cx)));
+        }
+    }
+
+    /// Segundos que se ve un mensaje según la fuente «Chat individual» de la escena (0: hasta quitarlo).
+    pub fn chat_hide_secs(&self) -> u32 {
+        let mut sources = self.config.active_scene().sources.iter();
+        sources.find_map(|s| if let SourceKind::Chat(style) = &s.kind { Some(style.hide_secs) } else { None }).unwrap_or(0)
+    }
+
     /// Muestra (o quita) un mensaje del chat en el directo. Si la escena activa
     /// no tiene fuente «Chat individual», se añade una abajo a la izquierda.
     pub fn show_chat_highlight(&mut self, highlight: Option<crate::config::ChatHighlight>, cx: &mut Context<Self>) {
@@ -1014,9 +1029,9 @@ impl MainView {
             }
             MouseAction::ToggleCountdowns => self.toggle_countdowns(cx),
             MouseAction::ClearChatHighlight => {
-                if self.chat_highlight.is_some() {
-                    self.show_chat_highlight(None, cx);
-                }
+                // El chat también lo olvida, y avisa a esta vista: por eso va aparte.
+                let chat = self.chat.clone();
+                cx.defer(move |cx| chat.update(cx, |c, cx| c.hide_on_stream(cx)));
             }
             MouseAction::ToggleStream => self.in_window(cx, |m, window, cx| m.toggle_stream(window, cx)),
             MouseAction::ToggleRecord => self.in_window(cx, |m, window, cx| m.toggle_record(window, cx)),
@@ -1550,6 +1565,7 @@ impl MainView {
 
     /// Inicia la emisión sin más comprobaciones.
     pub fn start_stream(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.hide_chat_sample(cx);
         if let Err(error) = self.engine.start_stream(&self.config) {
             window.push_notification(
                 Notification::error(format!("{error:#}"))
@@ -1625,6 +1641,7 @@ impl MainView {
     }
 
     pub fn toggle_record(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.hide_chat_sample(cx);
         if self.engine.is_recording() {
             if let Some(path) = self.engine.stop_record() {
                 let reveal = path.clone();

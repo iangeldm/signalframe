@@ -56,6 +56,7 @@ Lista de specs del proyecto: los ya implementados y los `/spec` que quedan por l
 | [24](../specs/24-kick-y-filtros-del-chat.md) | Chat de Kick y filtros del chat |
 | [25](../specs/25-espectadores-visibles.md) | Espectadores en la barra superior y en el chat |
 | [26](../specs/26-chat-en-ventana-aparte.md) | Chat en ventana aparte y acciones por mensaje |
+| [27](../specs/27-destacar-un-mensaje.md) | Destacar un mensaje sólo desde su icono, con estilo y tiempo propios |
 
 El punto del fork es el commit `36a3769`. Lo anterior es de Midulive y no tiene spec. Los documentos originales del port se pueden leer con `git show 80b2cd5^:docs/ROADMAP-WINDOWS.md`.
 

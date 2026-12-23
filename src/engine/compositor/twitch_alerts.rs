@@ -31,6 +31,11 @@ impl ChatPose {
     }
 }
 
+/// Radio de la tarjeta, en proporción al tamaño de letra.
+const ALERT_RADIUS: f64 = 0.55;
+/// Color de la inicial del autor, sobre su círculo.
+const INITIAL_COLOR: u32 = 0x101116;
+
 /// La alerta que se ve y su animación.
 #[derive(Default)]
 pub(super) struct Shown {
@@ -154,7 +159,7 @@ impl Compositor {
         let opacity = source.opacity * pose.opacity;
         let size = style.size.clamp(8.0, 400.0) * fit;
         let shadow_opacity = opacity * style.bg_opacity.clamp(0.0, 1.0);
-        push_card(&mut self.twitch_layers, frame, (x, y, w, h), size, opacity, shadow_opacity);
+        push_card(&mut self.twitch_layers, frame, (x, y, w, h), size, size * ALERT_RADIUS as f32, opacity, shadow_opacity);
         self.twitch_preview_only |= alert.test;
     }
 }
@@ -204,14 +209,14 @@ fn alert_card(alert: &TwitchAlert, style: &TwitchAlertStyle, max_width: f32) -> 
     // Se coloca de arriba abajo; el origen de la tarjeta está abajo.
     let at = |x: f64, top: f64, height: f64| DrawPoint::new(x, h - top - height);
     let alpha = style.bg_opacity.clamp(0.0, 1.0) as f64;
-    let mut fills = vec![Fill::whole((w, h), style.bg_rgb, alpha, size * CHAT_RADIUS)];
+    let mut fills = vec![Fill::whole((w, h), style.bg_rgb, alpha, size * ALERT_RADIUS)];
     let (mut texts, mut images) = (Vec::new(), Vec::new());
     let circle_top = pad_y + ((header_h - avatar) / 2.0).round();
     let circle = DrawRect::new(at(pad_x, circle_top, avatar), DrawSize::new(avatar, avatar));
     fills.push(Fill { rect: circle, rgb: alert.color, alpha: 1.0, radius: avatar / 2.0 });
     if let Some(image) = alert.avatar.as_deref().and_then(platform::draw::decode_image) {
         images.push(CardImage { image, rect: circle, radius: avatar / 2.0 });
-    } else if let Some(letter) = chat_initial(&alert.name).and_then(|c| text_block(&c, &initial_font, CHAT_BACKGROUND)) {
+    } else if let Some(letter) = chat_initial(&alert.name).and_then(|c| text_block(&c, &initial_font, INITIAL_COLOR)) {
         let (lw, lh) = dims(&letter);
         let origin = at(pad_x + ((avatar - lw) / 2.0).round(), circle_top + ((avatar - lh) / 2.0).round(), lh);
         texts.push((letter, origin));

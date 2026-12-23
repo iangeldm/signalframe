@@ -421,6 +421,17 @@ fn message_card(message: &ChatMessage, style: &ChatFeed, width: f64, logo: Optio
     Some(card)
 }
 
+/// El logo de una plataforma con chat.
+pub(super) fn platform_logo(platform: Platform) -> Option<Picture> {
+    let file: &[u8] = match platform {
+        Platform::Twitch => include_bytes!("../../../resources/platforms/twitch.png"),
+        Platform::YouTube => include_bytes!("../../../resources/platforms/youtube.png"),
+        Platform::Kick => include_bytes!("../../../resources/platforms/kick.png"),
+        _ => return None,
+    };
+    platform::draw::decode_image(file)
+}
+
 /// Los logos ya descodificados.
 #[derive(Default)]
 struct Logos(Vec<(Platform, Option<Picture>)>);
@@ -430,13 +441,7 @@ impl Logos {
         if let Some((_, logo)) = self.0.iter().find(|(p, _)| *p == platform) {
             return logo.clone();
         }
-        let file: &[u8] = match platform {
-            Platform::Twitch => include_bytes!("../../../resources/platforms/twitch.png"),
-            Platform::YouTube => include_bytes!("../../../resources/platforms/youtube.png"),
-            Platform::Kick => include_bytes!("../../../resources/platforms/kick.png"),
-            _ => return None,
-        };
-        let logo = platform::draw::decode_image(file);
+        let logo = platform_logo(platform);
         self.0.push((platform, logo.clone()));
         logo
     }

@@ -111,6 +111,11 @@ pub struct SuperChat {
     pub color: u32,
 }
 
+/// Clave del mensaje de ejemplo: ninguna línea llega a tenerla.
+const SAMPLE_KEY: u64 = u64::MAX;
+/// Lo que se ve el mensaje de ejemplo.
+const SAMPLE_SECS: u32 = 15;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Message {
     pub platform: Platform,
@@ -214,6 +219,8 @@ pub struct Chat {
     /// Copia de ese mensaje: en un chat con mucho movimiento la línea sale del
     /// historial enseguida, pero sigue en el directo (y moderarla debe quitarlo).
     on_stream_copy: Option<Message>,
+    /// Lo quita pasado el tiempo de su fuente.
+    hide_task: Option<gpui_kit::Task<()>>,
     /// Emojis por URL.
     pictures: HashMap<String, Picture>,
     /// Fotos de los autores que han salido en el directo, por `Message::author`.
@@ -240,6 +247,7 @@ impl Chat {
             next_key: 1,
             on_stream: None,
             on_stream_copy: None,
+            hide_task: None,
             pictures: HashMap::new(),
             avatars: HashMap::new(),
             loading_avatars: HashSet::new(),
@@ -461,7 +469,45 @@ impl Chat {
         self.on_stream = Some(key);
         self.on_stream_copy = Some(message);
         self.update_on_stream(cx);
+        let secs = self.main.upgrade().map_or(0, |main| main.read(cx).chat_hide_secs());
+        self.hide_after(secs, cx);
         cx.notify();
+    }
+
+    /// Un mensaje inventado, para ver el estilo de la fuente mientras se cambia.
+    pub fn show_sample(&mut self, cx: &mut Context<Self>) {
+        self.on_stream = Some(SAMPLE_KEY);
+        self.on_stream_copy = Some(Message {
+            platform: Platform::Twitch,
+            id: String::new(),
+            author: String::new(),
+            name: "ana_dev".into(),
+            color: Some(0xFF8FB1),
+            text: tr("¡Hola! Así se verá un mensaje del chat 👋", "Hi! This is how a chat message will look 👋").into(),
+            action: false,
+            badges: Vec::new(),
+            label: None,
+            super_chat: None,
+            emotes: Vec::new(),
+            avatar: None,
+        });
+        self.update_on_stream(cx);
+        self.hide_after(SAMPLE_SECS, cx);
+        cx.notify();
+    }
+
+    pub fn showing_sample(&self) -> bool {
+        self.on_stream == Some(SAMPLE_KEY)
+    }
+
+    /// Quita el mensaje del directo pasados `secs` segundos (0: nunca).
+    fn hide_after(&mut self, secs: u32, cx: &mut Context<Self>) {
+        self.hide_task = (secs > 0).then(|| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(secs.into())).await;
+                this.update(cx, |this, cx| this.hide_on_stream(cx)).ok();
+            })
+        });
     }
 
     /// Pasa al directo el mensaje elegido con las imágenes que ya han llegado.
@@ -479,6 +525,7 @@ impl Chat {
         let paid = message.super_chat.as_ref();
         ChatHighlight {
             key,
+            platform: Some(message.platform),
             name: paid.map_or_else(|| message.name.clone(), |paid| format!("{} · {}", message.name, paid.amount)),
             color: paid.map_or_else(|| rgb_of(name_color(message)), |paid| paid.color),
             background: paid.map(|paid| paid.background),
@@ -578,6 +625,7 @@ impl Chat {
 
     pub fn hide_on_stream(&mut self, cx: &mut Context<Self>) {
         self.on_stream_copy = None;
+        self.hide_task = None;
         if self.on_stream.take().is_some()
             && let Some(main) = self.main.upgrade()
         {
@@ -915,22 +963,29 @@ pub fn chat_line(chat: &Chat, scale: f32, line: &ChatLine, twitch: &Twitch, hand
     if !can_show {
         return row.into_any_element();
     }
-    row.pr(px(22.))
-        .cursor_pointer()
-        .on_click(move |_, _, cx| {
-            handle.update(cx, |c, cx| c.toggle_on_stream(key, cx)).ok();
-        })
+    let hint = if on_stream { tr("Quitar del directo", "Remove from stream") } else { tr("Mostrar en el directo", "Show on stream") };
+    row.pr(px(28.))
         .child(
-            // Sólo indica qué hace el clic. Centrado en vertical sobre la fila, sea
-            // de una línea o de varias, en el hueco que deja el texto a la derecha.
+            // Lo único que pone el mensaje en el directo. Ocupa todo el alto de la
+            // fila, en el hueco que deja el texto a la derecha.
             h_flex()
+                .id(("chat-show", key as usize))
                 .absolute()
                 .top_0()
                 .bottom_0()
-                .right(px(4.))
+                .right_0()
+                .w(px(26.))
                 .items_center()
-                .when(!on_stream, |el| el.invisible().group_hover("chat-line", |s| s.visible()))
+                .justify_center()
+                .rounded(px(4.))
+                .cursor_pointer()
+                .when(!on_stream, |el| el.opacity(0.55).group_hover("chat-line", |s| s.opacity(1.)))
                 .when(on_stream, |el| el.debug_selector(|| "chat-on-stream-icon".into()))
+                .hover(|s| s.opacity(1.).bg(palette::accent().opacity(0.25)))
+                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(hint).build(window, cx))
+                .on_click(move |_, _, cx| {
+                    handle.update(cx, |c, cx| c.toggle_on_stream(key, cx)).ok();
+                })
                 .child(
                     AppIcon::MonitorUp
                         .icon()

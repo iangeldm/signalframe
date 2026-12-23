@@ -95,7 +95,7 @@ fn chat_sources_with_the_old_defaults_take_the_new_ones() {
     cfg.vertical.enabled = true;
     let (main, vertical) = ((1920.0, 1080.0), (1080.0, 1920.0));
     let old = |source: &mut Source| {
-        source.kind = SourceKind::Chat(ChatOverlayStyle { size: 34.0 });
+        source.kind = SourceKind::Chat(ChatOverlayStyle { size: 34.0, ..Default::default() });
         source.set_geometry(Canvas::Main, old_chat_rect(main.0, main.1), Crop::default());
         source.set_geometry(Canvas::Vertical, old_chat_rect(vertical.0, vertical.1), Crop::default());
     };
@@ -116,6 +116,12 @@ fn chat_sources_with_the_old_defaults_take_the_new_ones() {
     assert_eq!(custom.x, old_chat_rect(main.0, main.1).0 + 10.0);
     assert_eq!(rect(custom.layout(Canvas::Vertical)), chat_rect(vertical.0, vertical.1));
     assert!(cfg.scenes[0].sources.iter().all(|s| s.kind == SourceKind::Chat(ChatOverlayStyle::default())));
+}
+
+#[test]
+fn chat_highlight_style_loads_from_older_profiles() {
+    let kind: SourceKind = serde_json::from_str(r#"{"Chat":{"size":40.0}}"#).unwrap();
+    assert_eq!(kind, SourceKind::Chat(ChatOverlayStyle::default()));
 }
 
 const FULL_HD: (f32, f32) = (1920.0, 1080.0);

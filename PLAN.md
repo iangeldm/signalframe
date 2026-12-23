@@ -61,7 +61,7 @@ Ya existe y se amplía, no se rehace: chat Twitch + YouTube, espectadores en la 
   - Ctrl + `+` y Ctrl + `=` agrandan, Ctrl + `-` reduce y Ctrl + `0` restablece. Zoom, tamaño y posición propios y guardados.
   - Opción de siempre encima. Menú por mensaje: copiar, responder, destacar y, en Twitch, borrar o expulsar temporalmente.
   - Al cerrarla vuelve al panel. Al salir de la app se cierra también.
-- [ ] **27 · Destacar un mensaje.** Hoy cualquier clic en la fila lo pone en directo: pasa a hacerlo **sólo el icono**, siempre visible junto al mensaje. La fuente gana estilo propio (fuente, colores, fondo, icono de plataforma) y tiempo para ocultarse sola. Conserva nombre, foto y emojis, con una inicial si no hay foto.
+- [x] **27 · Destacar un mensaje.** Hoy cualquier clic en la fila lo pone en directo: pasa a hacerlo **sólo el icono**, siempre visible junto al mensaje. La fuente gana estilo propio (fuente, colores, fondo, icono de plataforma) y tiempo para ocultarse sola. Conserva nombre, foto y emojis, con una inicial si no hay foto.
 
 ## Tanda 4: llevarse todo a otro PC
 

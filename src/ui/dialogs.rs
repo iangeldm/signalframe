@@ -3,7 +3,7 @@
 use super::main_view::{Devices, MainView};
 use super::{AppIcon, dropdown, format_bytes, palette, parse_hex_color, pick_path};
 use crate::config::{
-    BROWSER_FPS, BrowserSource, COUNTDOWN_MAX_SECS, ChatBackground, ChatFeed, ChatPlatforms, ChatPreset, Countdown,
+    BROWSER_FPS, BrowserSource, COUNTDOWN_MAX_SECS, ChatBackground, ChatFeed, ChatOverlayStyle, ChatPlatforms, ChatPreset, Countdown,
     CountdownFont, CountdownFormat, CountdownState, CountdownWeight, Config, Crop, Effects, Mask, Platform, REPLAY_RANGE, Source, SourceKind, TwitchAlertStyle,
     duration_label, now_ms, parse_replay_seconds,
 };
@@ -447,6 +447,7 @@ struct SourceEditor {
     camera_modes_for: Option<String>,
     _camera_modes_task: Option<Task<()>>,
     chat: Option<ChatFields>,
+    highlight: Option<HighlightFields>,
     alerts: Option<AlertFields>,
     /// Repinta el editor mientras está abierto para que el tiempo restante avance.
     _ticker: Option<Task<()>>,
@@ -526,6 +527,46 @@ impl ChatFields {
             color(&self.name_rgb, rgb);
         }
         feed.bg_opacity = self.bg_opacity.read(cx).value().start().clamp(0., 1.);
+    }
+}
+
+/// Campos de la fuente «Chat individual» (el resto son menús e interruptores).
+struct HighlightFields {
+    size: Entity<InputState>,
+    rgb: Entity<InputState>,
+    name_rgb: Entity<InputState>,
+    bg_rgb: Entity<InputState>,
+    bg_radius: Entity<InputState>,
+    bg_opacity: Entity<SliderState>,
+    hide: Entity<InputState>,
+}
+
+impl HighlightFields {
+    /// Vuelca los campos válidos; los inválidos no tocan el valor actual.
+    fn apply_to(&self, style: &mut ChatOverlayStyle, cx: &App) {
+        let read = |state: &Entity<InputState>| state.read(cx).value().trim().replace(',', ".");
+        if let Some(v) = read(&self.size).parse::<f32>().ok().filter(|v| (8.0..=400.0).contains(v)) {
+            style.size = v;
+        }
+        if let Some(v) = read(&self.bg_radius).parse::<f32>().ok().filter(|v| (0.0..=1000.0).contains(v)) {
+            style.bg_radius = v;
+        }
+        if let Some(v) = read(&self.hide).parse::<u32>().ok().filter(|v| (1..=ChatOverlayStyle::MAX_HIDE_SECS).contains(v))
+            && style.hide_secs > 0
+        {
+            style.hide_secs = v;
+        }
+        let color = |state: &Entity<InputState>, value: &mut u32| {
+            if let Some(v) = parse_hex_color(&read(state)) {
+                *value = v;
+            }
+        };
+        color(&self.rgb, &mut style.rgb);
+        color(&self.bg_rgb, &mut style.bg_rgb);
+        if let Some(rgb) = &mut style.name_rgb {
+            color(&self.name_rgb, rgb);
+        }
+        style.bg_opacity = self.bg_opacity.read(cx).value().start().clamp(0., 1.);
     }
 }
 
@@ -634,6 +675,7 @@ impl SourceEditor {
         let mut bg_opacity = match &source.kind {
             SourceKind::Countdown(c) => Some(c.style.bg_opacity),
             SourceKind::ChatFeed(feed) => Some(feed.bg_opacity),
+            SourceKind::Chat(style) => Some(style.bg_opacity),
             SourceKind::TwitchAlerts(style) => Some(style.bg_opacity),
             _ => None,
         }
@@ -667,7 +709,7 @@ impl SourceEditor {
         };
         let name = field(source.name.clone(), tr("Nombre", "Name"), cx);
         let (mut text, mut font_size, mut color, mut path) = (None, None, None, None);
-        let (mut countdown, mut chat, mut alerts) = (None, None, None);
+        let (mut countdown, mut chat, mut highlight, mut alerts) = (None, None, None, None);
         let effects = source.kind.supports_effects().then(|| {
             let fx = &source.effects;
             EffectsFields {
@@ -716,6 +758,17 @@ impl SourceEditor {
                     bg_rgb: field(format!("#{:06X}", feed.bg_rgb), "#RRGGBB", cx),
                     bg_radius: field(format!("{:.0}", feed.bg_radius), "0", cx),
                     bg_opacity,
+                });
+            }
+            SourceKind::Chat(style) => {
+                highlight = bg_opacity.take().map(|bg_opacity| HighlightFields {
+                    size: field(format!("{:.0}", style.size), "40", cx),
+                    rgb: field(format!("#{:06X}", style.rgb), "#RRGGBB", cx),
+                    name_rgb: field(format!("#{:06X}", style.name_rgb.unwrap_or(style.rgb)), "#RRGGBB", cx),
+                    bg_rgb: field(format!("#{:06X}", style.bg_rgb), "#RRGGBB", cx),
+                    bg_radius: field(format!("{:.0}", style.bg_radius), "0", cx),
+                    bg_opacity,
+                    hide: field(if style.hide_secs == 0 { 15 } else { style.hide_secs }.to_string(), "15", cx),
                 });
             }
             SourceKind::TwitchAlerts(style) => {
@@ -821,6 +874,7 @@ impl SourceEditor {
             camera_modes_for: None,
             _camera_modes_task: None,
             chat,
+            highlight,
             alerts,
             _ticker: ticker,
             _subs: subs,
@@ -860,6 +914,7 @@ impl SourceEditor {
         });
         let id = self.source_id;
         let chat = self.chat.as_ref();
+        let highlight = self.highlight.as_ref();
         let alerts = self.alerts.as_ref();
         let recropped = self
             .main
@@ -894,6 +949,11 @@ impl SourceEditor {
                         SourceKind::ChatFeed(feed) => {
                             if let Some(fields) = chat {
                                 fields.apply_to(feed, cx);
+                            }
+                        }
+                        SourceKind::Chat(style) => {
+                            if let Some(fields) = highlight {
+                                fields.apply_to(style, cx);
                             }
                         }
                         SourceKind::TwitchAlerts(style) => {
@@ -1045,6 +1105,94 @@ impl SourceEditor {
             edit(style);
             true
         });
+    }
+
+    /// Cambios de la fuente «Chat individual» que no pasan por un campo de texto.
+    fn update_highlight(&mut self, edit: impl FnOnce(&mut ChatOverlayStyle), cx: &mut Context<Self>) {
+        self.change(cx, |source| {
+            let SourceKind::Chat(style) = &mut source.kind else { return false };
+            edit(style);
+            true
+        });
+    }
+
+    fn highlight_rows(&self, style: &ChatOverlayStyle, cx: &Context<Self>) -> Vec<Div> {
+        let Some(f) = &self.highlight else { return Vec::new() };
+        let app: &App = cx;
+        let live = self.main.upgrade().is_some_and(|m| m.read(app).is_live());
+        let editor = cx.entity().downgrade();
+        let fonts = CountdownFont::ALL.map(|v| (v.label().into(), v)).to_vec();
+        let font = dropdown("highlight-font", fonts, style.font, false, move |font, _, cx| {
+            editor.update(cx, |this, cx| this.update_highlight(|style| style.font = font, cx)).ok();
+        });
+        let sample = Button::new("highlight-sample")
+            .small()
+            .white()
+            .label(tr("Ver ejemplo", "Show sample"))
+            .disabled(live)
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                if let Some(main) = this.main.upgrade() {
+                    let chat = main.read(cx).chat.clone();
+                    chat.update(cx, |c, cx| c.show_sample(cx));
+                }
+            }));
+        let sample_hint = if live {
+            tr("No disponible mientras emites o grabas.", "Not available while streaming or recording.")
+        } else {
+            tr("Se ve en el preview 15 segundos.", "Shown in the preview for 15 seconds.")
+        };
+        vec![
+            row(
+                tr("Letra", "Font"),
+                h_flex().gap_2().child(font).child(div().w(px(110.)).flex_none().child(Input::new(&f.size).suffix(hint("px", app)))),
+                app,
+            ),
+            color_row(tr("Texto", "Text"), &f.rgb, app),
+            row(
+                tr("Autor", "Author"),
+                v_flex()
+                    .gap_2()
+                    .child(
+                        flag("highlight-author-color", style.name_rgb.is_none(), cx, |this, on, _, cx| {
+                            let color = this.highlight.as_ref().and_then(|f| parse_hex_color(&f.name_rgb.read(cx).value()));
+                            let name_rgb = (!on).then(|| color.unwrap_or(0xFFFFFF));
+                            this.update_highlight(|style| style.name_rgb = name_rgb, cx);
+                        })
+                        .label(tr("El color de cada autor", "Each author's color")),
+                    )
+                    .when(style.name_rgb.is_some(), |el| el.child(color_input(&f.name_rgb, app)))
+                    .child(
+                        flag("highlight-logo", style.logo, cx, |this, on, _, cx| this.update_highlight(|style| style.logo = on, cx))
+                            .label(tr("Logo de la plataforma", "Platform logo")),
+                    ),
+                app,
+            ),
+            row(
+                tr("Fondo", "Background"),
+                v_flex()
+                    .gap_2()
+                    .child(color_input(&f.bg_rgb, app))
+                    .child(percent_slider(&f.bg_opacity, style.bg_opacity))
+                    .child(Input::new(&f.bg_radius).prefix(hint(tr("Radio", "Radius"), app)).suffix(hint("px", app))),
+                app,
+            ),
+            row(
+                tr("Duración", "Duration"),
+                h_flex()
+                    .gap_3()
+                    .child(
+                        flag("highlight-hide", style.hide_secs > 0, cx, |this, on, _, cx| {
+                            let secs = this.highlight.as_ref().and_then(|f| f.hide.read(cx).value().trim().parse().ok());
+                            let secs = secs.unwrap_or(15).clamp(1, ChatOverlayStyle::MAX_HIDE_SECS);
+                            this.update_highlight(|style| style.hide_secs = if on { secs } else { 0 }, cx);
+                        })
+                        .label(tr("Quitarlo solo", "Hide on its own")),
+                    )
+                    .when(style.hide_secs > 0, |el| el.child(div().w(px(110.)).child(Input::new(&f.hide).suffix(hint("s", app))))),
+                app,
+            ),
+            row(tr("Ejemplo", "Sample"), h_flex().gap_3().child(sample).child(hint(sample_hint, app)), app),
+        ]
     }
 
     fn alert_rows(&self, style: &TwitchAlertStyle, cx: &Context<Self>) -> Vec<Div> {
@@ -1982,6 +2130,10 @@ impl Render for SourceEditor {
             Some(SourceKind::ChatFeed(feed)) => self.chat_rows(feed, cx),
             _ => Vec::new(),
         };
+        let highlight_rows = match kind {
+            Some(SourceKind::Chat(style)) => self.highlight_rows(style, cx),
+            _ => Vec::new(),
+        };
         let browser_rows = match kind {
             Some(SourceKind::Browser(b)) => self.browser_rows(b, cx),
             _ => Vec::new(),
@@ -2017,6 +2169,7 @@ impl Render for SourceEditor {
             .children(modes_row)
             .children(countdown_rows)
             .children(chat_rows)
+            .children(highlight_rows)
             .children(alert_rows)
             .when_some(self.text.as_ref(), |el, text| el.child(row(tr("Texto", "Text"), Input::new(text), app)))
             .when(!is_countdown, |el| {
