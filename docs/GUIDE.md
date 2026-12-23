@@ -1,5 +1,7 @@
 # SignalFrame guide
 
+[Getting started](#getting-started) · [Shortcuts](#shortcuts) · [Audio](#audio) · [Playing while live](#playing-while-live) · [Destinations](#destinations) · [Vertical canvas](#vertical-canvas) · [Twitch](#twitch) · [YouTube](#youtube) · [Chat](#chat) · [Effects and sources](#effects-and-sources) · [Recording](#recording) · [Staying live](#staying-live) · [Importing from OBS](#importing-from-obs) · [Moving to another PC](#moving-to-another-pc) · [Files](#files)
+
 ## Getting started
 
 1. Open **Settings → Stream** (`Ctrl+,`), paste the stream key of each platform and turn it on. For Twitch and YouTube, **Connect** fills it in for you.
@@ -9,6 +11,8 @@
 Windows needs camera and microphone access turned on for desktop apps (**Settings → Privacy & security → Camera / Microphone**). Screen capture needs no permission.
 
 At 50 or 60 fps, **Eco preview** limits the preview to 30 fps while streaming and recording at the configured rate. Click the fps indicator in the status bar to turn it off for a full-rate preview.
+
+To find a setting, type it in the search box of **Settings**: it shows matches from every section, ready to change. Rate control, H.264 profile and keyframe interval are under **Advanced** in **Settings → Output**.
 
 ## Shortcuts
 
@@ -79,7 +83,7 @@ To see and arrange a scene vertically without turning it on, click the phone ico
 
 ## YouTube
 
-**Connect to YouTube** (Settings → Stream → YouTube) signs in with your Google account, fills in the server and key, and adds the live chat to the side panel while a stream is live.
+**Connect to YouTube** (Settings → Stream → YouTube) signs in with your Google account, fills in the server and key, and adds the live chat to the side panel while a stream is live. The published build has no Google credentials of its own yet: create an OAuth client as described in [Development](DEVELOPMENT.md#platform-credentials) and paste it in **Settings → Stream → YouTube**. To stream without signing in, paste the key from YouTube Studio.
 
 ## Chat
 

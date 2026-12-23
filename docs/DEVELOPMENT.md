@@ -8,7 +8,10 @@ cargo fast                   # incremental development build, then run ./target/
 cargo test                   # tests, including UI tests in a headless window (run them in debug)
 python scripts/make-brand.py  # regenerate every logo format from assets/brand/signalframe.png
 ./scripts/licenses.sh        # regenerate THIRD_PARTY_LICENSES.md after changing dependencies
-./scripts/release.ps1 0.6.0  # publish a release (see below)
+python scripts/check-docs.py  # check the links between documents
+./scripts/install.ps1        # install target/release for the current user, with shortcuts
+./scripts/bench.ps1          # CPU, memory and GPU of a fixed scene, against a baseline
+./scripts/release.ps1 0.8.0  # publish a release (see below)
 ```
 
 `build.rs` embeds the icon and version in the executable. `SIGNALFRAME_WARP=1` composites with Direct3D's software rasterizer (WARP), for machines without a GPU.
@@ -28,10 +31,25 @@ Environment variables with the same names work too, at build time or at run time
 - **Twitch**: register an app at [dev.twitch.tv/console/apps](https://dev.twitch.tv/console/apps) with client type **Public** (`http://localhost` works as redirect URL). Sign-in uses the OAuth device code flow.
 - **YouTube**: create an OAuth client of type **Desktop app** in [Google Cloud Console](https://console.cloud.google.com/apis/credentials), enable **YouTube Data API v3** and add your account as a test user. The secret of a desktop client is not confidential. It can also be set in **Settings → Stream**. The live chat is polled (5 quota units per request, 10,000 a day by default): every 4 s while busy, up to 12 s when quiet.
 
+## Continuous integration
+
+Every push to `main` and every pull request runs [`ci.yml`](../.github/workflows/ci.yml). A release runs it too, and is not published unless everything passes.
+
+| Check | What it guarantees | Run it locally |
+| --- | --- | --- |
+| Clippy | No warnings, and a `SAFETY` comment on every `unsafe` block | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
+| Tests | Unit and interface tests | `cargo test --workspace --locked` |
+| Licenses and sources | Dependencies come from crates.io with licenses compatible with the GPL-3.0 ([`deny.toml`](../deny.toml)) | `cargo deny check licenses bans sources` |
+| Documentation links | Links between documents, images and sections work | `python scripts/check-docs.py` |
+
+[`audit.yml`](../.github/workflows/audit.yml) looks for known vulnerabilities in the dependencies every Monday and whenever `Cargo.lock` changes. It is separate so that a new advisory doesn't block an unrelated change.
+
+The runners have no GPU: they composite with WARP and skip the tests that need a hardware encoder (`--cfg no_hw_encoder`). Run `cargo test` on a PC with a GPU before publishing.
+
 ## Releases
 
 ```sh
-./scripts/release.ps1 0.6.0      # set the version, commit "chore(release): v0.5.0" and push
+./scripts/release.ps1 0.8.0      # set the version, commit "chore(release): v0.8.0" and push
 ./scripts/release.ps1 -DryRun    # only build and zip the current version in dist/
 ```
 
@@ -98,6 +116,7 @@ cargo test --release ui_frame_costs -- --ignored --nocapture               # CPU
 - Expensive work only exists while used: the vertical encoder, background removal and each web page. With no preview, stream or recording, capture slows down and the camera eventually stops.
 - The preview pauses when the window is hidden. Eco mode caps updates at 30 fps. Window panels are cached views (see `vendor/gpui-pre/MIDULIVE.md`), and the preview is drawn without copies (see `vendor/gpui-pre-windows/MIDULIVE.md`).
 - Own RTMP/RTMPS client and MP4/FLV muxers, no ffmpeg. Each destination writes straight from the shared packet buffer.
+- Audio devices are listed again only when Windows says they changed, and a minimized window barely wakes up.
 - Chat clients and dropped destinations sleep until there is something to do.
 
 ## Architecture
@@ -105,7 +124,12 @@ cargo test --release ui_frame_costs -- --ignored --nocapture               # CPU
 ```
 src/
   config.rs            persistent settings (scenes, sources, destinations, output)
+  config/filters.rs    audio filters, their parameters and presets
   i18n.rs              English / Spanish UI text
+  package.rs           .sfpack export and import (ZIP, optional encryption)
+  obs_import.rs        OBS profile and scene import
+  update.rs            new versions and release notes from GitHub
+  oauth.rs             token store shared by Twitch and YouTube
   engine/
     core.rs            compositing thread (two canvases, transitions), encoding, adaptive bitrate, stats
     compositor.rs      Direct3D 11 → NV12 compositing (masks, borders, shadows, person cutout)
@@ -115,11 +139,16 @@ src/
     video_encoder.rs   Media Foundation encoders (H.264 / HEVC)
     enhanced.rs        Twitch Enhanced Broadcasting (multitrack Enhanced RTMP)
     audio.rs           mixer and AAC (Media Foundation)
+    filters.rs         audio filter chain
+    voice.rs           voice processing
+    sounds.rs          soundboard
+    replay.rs          instant replay
     rtmp.rs, flv.rs    RTMP(S) client, FLV / AMF0
     output.rs          multistream fan-out with reconnection
     recorder.rs        MP4 / FLV recording
   twitch/              OAuth (device code), Helix API, IRC chat, chat commands
   youtube/             OAuth (PKCE, local port), Data API, chat polling
+  kick/                read-only chat and viewers, from the public website (no official API)
   ui/                  GPUI interface
 vendor/gpui-pre/       GPUI 0.3.12 with performance patches (see its MIDULIVE.md)
 crates/platform/       safe wrappers over Windows APIs (Direct3D 11, Media Foundation, WASAPI, WebView2): all `unsafe` FFI lives here

@@ -42,7 +42,7 @@ Con la ventana visible la diferencia queda dentro de lo que varía una medida a 
 
 ## Pendiente
 
-- La caída intermitente de Direct2D descrita en `PLAN.md` sigue sin causa confirmada. No ha vuelto a salir.
+- La caída intermitente de Direct2D descrita en [`PLAN-0.7.0.md`](../docs/PLAN-0.7.0.md#fallo-pendiente-de-investigar) sigue sin causa confirmada. No ha vuelto a salir.
 
 ## Criterios de aceptación
 

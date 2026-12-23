@@ -21,26 +21,29 @@ Commits follow [Conventional Commits](https://www.conventionalcommits.org): `typ
 
 ## Tags
 
-Every release has an annotated tag `vMAJOR.MINOR.PATCH` on the commit that set the version. **Do not create it by hand**: the release workflow creates it, and it refuses to publish a version whose tag already exists.
+Every release has a tag `vMAJOR.MINOR.PATCH` on its `chore(release)` commit. **Do not create it by hand**: the release workflow creates it, and it refuses to publish a version whose tag already exists.
 
 History:
 
 - `v0.1.0` to `v0.4.0` — the versions of the upstream project (Midulive) this fork started from. Their tags live in that repository, not here.
 - `0.5.0` — the Windows port under its own name and logo. It was never published.
-- `v0.6.0` — first SignalFrame release.
+- `0.6.0` — the new interface. Only installed locally, never published.
+- `v0.7.0` — first public release.
 
 ## Publishing a version
 
-1. Make sure `main` has everything you want and CI is green.
+1. Make sure `main` has everything you want and [CI](DEVELOPMENT.md#continuous-integration) is green.
 2. From `main`, run:
 
    ```powershell
-   ./scripts/release.ps1 0.6.0
+   ./scripts/release.ps1 0.8.0
    ```
 
-   It writes the version in `Cargo.toml` and `Cargo.lock`, makes the commit `chore(release): v0.6.0` and pushes it.
-3. The [Release workflow](../.github/workflows/release.yml) builds on Windows, creates the tag `v0.6.0` and publishes the GitHub release with the zip, its SHA-256 and the notes from the commits since the previous tag.
+   It writes the version in `Cargo.toml` and `Cargo.lock`, makes the commit `chore(release): v0.8.0` and pushes it.
+3. The [Release workflow](../.github/workflows/release.yml) runs every CI check, builds on Windows, creates the tag `v0.8.0` and publishes the GitHub release with the zip, its SHA-256 and the notes from the commits since the previous tag.
 
 `./scripts/release.ps1 -DryRun` only builds and packages the current version into `dist/`, without publishing.
 
-When the version is already set in `Cargo.toml` (as `0.7.0` is now), `release.ps1` with that same number makes an empty `chore(release)` commit instead of a bump.
+If the workflow fails, nothing is published. For a problem outside the code, such as a missing secret, rerun the failed job from GitHub. For one in the code, commit the fix and run `release.ps1` again with the same number: when the version is already in `Cargo.toml`, it makes an empty `chore(release)` commit instead of a bump.
+
+The notes list every `feat`, `fix` and `perf` commit since the previous tag. Read them once published and trim them if needed: the app shows the first ones after updating.

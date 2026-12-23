@@ -1,5 +1,7 @@
 # SignalFrame 0.7.0: plan por tandas
 
+> **Terminado:** publicado como [v0.7.0](https://github.com/iangelmanuel/signalframe/releases/tag/v0.7.0) el 2026-12-23. Se conserva como registro; lo pendiente está en [ROADMAP.md](ROADMAP.md).
+
 ## Context
 
 Lista de 16 peticiones para que SignalFrame sea el administrador general de tus directos. Se implementan en 6 tandas, con un commit y un spec ya implementado por función, en `main`. Al terminar todo: versión 0.7.0, instalación en tu PC y un único push.

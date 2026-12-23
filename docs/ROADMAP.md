@@ -4,16 +4,16 @@ Objetivo: una app de directo optimizada, bien estructurada, que consuma muy poco
 
 Quedan fuera de esta lista las licencias, la publicación y lo relacionado.
 
+Lo marcado está hecho; el detalle de cada función está en su [spec](ROADMAP-SPECS.md#implementados).
+
 ## Orden propuesto
 
-1. Corregir los errores conocidos y medir la CPU de nuevo.
-2. Atajos globales.
-3. Audio: cadena de filtros, audio por aplicación, monitoreo y retardo de sincronía.
-4. Paquetes de escenas (exportar e importar).
-5. Importar OBS desde la interfaz y, después, Streamlabs.
-6. Replay buffer.
-7. Más fuentes y más opciones por fuente.
-8. El resto.
+1. Medir de nuevo el consumo frente a OBS y resolver los errores conocidos.
+2. Audio: monitoreo durante todo el directo y retardo de sincronía.
+3. Panel de eventos (seguidores, suscripciones, raids).
+4. Más fuentes y más opciones por fuente.
+5. Asistente de primer arranque y Streamlabs.
+6. El resto.
 
 Reglas para todo lo nuevo:
 
@@ -24,6 +24,7 @@ Reglas para todo lo nuevo:
 ## Errores conocidos
 
 - [x] El selector de codificador muestra «Apple VT H.264 / HEVC» (`EncoderKind::label` en `config.rs`). Ahora muestra si usa la GPU o el procesador.
+- [ ] Cierre inesperado al dibujar tarjetas con Direct2D (`platform::draw::Canvas::new` → `BeginDraw`). Visto dos veces, sólo en pruebas con la CPU cargada. Detalles y siguiente paso en [el plan de la 0.7.0](PLAN-0.7.0.md#fallo-pendiente-de-investigar).
 
 ## Audio
 
@@ -39,7 +40,7 @@ Reglas para todo lo nuevo:
 
 ### Cadena de filtros
 
-Filtros que se añaden, ordenan, activan y desactivan por entrada. Hoy solo hay filtro de graves y compresor fijos.
+Filtros que se añaden, ordenan, activan y desactivan por entrada. 
 
 - [x] Ganancia.
 - [x] Supresión de ruido (ligera y con modelo de IA).
@@ -80,7 +81,7 @@ Filtros que se añaden, ordenan, activan y desactivan por entrada. Hoy solo hay 
 
 - [x] Replay buffer (guardar los últimos N segundos).
 - [ ] Grabación multipista.
-- [ ] Pausar y reanudar.
+- [x] Pausar y reanudar.
 - [ ] Plantilla para el nombre de archivo y carpetas por fecha o juego.
 - [ ] Dividir por duración o tamaño.
 - [ ] Grabar también el lienzo vertical.
@@ -144,31 +145,33 @@ Un solo archivo comprimido (`.sfpack`, un ZIP por dentro) para pasar un montaje 
 
 Contenido:
 
-- [ ] Escenas, fuentes, posiciones, filtros, efectos y transiciones.
-- [ ] Imágenes, vídeos, sonidos, tipografías y HTML local usados por las fuentes.
-- [ ] Ajustes de vídeo, audio, salida, atajos y estilos de chat, cada bloque seleccionable.
+- [x] Escenas, fuentes, posiciones, filtros, efectos y transiciones.
+- [x] Imágenes, vídeos, sonidos y HTML local usados por las fuentes.
+- [ ] Tipografías.
+- [x] Ajustes de vídeo, audio, salida, atajos y estilos de chat.
 - [ ] Manifiesto con versión, autor, descripción y vista previa.
 
 Exportar:
 
 - [ ] Elegir qué escenas y qué ajustes incluir.
-- [ ] Reunir los archivos y usar rutas relativas dentro del paquete.
-- [ ] No incluir nunca claves de emisión, tokens ni cuentas.
-- [ ] Avisar de las URL de navegador que puedan llevar un token (alertas) y permitir quitarlas.
+- [x] Reunir los archivos y usar rutas relativas dentro del paquete.
+- [x] Claves de emisión y sesiones, sólo cifradas con una contraseña.
+- [x] Avisar de las URL de navegador que puedan llevar un token (alertas).
 - [ ] Avisar de tipografías que no se deban redistribuir.
 
 Importar:
 
 - [ ] Arrastrar el archivo a la ventana o abrirlo con doble clic.
-- [ ] Vista previa del contenido antes de aplicar nada.
+- [x] Vista previa del contenido antes de aplicar nada.
 - [ ] Asistente para elegir la cámara, el micrófono y la pantalla de este equipo.
 - [ ] Ajustar el montaje si la resolución es distinta.
-- [ ] Añadir como colección nueva o sustituir, con copia de seguridad previa.
-- [ ] Tratar el paquete como no confiable: validar rutas y tamaños al descomprimir y pedir confirmación para páginas web y archivos HTML.
+- [x] Sustituir lo que hay, con copia de seguridad previa.
+- [ ] Añadir como colección nueva.
+- [x] Tratar el paquete como no confiable: validar rutas y tamaños al descomprimir y pedir confirmación para páginas web y archivos HTML.
 
 ## Importar desde OBS y Streamlabs
 
-OBS ya se puede importar por línea de órdenes (`--import-obs`, con `--dry-run`).
+OBS ya se puede importar desde Ajustes → General y por línea de órdenes (`--import-obs`, con `--dry-run`).
 
 - [ ] Asistente en el primer arranque. Importar desde Ajustes → General ya se puede.
 - [ ] Elegir perfil y colección, y añadir sin sustituir lo que ya hay.
@@ -185,7 +188,8 @@ OBS ya se puede importar por línea de órdenes (`--import-obs`, con `--dry-run`
 - [ ] Controles MIDI.
 - [ ] Cámara virtual (Discord, Zoom).
 - [ ] Proyector a pantalla completa o ventana en un segundo monitor.
-- [ ] Ventanas acoplables: chat, mezclador y eventos, también por separado.
+- [x] Chat en su propia ventana.
+- [ ] Ventanas acoplables para el mezclador y los eventos.
 
 ## Chat y plataformas
 
@@ -195,7 +199,8 @@ OBS ya se puede importar por línea de órdenes (`--import-obs`, con `--dry-run`
 - [ ] Alertas propias editables, sin depender de una página externa.
 - [ ] Puntos de canal, encuestas y predicciones de Twitch.
 - [ ] Crear clips desde la app.
-- [ ] Moderación rápida desde el panel.
+- [x] Moderación rápida desde el panel, en Twitch.
+- [x] Espectadores en total y por plataforma.
 - [ ] Lectura del chat por voz.
 - [ ] Título y categoría para todas las plataformas a la vez.
 
@@ -216,7 +221,7 @@ OBS ya se puede importar por línea de órdenes (`--import-obs`, con `--dry-run`
 - [ ] Volver a medir frente a OBS. La tabla del README da 46 % de un núcleo frente a 32 % de OBS, con cerca de la mitad en el overlay de WebView2.
 - [ ] Bajar el coste del overlay de WebView2.
 - [ ] Perfilar el proceso principal con ETW/WPR (captura, compositor, codificador y audio).
-- [ ] Script de medición reproducible (`scripts/bench.ps1`) para detectar regresiones.
+- [x] Script de medición reproducible (`scripts/bench.ps1`) para detectar regresiones.
 - [ ] Revisar el número de hilos (206 en la última medición publicada).
 - [ ] Quitar el fondo: el objetivo era subir menos de 5 puntos de CPU y sube unos 10. Ideas: segmentar un frame de cada dos a 60 fps, entrada en GPU sin pasar por CPU, modelo fp16.
 - [x] Modo de bajo consumo para jugar: preview a 5 fps con un juego a pantalla completa.
@@ -237,7 +242,8 @@ El port funciona. Esto es lo que quedó sin hacer:
 - [ ] Ocultar el borde de captura en Windows 10 (`GraphicsCaptureAccess::RequestAccessAsync`). Hace falta un Windows 10 para probarlo.
 - [ ] Estado térmico real. Hoy siempre es `Nominal`.
 - [ ] Lectura asíncrona de la cámara (`IMFSourceReaderCallback`).
-- [ ] Detectar cámaras y micrófonos al conectarlos por notificaciones, no por sondeo.
+- [x] Detectar micrófonos al conectarlos por notificaciones, no por sondeo.
+- [ ] Lo mismo con las cámaras.
 - [ ] Prueba de larga duración emitiendo a un servidor RTMP local.
 - [ ] Probar en vivo la recuperación ante un TDR real y el cambio de salida de audio predeterminada.
 - [ ] Firmar el ejecutable. El script ya lo admite; falta el certificado.

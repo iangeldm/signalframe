@@ -1,3 +1,13 @@
+# SignalFrame
+
+SignalFrame is a modified version of Midulive, changed since December 2026 and distributed under the same license. It is an independent project: it is not Midulive, and it is not official or endorsed by its author.
+
+> Based on Midulive by midudev (https://github.com/midudev/midulive)
+
+The original notice and its additional terms follow, unchanged.
+
+---
+
 # Midulive
 
 Copyright © 2026 Miguel Ángel Durán (midudev) — <https://github.com/midudev/midulive>

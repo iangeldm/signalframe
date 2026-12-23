@@ -10,7 +10,7 @@ Lista de specs del proyecto: los ya implementados y los `/spec` que quedan por l
 4. Lanza `/spec-impl NN-slug`. Crea la rama `spec-NN-slug` y avanza paso a paso.
 5. Verifica los criterios, marca el spec como `Implementado`, haz merge y marca las casillas en este documento y en `ROADMAP.md`.
 
-`/spec` numera solo (el siguiente libre es el 13). Los códigos `R01`, `R02`… de abajo identifican entradas de este roadmap, no el número del spec.
+`/spec` numera solo (el siguiente libre es el 33). Los códigos `R01`, `R02`… de abajo identifican entradas de este roadmap, no el número del spec.
 
 ## Reglas comunes a todos los specs
 
@@ -58,10 +58,10 @@ Lista de specs del proyecto: los ya implementados y los `/spec` que quedan por l
 | [26](../specs/26-chat-en-ventana-aparte.md) | Chat en ventana aparte y acciones por mensaje |
 | [27](../specs/27-destacar-un-mensaje.md) | Destacar un mensaje sólo desde su icono, con estilo y tiempo propios |
 | [28](../specs/28-paquete-para-otro-pc.md) | Exportar e importar todo en un archivo para otro PC |
-| [31](../specs/filtros-claros.md) | Filtros de audio con lista, explicaciones, nivel en vivo y preajustes a la vista |
-| [29](../specs/menos-consumo.md) | Menos CPU con la ventana minimizada, micrófonos por avisos de Windows y vúmetros en silencio |
-| [30](../specs/ventana-principal.md) | Jerarquía de Controles, avisos que llevan a la solución y paneles legibles |
-| [32](../specs/ajustes-por-tarea.md) | Ajustes por tarea y con buscador |
+| [29](../specs/29-menos-consumo.md) | Menos CPU con la ventana minimizada, micrófonos por avisos de Windows y vúmetros en silencio |
+| [30](../specs/30-ventana-principal.md) | Jerarquía de Controles, avisos que llevan a la solución y paneles legibles |
+| [31](../specs/31-filtros-claros.md) | Filtros de audio con lista, explicaciones, nivel en vivo y preajustes a la vista |
+| [32](../specs/32-ajustes-por-tarea.md) | Ajustes por tarea y con buscador |
 
 El punto del fork es el commit `36a3769`. Lo anterior es de Midulive y no tiene spec. Los documentos originales del port se pueden leer con `git show 80b2cd5^:docs/ROADMAP-WINDOWS.md`.
 
@@ -71,7 +71,7 @@ Están en orden recomendado. Dentro de cada fase, respeta las dependencias.
 
 ### Fase 0 — Base
 
-- [ ] **R01 · Etiquetas de codificador correctas** (sin dependencias)
+- [x] **R01 · Etiquetas de codificador correctas** (sin dependencias)
 
   ```
   /spec Mostrar en el selector de codificador el nombre real de Windows (NVENC, Quick Sync, AMF o software) en lugar de «Apple VT»
@@ -80,7 +80,7 @@ Están en orden recomendado. Dentro de cada fase, respeta las dependencias.
   - Cerrar: de dónde sale el nombre si hay varias GPU.
   - Hecho cuando: el selector muestra el codificador que de verdad se usa.
 
-- [ ] **R02 · Medición reproducible de consumo** (sin dependencias)
+- [x] **R02 · Medición reproducible de consumo** (sin dependencias)
 
   ```
   /spec Crear scripts/bench.ps1 que mida CPU, memoria, GPU e hilos de todo el árbol de procesos con una escena fija y compare con una línea base
@@ -109,7 +109,7 @@ Están en orden recomendado. Dentro de cada fase, respeta las dependencias.
   - Cerrar: `RegisterHotKey` o gancho de bajo nivel (push-to-talk necesita saber cuándo se suelta); conflictos; juegos como administrador; unificar con los botones del ratón.
   - Hecho cuando: con un juego en primer plano se cambia de escena y el micro solo suena con la tecla pulsada.
 
-- [ ] **R05 · Varias entradas de audio y audio por aplicación** (R03)
+- [x] **R05 · Varias entradas de audio y audio por aplicación** (R03)
 
   ```
   /spec Mezclador con varias entradas de audio con nombre, incluidas entradas por aplicación y varios micrófonos
@@ -129,6 +129,8 @@ Están en orden recomendado. Dentro de cada fase, respeta las dependencias.
 
 - [ ] **R07 · Supresión de ruido y de eco** (R06)
 
+  La supresión de ruido y el de-esser están hechos (SPEC 14). Falta el eco.
+
   ```
   /spec Filtros de supresión de ruido (ligero y con modelo de IA), de-esser y reducción de eco para el micrófono
   ```
@@ -136,6 +138,8 @@ Están en orden recomendado. Dentro de cada fase, respeta las dependencias.
   - Hecho cuando: un ventilador desaparece de la grabación y la CPU queda dentro del límite fijado.
 
 - [ ] **R08 · Monitoreo y sincronía** (R05)
+
+  Escucharse al ajustar los filtros está hecho (SPEC 22).
 
   ```
   /spec Monitoreo de audio en auriculares con salida elegible, modo por entrada y retardo de sincronía ajustable
@@ -146,6 +150,8 @@ Están en orden recomendado. Dentro de cada fase, respeta las dependencias.
 
 - [ ] **R09 · Pistas, mezcla por escena y ducking** (R06)
 
+  El ducking está hecho (SPEC 14).
+
   ```
   /spec Enrutar cada entrada a pistas de directo, grabación y clip, con mezcla distinta por escena y ducking de la música
   ```
@@ -153,6 +159,8 @@ Están en orden recomendado. Dentro de cada fase, respeta las dependencias.
   - Hecho cuando: la música suena en el directo pero no en la pista elegida.
 
 - [ ] **R10 · Asistente y avisos de micrófono** (R06, R04)
+
+  El soundboard (SPEC 23) y los preajustes están hechos.
 
   ```
   /spec Asistente de micrófono con presets, prueba de voz, medidor LUFS, avisos de saturación o silencio y soundboard
@@ -180,6 +188,8 @@ Están en orden recomendado. Dentro de cada fase, respeta las dependencias.
 
 - [ ] **R13 · Exportar e importar paquetes de escenas** (R12)
 
+  Hecho en la SPEC 28: exportar e importar todo. Falta elegir qué incluir y las tipografías.
+
   ```
   /spec Exportar e importar paquetes .sfpack (ZIP) con escenas, archivos, tipografías, filtros y ajustes, sin claves ni tokens
   ```
@@ -189,6 +199,8 @@ Están en orden recomendado. Dentro de cada fase, respeta las dependencias.
   - Hecho cuando: un montaje exportado se ve igual en otro PC tras elegir cámara y micro, y el ZIP no contiene secretos.
 
 - [ ] **R14 · Asistente de importación de OBS** (R12)
+
+  Importar desde Ajustes está hecho (SPEC 14).
 
   ```
   /spec Asistente en la interfaz para importar perfil y escenas de OBS, con informe y reimportación de cambios
@@ -217,6 +229,8 @@ Están en orden recomendado. Dentro de cada fase, respeta las dependencias.
 
 - [ ] **R17 · Grabación avanzada** (R09)
 
+  La pausa está hecha (SPEC 21).
+
   ```
   /spec Grabación multipista, pausa, división por tiempo o tamaño, plantilla de nombre y lienzo vertical
   ```
@@ -224,6 +238,8 @@ Están en orden recomendado. Dentro de cada fase, respeta las dependencias.
   - Hecho cuando: ffprobe muestra las pistas y los trozos se reproducen.
 
 - [ ] **R18 · Replay buffer, clips y marcadores** (R04)
+
+  La repetición (SPEC 14 y 19) y los marcadores de Twitch están hechos. Faltan las capturas.
 
   ```
   /spec Replay buffer en memoria con los últimos N segundos, marcadores de directo y capturas, con atajos
@@ -331,6 +347,8 @@ Están en orden recomendado. Dentro de cada fase, respeta las dependencias.
 
 - [ ] **R31 · Automatizaciones y plantillas** (R30, R12)
 
+  Las plantillas y el cambio de escena por ventana están hechos (SPEC 14).
+
   ```
   /spec Automatizaciones por eventos, cambio de escena según la ventana activa, multivista y escenas de plantilla
   ```
@@ -360,6 +378,8 @@ Están en orden recomendado. Dentro de cada fase, respeta las dependencias.
   - Cámara virtual: `MFCreateVirtualCamera` solo existe en Windows 11; decidir qué pasa en Windows 10. Conviene spec propio.
 
 - [ ] **R35 · Chat y eventos** (sin dependencias)
+
+  El chat de Kick (SPEC 24) y la moderación rápida de Twitch (SPEC 26) están hechos.
 
   ```
   /spec Chat de Kick y TikTok donde se permita, panel de eventos, moderación rápida y lectura por voz
@@ -397,6 +417,8 @@ Están en orden recomendado. Dentro de cada fase, respeta las dependencias.
   - Hecho cuando: `bench.ps1` muestra CPU menor o igual que OBS.
 
 - [ ] **R40 · Consumo del recorte de fondo y modo juego** (R02)
+
+  El modo juego está hecho (SPEC 14).
 
   ```
   /spec Bajar la CPU de quitar el fondo y añadir un modo de bajo consumo para jugar
