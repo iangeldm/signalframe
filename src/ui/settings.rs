@@ -89,7 +89,9 @@ fn open_with(m: &mut MainView, tab: usize, expanded: Option<u64>, window: &mut W
     });
 }
 
-const SECTIONS: usize = 6;
+const SECTIONS: usize = 7;
+/// Orden en la barra lateral: General va al final aunque su índice sea anterior.
+const NAV_ORDER: [usize; SECTIONS] = [0, 1, 2, 3, 4, 6, 5];
 const DIALOG_WIDTH: f32 = 880.;
 const DIALOG_HEIGHT: f32 = 640.;
 const NAV_WIDTH: f32 = 208.;
@@ -104,6 +106,7 @@ fn tabs() -> [&'static str; SECTIONS] {
         tr("Audio", "Audio"),
         tr("Grabación", "Recording"),
         tr("General", "General"),
+        tr("Atajos", "Hotkeys"),
     ]
 }
 
@@ -115,6 +118,7 @@ fn section_lead(ix: usize) -> &'static str {
         2 => tr("Resolución, fotogramas y lienzo vertical.", "Resolution, frame rate and the vertical canvas."),
         3 => tr("Micrófono, sonido del equipo y mezcla.", "Microphone, computer sound and mix."),
         4 => tr("Dónde y con qué calidad se guardan las grabaciones.", "Where recordings go, and at what quality."),
+        6 => tr("Teclas que funcionan con el juego delante.", "Keys that work with the game in front."),
         _ => tr("Idioma, notificaciones y botones del ratón.", "Language, notifications and mouse buttons."),
     }
 }
@@ -126,6 +130,7 @@ fn section_icon(ix: usize) -> Icon {
         2 => AppIcon::Monitor.icon(),
         3 => AppIcon::Volume.icon(),
         4 => AppIcon::Record.icon(),
+        6 => lucide("keyboard"),
         _ => lucide("settings"),
     }
 }
@@ -156,7 +161,7 @@ impl Render for SettingsNav {
             .rounded_tl(radius)
             .rounded_bl(radius)
             .child(div().px_2().pb_4().text_lg().font_semibold().child(tr("Ajustes", "Settings")))
-            .children((0..SECTIONS).map(|ix| {
+            .children(NAV_ORDER.into_iter().map(|ix| {
                 let on = ix == selected;
                 let view = self.view.clone();
                 h_flex()
@@ -223,6 +228,9 @@ impl SettingsView {
                 this.main.update(cx, |m, cx| {
                     if m.mouse_learning {
                         m.learn_mouse_button(false, cx);
+                    }
+                    if m.tools.learning {
+                        m.learn_hotkey(false, cx);
                     }
                 });
             }),
@@ -1589,6 +1597,7 @@ impl Render for SettingsView {
             2 => self.video_tab(cx),
             3 => self.audio_tab(cx),
             4 => self.record_tab(cx),
+            6 => self.hotkeys_tab(cx),
             _ => self.mouse_tab(cx),
         };
         let theme = cx.theme();

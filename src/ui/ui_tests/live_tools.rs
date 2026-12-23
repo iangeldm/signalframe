@@ -1,9 +1,35 @@
-//! Herramientas del directo: mezclador.
+//! Herramientas del directo: atajos y mezclador.
 
 use super::{frame, open_shell, test_config};
 use gpui_kit::{AppContext as _, TestAppContext};
 use gpui_kit::component::WindowExt as _;
-use crate::config::{AudioFilter, AudioInputId, ExtraAudioKind, FilterPreset};
+use crate::config::{AudioFilter, AudioInputId, ExtraAudioKind, FilterPreset, MouseAction};
+use ::platform::hotkeys::{HotkeyEvent, Keys};
+
+#[gpui_kit::test]
+fn a_learned_hotkey_runs_its_action(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, test_config());
+    let main = shell.read_with(cx, |shell, _| shell.main().clone());
+    main.update(cx, |m, cx| {
+        m.learn_hotkey(true, cx);
+        m.on_hotkey(HotkeyEvent::Learned(Keys { vk: 0x78, ctrl: true, ..Default::default() }), cx);
+        assert!(!m.tools.learning);
+        let keys = m.config.hotkeys[0].keys;
+        assert!(crate::ui::main_view::combo_name(keys).starts_with("Ctrl + "));
+        m.on_hotkey(HotkeyEvent::Pressed(0), cx);
+        assert!(m.config.audio.mic_muted);
+        m.set_hotkey_action(keys, MouseAction::ToggleSystemAudio, cx);
+        m.on_hotkey(HotkeyEvent::Pressed(0), cx);
+        assert!(m.config.audio.system_muted);
+        // Un aviso tardío de un atajo ya borrado no hace nada.
+        m.remove_hotkey(keys, cx);
+        m.on_hotkey(HotkeyEvent::Pressed(0), cx);
+        m.on_hotkey(HotkeyEvent::Released(0), cx);
+        assert!(m.config.audio.system_muted);
+    });
+    cx.update_window(handle, |_, window, cx| frame(window, cx)).unwrap();
+    main.update(cx, |m, _| m.engine.shutdown());
+}
 
 #[gpui_kit::test]
 fn the_mixer_shows_extra_inputs_and_their_filters(cx: &mut TestAppContext) {

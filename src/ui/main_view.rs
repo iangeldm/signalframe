@@ -61,6 +61,7 @@ mod top_bar;
 
 use dock::*;
 pub use dock::preflight_problems;
+pub use live_tools::combo_name;
 use live_tools::LiveTools;
 #[cfg(test)]
 pub use dock::{HOLD_TO_TOGGLE, format_count};
@@ -212,7 +213,7 @@ pub struct MainView {
     /// Escena en pantalla y la anterior, para «volver a la escena de antes».
     scene_now: u64,
     scene_before: Option<u64>,
-    /// Repetición y entradas de audio adicionales.
+    /// Atajos, repetición y entradas de audio adicionales.
     pub tools: LiveTools,
     _subs: Vec<Subscription>,
 }
@@ -332,6 +333,7 @@ impl MainView {
         };
         this.engine.set_preview_canvases(this.shown_canvases());
         this.apply_mouse_buttons(cx);
+        this.apply_hotkeys(cx);
         this.sync_extra_sliders(cx);
         this
     }
@@ -933,7 +935,11 @@ impl MainView {
                     self.show_chat_highlight(None, cx);
                 }
             }
+            MouseAction::ToggleStream => self.in_window(cx, |m, window, cx| m.toggle_stream(window, cx)),
+            MouseAction::ToggleRecord => self.in_window(cx, |m, window, cx| m.toggle_record(window, cx)),
             MouseAction::SaveReplay => self.save_replay(cx),
+            // Necesita saber cuándo se suelta: lo lleva `on_hotkey`.
+            MouseAction::PushToTalk => {}
         }
     }
 

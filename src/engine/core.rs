@@ -874,6 +874,7 @@ impl Engine {
         mixer.system.set_volume(audio.system_volume);
         mixer.system.set_muted(audio.system_muted);
         mixer.mic.set_filters(&audio.mic_filters);
+        mixer.mic.set_talk_only(audio.push_to_talk);
         mixer.system.set_filters(&audio.system_filters);
         mixer.system.set_ducked(true);
         mixer.set_ducking(audio.ducking);
@@ -927,6 +928,11 @@ impl Engine {
             session.input.set_muted(extra.muted);
             session.input.set_filters(&extra.filters);
         }
+    }
+
+    /// La tecla de pulsar para hablar se ha pulsado o soltado.
+    pub fn set_talking(&self, on: bool) {
+        self.inner.mixer.mic.set_talking(on);
     }
 
     /// Pico y si llega señal de cada entrada adicional.

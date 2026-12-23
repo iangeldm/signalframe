@@ -78,6 +78,10 @@ pub struct AudioInput {
     filtered: AtomicBool,
     /// Baja mientras se habla (ver `Ducker`).
     ducked: AtomicBool,
+    /// Pulsar para hablar: si está activo, si la tecla está pulsada y cuándo se soltó.
+    talk_only: AtomicBool,
+    talking: AtomicBool,
+    talk_end_ns: AtomicU64,
     /// Pico de lo que llega con la entrada silenciada (para avisar de que se
     /// está hablando sin que se oiga).
     silent_peak: AtomicU32,
@@ -91,6 +95,8 @@ pub struct AudioInput {
 
 /// Tiempo que el mezclador muestra el aviso de saturación tras un recorte.
 const CLIP_HOLD_NS: u64 = 3_000_000_000;
+/// Tras soltar la tecla de pulsar para hablar, el micro sigue abierto un poco más.
+const TALK_TAIL_NS: u64 = 250_000_000;
 /// Como mucho un aviso de saturación por minuto en el registro.
 const CLIP_LOG_INTERVAL_NS: u64 = 60_000_000_000;
 
@@ -223,6 +229,9 @@ impl Default for AudioInput {
             voice_processing: AtomicBool::new(false),
             filtered: AtomicBool::new(false),
             ducked: AtomicBool::new(false),
+            talk_only: AtomicBool::new(false),
+            talking: AtomicBool::new(false),
+            talk_end_ns: AtomicU64::new(0),
             silent_peak: AtomicU32::new(0),
             detect_clips: false,
             last_clip_ns: AtomicU64::new(0),
@@ -257,6 +266,29 @@ impl AudioInput {
     /// Esta entrada baja mientras se habla.
     pub fn set_ducked(&self, on: bool) {
         self.ducked.store(on, Ordering::Relaxed);
+    }
+
+    /// Pulsar para hablar: la entrada sólo suena con la tecla pulsada.
+    pub fn set_talk_only(&self, on: bool) {
+        self.talk_only.store(on, Ordering::Relaxed);
+    }
+
+    /// La tecla de pulsar para hablar se ha pulsado o soltado.
+    pub fn set_talking(&self, on: bool) {
+        if self.talking.swap(on, Ordering::Relaxed) && !on {
+            self.talk_end_ns.store(super::sys::now_ns(), Ordering::Relaxed);
+        }
+    }
+
+    /// Lo que se diga ahora no se va a oír.
+    fn is_silent(&self) -> bool {
+        if self.muted.load(Ordering::Relaxed) {
+            return true;
+        }
+        self.talk_only.load(Ordering::Relaxed)
+            && !self.talking.load(Ordering::Relaxed)
+            // Un margen al soltar la tecla: no se come la última sílaba.
+            && super::sys::now_ns().saturating_sub(self.talk_end_ns.load(Ordering::Relaxed)) > TALK_TAIL_NS
     }
 
     /// Pico recibido con la entrada silenciada desde la última lectura.
@@ -537,7 +569,7 @@ impl AudioInput {
             0
         };
         let mix = &mut mix[offset..];
-        let silent = self.muted.load(Ordering::Relaxed);
+        let silent = self.is_silent();
         let gain = if silent { 0.0 } else { load_f32(&self.volume) };
         let mut peak = [0f32; 2];
         let n = mix.len().min(buf.samples.len());

@@ -1,7 +1,9 @@
-//! Herramientas del directo: repetición instantánea y entradas de audio adicionales.
+//! Herramientas del directo: atajos globales, repetición instantánea y
+//! entradas de audio adicionales.
 
 use super::*;
-use crate::config::{ExtraAudio, ExtraAudioKind};
+use crate::config::{ExtraAudio, ExtraAudioKind, Hotkey, KeyCombo};
+use ::platform::hotkeys::{HotkeyEvent, Hotkeys, Keys, Watch};
 
 /// Pico del micro silenciado (≈ −26 dB) a partir del cual cuenta como hablar.
 const TALKING_PEAK: f32 = 0.05;
@@ -11,8 +13,11 @@ const TALKING_SECS: u32 = 3;
 /// Estado de las herramientas del directo. No se guarda.
 #[derive(Default)]
 pub struct LiveTools {
-    /// Ventana de la app: para los avisos.
+    /// Ventana de la app: para avisos y diálogos que piden los atajos.
     pub window: Option<AnyWindowHandle>,
+    hotkeys: Option<Hotkeys>,
+    /// Ajustes espera la combinación que se va a asignar.
+    pub learning: bool,
     pub replaying: bool,
     /// La puso en marcha el propio directo: se para con él.
     replay_auto: bool,
@@ -25,6 +30,18 @@ pub struct LiveTools {
     pub extras_live: Vec<u64>,
     /// Volumen de cada entrada adicional.
     pub(super) extra_sliders: HashMap<u64, (Entity<SliderState>, Subscription)>,
+}
+
+pub(super) fn to_keys(k: KeyCombo) -> Keys {
+    Keys { vk: k.vk, ctrl: k.ctrl, alt: k.alt, shift: k.shift, win: k.win }
+}
+
+/// «Ctrl + Mayús + F9».
+pub fn combo_name(k: KeyCombo) -> String {
+    let mods = [(k.ctrl, "Ctrl"), (k.alt, "Alt"), (k.shift, tr("Mayús", "Shift")), (k.win, "Win")];
+    let mut parts: Vec<String> = mods.iter().filter(|(on, _)| *on).map(|(_, name)| name.to_string()).collect();
+    parts.push(::platform::hotkeys::key_name(k.vk));
+    parts.join(" + ")
 }
 
 impl MainView {
@@ -43,6 +60,80 @@ impl MainView {
 
     pub(super) fn toast(&self, notification: Notification, cx: &mut Context<Self>) {
         self.in_window(cx, |_, window, cx| window.push_notification(notification, cx));
+    }
+
+    // ----- atajos globales -----
+
+    /// El hilo que escucha el teclado sólo existe si hay algún atajo.
+    pub(super) fn apply_hotkeys(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.tools.learning || !self.config.hotkeys.is_empty();
+        // En los tests no se toca el teclado del sistema.
+        if self.tools.hotkeys.is_none() && wanted && !cfg!(test) {
+            let (tx, rx) = async_channel::unbounded::<HotkeyEvent>();
+            self.tools.hotkeys = Some(Hotkeys::start(move |event| {
+                let _ = tx.try_send(event);
+            }));
+            cx.spawn(async move |this, cx| {
+                while let Ok(event) = rx.recv().await {
+                    if this.update(cx, |this, cx| this.on_hotkey(event, cx)).is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
+        if let Some(hotkeys) = &self.tools.hotkeys {
+            let watch = |h: &Hotkey| Watch { keys: to_keys(h.keys), loose: h.action == MouseAction::PushToTalk };
+            hotkeys.set_watched(self.config.hotkeys.iter().map(watch).collect());
+            hotkeys.set_learning(self.tools.learning);
+        }
+    }
+
+    pub fn on_hotkey(&mut self, event: HotkeyEvent, cx: &mut Context<Self>) {
+        match event {
+            HotkeyEvent::Learned(k) => {
+                self.tools.learning = false;
+                let keys = KeyCombo { vk: k.vk, ctrl: k.ctrl, alt: k.alt, shift: k.shift, win: k.win };
+                if !self.config.hotkeys.iter().any(|h| h.keys == keys) {
+                    self.config.hotkeys.push(Hotkey { keys, action: MouseAction::ToggleMic });
+                }
+                self.apply_hotkeys(cx);
+                self.settings_changed(cx);
+            }
+            HotkeyEvent::Pressed(ix) => match self.config.hotkeys.get(ix).map(|h| h.action) {
+                Some(MouseAction::PushToTalk) => self.engine.set_talking(true),
+                Some(action) => self.run_mouse_action(action, cx),
+                None => {}
+            },
+            HotkeyEvent::Released(ix) => {
+                if self.config.hotkeys.get(ix).is_some_and(|h| h.action == MouseAction::PushToTalk) {
+                    self.engine.set_talking(false);
+                }
+            }
+        }
+    }
+
+    pub fn learn_hotkey(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.tools.learning = on;
+        self.apply_hotkeys(cx);
+        cx.notify();
+    }
+
+    pub fn set_hotkey_action(&mut self, keys: KeyCombo, action: MouseAction, cx: &mut Context<Self>) {
+        if let Some(hotkey) = self.config.hotkeys.iter_mut().find(|h| h.keys == keys) {
+            hotkey.action = action;
+            // Al dejar de ser «pulsar para hablar» no llegará su suelta.
+            self.engine.set_talking(false);
+            self.apply_hotkeys(cx);
+            self.settings_changed(cx);
+        }
+    }
+
+    pub fn remove_hotkey(&mut self, keys: KeyCombo, cx: &mut Context<Self>) {
+        self.config.hotkeys.retain(|h| h.keys != keys);
+        self.engine.set_talking(false);
+        self.apply_hotkeys(cx);
+        self.settings_changed(cx);
     }
 
     // ----- repetición instantánea -----

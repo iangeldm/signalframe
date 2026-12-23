@@ -27,6 +27,7 @@ pub mod buffer;
 pub mod gfx;
 pub mod input;
 pub mod gpu_usage;
+pub mod hotkeys;
 mod mf_encoder;
 mod mf_gpu;
 pub mod nal;

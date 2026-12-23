@@ -624,6 +624,8 @@ pub struct AudioSettings {
     pub extras: Vec<ExtraAudio>,
     /// Bajar el sonido del juego al hablar.
     pub ducking: Ducking,
+    /// El micro sólo suena con el atajo «Pulsar para hablar» mantenido.
+    pub push_to_talk: bool,
 }
 
 impl Default for AudioSettings {
@@ -643,6 +645,7 @@ impl Default for AudioSettings {
             system_filters: Vec::new(),
             extras: Vec::new(),
             ducking: Ducking::default(),
+            push_to_talk: false,
         }
     }
 }
@@ -1793,6 +1796,8 @@ pub struct Config {
     /// Botones extra del ratón asignados en Ajustes → Ratón. Funcionan aunque
     /// la app esté en segundo plano (con el permiso de Accesibilidad).
     pub mouse_buttons: Vec<MouseBinding>,
+    /// Atajos de teclado que funcionan con el juego en primer plano.
+    pub hotkeys: Vec<Hotkey>,
     /// Guardar los últimos segundos con un atajo.
     pub replay: ReplaySettings,
     /// Los avisos de macOS no salen en las capturas de pantalla ni en el audio
@@ -1811,6 +1816,25 @@ pub struct Config {
 /// lo anotaba: la 0.4.0 o una anterior.
 fn version_before_whats_new() -> String {
     "0.4.0".into()
+}
+
+/// Combinación de teclas de un atajo global.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KeyCombo {
+    /// Código virtual de tecla de Windows.
+    pub vk: u16,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub win: bool,
+}
+
+/// Un atajo de teclado global y lo que hace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hotkey {
+    pub keys: KeyCombo,
+    pub action: MouseAction,
 }
 
 /// Repetición instantánea: guarda en memoria lo último que se ha codificado.
@@ -1852,8 +1876,12 @@ pub enum MouseAction {
     /// Inicia o pausa las cuentas atrás de la escena activa.
     ToggleCountdowns,
     ClearChatHighlight,
+    ToggleStream,
+    ToggleRecord,
     /// Guarda la repetición instantánea.
     SaveReplay,
+    /// Mantener para hablar. Sólo en atajos de teclado.
+    PushToTalk,
 }
 
 /// Cliente OAuth «App de escritorio» de Google Cloud, pegado en Ajustes → Emisión.
@@ -1963,6 +1991,7 @@ impl Default for Config {
             youtube: None,
             youtube_client: YouTubeClient::default(),
             mouse_buttons: Vec::new(),
+            hotkeys: Vec::new(),
             replay: ReplaySettings::default(),
             hide_notifications: true,
             check_updates: true,
