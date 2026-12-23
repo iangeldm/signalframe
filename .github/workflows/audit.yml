@@ -1,0 +1,26 @@
+name: Security audit
+
+# Fallos de seguridad conocidos en las dependencias (base de datos RustSec).
+# Va aparte de la CI: un aviso nuevo no debe bloquear un cambio que no lo causa.
+on:
+  schedule:
+    - cron: "0 7 * * 1"
+  push:
+    branches: [main]
+    paths: [Cargo.lock, deny.toml, .github/workflows/audit.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  advisories:
+    name: Known vulnerabilities
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories

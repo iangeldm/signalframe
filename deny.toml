@@ -1,0 +1,44 @@
+# Configuración de cargo-deny (.github/workflows/ci.yml y audit.yml).
+[graph]
+# Sólo lo que se compila para la app (Windows).
+targets = ["x86_64-pc-windows-msvc"]
+
+[licenses]
+# Compatibles con la GPL-3.0 de la app; la misma lista que en about.toml.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "ISC",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Zlib",
+    "0BSD",
+    "MIT-0",
+    "CC0-1.0",
+    "Unlicense",
+    "BSL-1.0",
+    "Unicode-3.0",
+    "NCSA",
+    "CDLA-Permissive-2.0",
+    "MPL-2.0",
+]
+# Los crates propios (publish = false) llevan la licencia de la app.
+private = { ignore = true }
+unused-allowed-license = "allow"
+
+[bans]
+multiple-versions = "allow"
+wildcards = "allow"
+
+[sources]
+# Todo sale de crates.io; lo modificado está en vendor/.
+unknown-registry = "deny"
+unknown-git = "deny"
+
+[advisories]
+yanked = "warn"
+ignore = [
+    # Sin mantenimiento, no vulnerable, y sin versión que lo sustituya. Sólo da la hora local.
+    { id = "RUSTSEC-2026-0543", reason = "chrono sin mantenimiento; no hay fallo conocido" },
+]

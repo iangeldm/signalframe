@@ -1,7 +1,7 @@
 name: CI
 
-# Pruebas y clippy en cada push y pull request. La release los ejecuta antes de
-# publicar (release.yml llama a este flujo).
+# Comprobaciones en cada push y pull request. La release las ejecuta antes de
+# publicar (release.yml llama a este flujo): si algo falla, no se publica.
 on:
   push:
     branches: [main]
@@ -11,19 +11,26 @@ on:
 permissions:
   contents: read
 
+# Un push nuevo cancela la CI del anterior; la de una release termina siempre.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.workflow == 'CI' }}
+
+env:
+  # El runner no tiene GPU: Direct3D compone por software y se omiten las
+  # pruebas que necesitan un codificador por hardware (se ejecutan en local).
+  SIGNALFRAME_WARP: "1"
+  RUSTFLAGS: "--cfg no_hw_encoder"
+
 jobs:
-  test:
-    # El commit de release ya se prueba desde release.yml.
+  # En todos: el commit de release ya se comprueba desde release.yml.
+  lint:
+    name: Clippy
     if: github.workflow == 'Release' || !startsWith(github.event.head_commit.message, 'chore(release):')
     runs-on: windows-latest
-    timeout-minutes: 60
-    env:
-      # El runner no tiene GPU: Direct3D compone por software y se omiten las
-      # pruebas que necesitan un codificador por hardware (se ejecutan en local).
-      SIGNALFRAME_WARP: "1"
-      RUSTFLAGS: "--cfg no_hw_encoder"
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -34,6 +41,44 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      # Cada bloque `unsafe` explica por qué es correcto; `src/` no tiene ninguno.
+      - name: Unsafe blocks are documented
+        run: cargo clippy -p signalframe-platform --locked -- -D warnings -D clippy::undocumented_unsafe_blocks
+
+  test:
+    name: Tests
+    if: github.workflow == 'Release' || !startsWith(github.event.head_commit.message, 'chore(release):')
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
       - name: Test
-        timeout-minutes: 30
-        run: cargo test --workspace --locked
+        timeout-minutes: 45
+        run: cargo test --workspace --locked --no-fail-fast
+
+  dependencies:
+    name: Licenses and sources
+    if: github.workflow == 'Release' || !startsWith(github.event.head_commit.message, 'chore(release):')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check licenses bans sources
+
+  docs:
+    name: Documentation links
+    if: github.workflow == 'Release' || !startsWith(github.event.head_commit.message, 'chore(release):')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - run: python3 scripts/check-docs.py
