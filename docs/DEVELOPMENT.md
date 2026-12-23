@@ -33,7 +33,7 @@ Environment variables with the same names work too, at build time or at run time
 
 ## Continuous integration
 
-Every push to `main` and every pull request runs [`ci.yml`](../.github/workflows/ci.yml). A release runs it too, and is not published unless everything passes.
+Every push to `main` and every pull request runs [`ci.yml`](../.github/workflows/ci.yml). On a release commit, its last job (**Release**) publishes the version once every check passes; on any other commit that job shows as skipped, which is expected.
 
 | Check | What it guarantees | Run it locally |
 | --- | --- | --- |
@@ -53,7 +53,7 @@ The runners have no GPU: they composite with WARP and skip the tests that need a
 ./scripts/release.ps1 -DryRun    # only build and zip the current version in dist/
 ```
 
-The release commit triggers [`.github/workflows/release.yml`](../.github/workflows/release.yml), which builds the app on a Windows runner, tags `vX.Y.Z` and publishes the GitHub release with `SignalFrame-X.Y.Z-windows-x64.zip`, its SHA-256 and notes grouped from the conventional commits since the previous tag. The Action needs the `SIGNALFRAME_TWITCH_CLIENT_ID` repository secret (and, optionally, `SIGNALFRAME_YOUTUBE_CLIENT_ID` / `SIGNALFRAME_YOUTUBE_CLIENT_SECRET`).
+The release commit goes through the same [`ci.yml`](../.github/workflows/ci.yml). When every check passes, its **Release** job builds the app on a Windows runner, tags `vX.Y.Z` and publishes the GitHub release with `SignalFrame-X.Y.Z-windows-x64.zip`, its SHA-256 and notes grouped from the conventional commits since the previous tag. The Action needs the `SIGNALFRAME_TWITCH_CLIENT_ID` repository secret (and, optionally, `SIGNALFRAME_YOUTUBE_CLIENT_ID` / `SIGNALFRAME_YOUTUBE_CLIENT_SECRET`).
 
 Builds from the Action are not signed; the release notes explain how to get past SmartScreen. Locally, `scripts/package.ps1` (behind `-DryRun`) signs `SignalFrame.exe` with `signtool` when `SIGNALFRAME_SIGN_CERT` holds the thumbprint of a code-signing certificate in your certificate store.
 

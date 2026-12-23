@@ -1,34 +1,29 @@
 name: CI
 
-# Comprobaciones en cada push y pull request. La release las ejecuta antes de
-# publicar (release.yml llama a este flujo): si algo falla, no se publica.
+# Comprobaciones en cada push y pull request. Si el commit es
+# «chore(release): vX.Y.Z» (lo crea scripts/release.ps1) y todas pasan, el último
+# trabajo publica esa versión; en los demás commits ese trabajo se omite.
 on:
   push:
     branches: [main]
   pull_request:
-  workflow_call:
 
 permissions:
   contents: read
 
-# Un push nuevo cancela la CI del anterior; la de una release termina siempre.
+# Un push nuevo cancela las comprobaciones del anterior, pero nunca una release:
+# va en su propio grupo.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.workflow == 'CI' }}
-
-env:
-  # El runner no tiene GPU: Direct3D compone por software y se omiten las
-  # pruebas que necesitan un codificador por hardware (se ejecutan en local).
-  SIGNALFRAME_WARP: "1"
-  RUSTFLAGS: "--cfg no_hw_encoder"
+  group: ${{ startsWith(github.event.head_commit.message, 'chore(release):') && 'release' || format('ci-{0}', github.ref) }}
+  cancel-in-progress: ${{ !startsWith(github.event.head_commit.message, 'chore(release):') }}
 
 jobs:
-  # En todos: el commit de release ya se comprueba desde release.yml.
   lint:
     name: Clippy
-    if: github.workflow == 'Release' || !startsWith(github.event.head_commit.message, 'chore(release):')
     runs-on: windows-latest
     timeout-minutes: 45
+    env:
+      RUSTFLAGS: "--cfg no_hw_encoder"
     steps:
       - uses: actions/checkout@v7
 
@@ -47,9 +42,13 @@ jobs:
 
   test:
     name: Tests
-    if: github.workflow == 'Release' || !startsWith(github.event.head_commit.message, 'chore(release):')
     runs-on: windows-latest
     timeout-minutes: 60
+    # El runner no tiene GPU: Direct3D compone por software y se omiten las
+    # pruebas que necesitan un codificador por hardware (se ejecutan en local).
+    env:
+      SIGNALFRAME_WARP: "1"
+      RUSTFLAGS: "--cfg no_hw_encoder"
     steps:
       - uses: actions/checkout@v7
 
@@ -63,7 +62,6 @@ jobs:
 
   dependencies:
     name: Licenses and sources
-    if: github.workflow == 'Release' || !startsWith(github.event.head_commit.message, 'chore(release):')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -75,10 +73,64 @@ jobs:
 
   docs:
     name: Documentation links
-    if: github.workflow == 'Release' || !startsWith(github.event.head_commit.message, 'chore(release):')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
 
       - run: python3 scripts/check-docs.py
+
+  # Compila la app, crea la etiqueta vX.Y.Z y la release con el zip, su SHA-256 y
+  # las notas de los commits desde la versión anterior.
+  release:
+    name: Release
+    needs: [lint, test, dependencies, docs]
+    if: github.event_name == 'push' && startsWith(github.event.head_commit.message, 'chore(release):')
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check version
+        id: version
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          subject=$(git log -1 --format=%s)
+          if [ "$subject" != "chore(release): v$version" ]; then
+            echo "::error::El commit es «$subject», pero Cargo.toml dice $version"
+            exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            echo "::error::v$version ya está publicada"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build and package
+        env:
+          SIGNALFRAME_TWITCH_CLIENT_ID: ${{ secrets.SIGNALFRAME_TWITCH_CLIENT_ID }}
+          SIGNALFRAME_YOUTUBE_CLIENT_ID: ${{ secrets.SIGNALFRAME_YOUTUBE_CLIENT_ID }}
+          SIGNALFRAME_YOUTUBE_CLIENT_SECRET: ${{ secrets.SIGNALFRAME_YOUTUBE_CLIENT_SECRET }}
+        shell: pwsh
+        run: ./scripts/package.ps1
+
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          zip="dist/SignalFrame-$VERSION-windows-x64.zip"
+          gh release create "v$VERSION" "$zip" "$zip.sha256" \
+            --target "$GITHUB_SHA" \
+            --title "SignalFrame $VERSION" \
+            --notes-file dist/release-notes.md

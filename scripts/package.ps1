@@ -4,7 +4,7 @@
 #   dist/SignalFrame-X.Y.Z-windows-x64.zip.sha256  su suma
 #   dist/release-notes.md                       novedades desde la versión anterior
 #
-# Lo usan la GitHub Action de releases (.github/workflows/release.yml) y
+# Lo usan la GitHub Action de releases (.github/workflows/ci.yml) y
 # `./scripts/release.ps1 -DryRun`.
 #
 # Firma: con SIGNALFRAME_SIGN_CERT (huella de un certificado de firma de código del

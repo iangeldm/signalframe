@@ -3,8 +3,8 @@
 #   ./scripts/release.ps1 0.2.0     pone la versión, hace el commit «chore(release): v0.2.0» y lo sube
 #   ./scripts/release.ps1 -DryRun   sólo compila y empaqueta la versión actual en dist/
 #
-# El commit de release dispara la GitHub Action de .github/workflows/release.yml:
-# compila la app, crea la etiqueta v0.2.0 y publica la release con el zip, su
+# Con el commit de release, la GitHub Action de .github/workflows/ci.yml pasa las
+# comprobaciones, compila la app, crea la etiqueta v0.2.0 y publica la release con el zip, su
 # SHA-256 y las notas sacadas de los commits desde la versión anterior.
 param([string]$Version, [switch]$DryRun)
 $ErrorActionPreference = 'Stop'
