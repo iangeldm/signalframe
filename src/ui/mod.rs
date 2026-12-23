@@ -416,6 +416,13 @@ pub fn set_menus(cx: &mut App) {
     ]);
 }
 
+/// Ventana con la barra de título propia. El título no se pinta, pero es el que
+/// enseñan la barra de tareas, Alt+Tab y los lectores de pantalla.
+fn window_options(title: &'static str) -> WindowOptions {
+    let titlebar = TitlebarOptions { title: Some(title.into()), ..TitleBar::title_bar_options() };
+    WindowOptions { titlebar: Some(titlebar), ..TitleBar::window_options() }
+}
+
 pub fn run() {
     gpui_kit::application().with_assets(AppAssets).with_quit_mode(QuitMode::LastWindowClosed).run(
         |cx: &mut App| {
@@ -433,7 +440,7 @@ pub fn run() {
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     window_min_size: Some(size(px(1040.), px(640.))),
-                    ..TitleBar::window_options()
+                    ..window_options("SignalFrame")
                 },
                 cx,
                 |window, cx| cx.new(|cx| main_view::Shell::new(config, window, cx)),
@@ -532,5 +539,12 @@ mod tests {
         assert_eq!(format_clock(3723), "01:02:03");
         assert_eq!(format_bytes(5 * 1024 * 1024), "5.0 MB");
         assert_eq!(format_bytes(3 * 1024 * 1024 * 1024), "3.00 GB");
+    }
+
+    #[core::prelude::v1::test]
+    fn windows_have_a_name_for_the_taskbar() {
+        let titlebar = window_options("SignalFrame").titlebar.expect("barra propia");
+        assert_eq!(titlebar.title.as_deref(), Some("SignalFrame"));
+        assert!(titlebar.appears_transparent, "la barra la pinta la app");
     }
 }

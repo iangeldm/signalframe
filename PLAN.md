@@ -27,7 +27,7 @@ Ya existe y se amplía, no se rehace: chat Twitch + YouTube, espectadores en la 
 ## Tanda 1: base y cambios rápidos
 
 - [x] **15 · Medición de consumo.** `scripts/bench.ps1`: CPU, memoria, GPU e hilos con una escena fija, en un minuto aproximadamente. Se guarda la línea base antes de tocar nada.
-- [ ] **16 · Nombre en la barra de tareas.** Causa: `TitleBar::window_options()` abre la ventana con `title: None`. Poner el título «SignalFrame» en `src/ui/mod.rs` (`run`) y llamar a `cx.set_app_identity`.
+- [x] **16 · Nombre en la barra de tareas.** Causa: `TitleBar::window_options()` abre la ventana con `title: None`. Poner el título «SignalFrame» en `src/ui/mod.rs` (`run`) y llamar a `cx.set_app_identity`.
 - [ ] **17 · «Dispositivo de vídeo».** Renombrar «Cámara» en `config.rs`, `dialogs.rs` y `dock.rs`. No cambia `SourceKind::Camera` ni los nombres de tus fuentes.
 - [ ] **18 · Chat a izquierda o derecha.** `UiSettings::chat_left`, orden en `Shell::render` y botón en la cabecera del panel.
 - [ ] **19 · Duración de la repetición libre.** Campo de 5 a 900 s además de los valores fijos, también desde un menú junto al botón. Por defecto 30 s. Avisar de la memoria estimada (tope actual de 768 MiB).

@@ -45,6 +45,7 @@ Lista de specs del proyecto: los ya implementados y los `/spec` que quedan por l
 | [13](../specs/13-integrar-midulive-0.5.md) | Integrar Midulive 0.5.0 |
 | [14](../specs/14-directo-y-juego.md) | Audio, atajos y herramientas para jugar en directo |
 | [15](../specs/15-medicion-de-consumo.md) | Medición de consumo |
+| [16](../specs/16-nombre-en-la-barra-de-tareas.md) | Nombre en la barra de tareas |
 
 El punto del fork es el commit `36a3769`. Lo anterior es de Midulive y no tiene spec. Los documentos originales del port se pueden leer con `git show 80b2cd5^:docs/ROADMAP-WINDOWS.md`.
 
