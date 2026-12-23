@@ -238,6 +238,32 @@ impl ExtraAudio {
     }
 }
 
+/// Sonido del soundboard.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Sound {
+    #[serde(default)]
+    pub id: u64,
+    pub name: String,
+    pub path: String,
+    #[serde(default = "full")]
+    pub volume: f32,
+}
+
+impl Sound {
+    /// Formatos que decodifica Windows sin instalar nada.
+    pub const EXTENSIONS: [&str; 6] = ["mp3", "wav", "m4a", "aac", "flac", "wma"];
+
+    /// Se llama como el archivo.
+    pub fn new(path: &std::path::Path) -> Self {
+        let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        Self { id: new_id(), name, path: path.to_string_lossy().into_owned(), volume: 1.0 }
+    }
+
+    pub fn supported(path: &std::path::Path) -> bool {
+        path.extension().is_some_and(|ext| Self::EXTENSIONS.iter().any(|e| ext.eq_ignore_ascii_case(e)))
+    }
+}
+
 /// Baja el sonido del juego y de las aplicaciones mientras se habla.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -263,6 +289,9 @@ impl super::AudioSettings {
         }
         for extra in &mut self.extras {
             extra.volume = if extra.volume.is_finite() { extra.volume.clamp(0.0, 2.0) } else { 1.0 };
+        }
+        for sound in &mut self.sounds {
+            sound.volume = if sound.volume.is_finite() { sound.volume.clamp(0.0, 1.5) } else { 1.0 };
         }
         let default = Ducking::default();
         let clamp = |v: f32, default: f32, min: f32, max: f32| if v.is_finite() { v.clamp(min, max) } else { default };

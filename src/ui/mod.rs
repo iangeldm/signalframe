@@ -12,6 +12,7 @@ mod measured;
 mod meters;
 mod preview_image;
 mod settings;
+mod sounds;
 mod chat;
 mod live_panel;
 mod twitch;
@@ -200,10 +201,17 @@ pub fn platform_logo_sized(platform: Platform, size: f32, muted: Hsla) -> AnyEle
 /// Recursos de gpui-kit más los iconos propios incrustados en el binario.
 struct AppAssets;
 
+// Los de Lucide que gpui-kit no incluye de serie: uno que falte aquí no se ve
+// (lo comprueba `every_icon_is_bundled`).
+gpui_kit::assets::icon_assets!(ExtraIcons, [CircleStop, Gamepad2, Headphones, Keyboard, Music, Volume2]);
+
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         if let Some((_, bytes)) = ICONS.iter().chain(PLATFORM_LOGOS).find(|(name, _)| *name == path) {
             return Ok(Some(Cow::Borrowed(*bytes)));
+        }
+        if let Some(bytes) = ExtraIcons.load(path)? {
+            return Ok(Some(bytes));
         }
         gpui_kit::assets::Assets.load(path)
     }
@@ -539,6 +547,32 @@ mod tests {
         assert_eq!(format_clock(3723), "01:02:03");
         assert_eq!(format_bytes(5 * 1024 * 1024), "5.0 MB");
         assert_eq!(format_bytes(3 * 1024 * 1024 * 1024), "3.00 GB");
+    }
+
+    /// Todo `lucide("…")` del código tiene que estar dentro del programa.
+    #[core::prelude::v1::test]
+    fn every_icon_is_bundled() {
+        fn visit(dir: &std::path::Path, names: &mut std::collections::BTreeSet<String>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    visit(&path, names);
+                } else if let Ok(code) = std::fs::read_to_string(&path) {
+                    for call in code.split("lucide(").skip(1) {
+                        let args = call.split(')').next().unwrap_or_default();
+                        names.extend(args.split('"').skip(1).step_by(2).filter(|n| !n.is_empty() && *n != "…").map(str::to_owned));
+                    }
+                }
+            }
+        }
+        let mut names = std::collections::BTreeSet::new();
+        visit(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui"), &mut names);
+        assert!(names.len() > 10, "{names:?}");
+        let missing: Vec<_> = names
+            .iter()
+            .filter(|name| !matches!(AppAssets.load(&format!("icons/{name}.svg")), Ok(Some(_))))
+            .collect();
+        assert!(missing.is_empty(), "sin incluir: {missing:?}");
     }
 
     #[core::prelude::v1::test]

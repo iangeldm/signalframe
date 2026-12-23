@@ -1084,6 +1084,7 @@ impl Dock {
             ))
             .child(div().h(px(1.)).mx_3().bg(theme.border))
             .children(extras)
+            .children(m.sound_buttons(&main.downgrade(), cx))
             .child(
                 v_flex()
                     .gap_1p5()
@@ -1092,9 +1093,11 @@ impl Dock {
                     .child(div().text_xs().text_color(theme.muted_foreground).child(tr("Salida (máster)", "Output (master)")))
                     .child(self.meter(4, true, cx)),
             );
-        let actions = tool("audio-add", IconName::Plus, tr("Añadir una aplicación u otro micrófono", "Add an app or another microphone"))
+        let sounds = tool("audio-sounds", lucide("music"), tr("Sonidos", "Sounds"))
+            .on_click(on(main, |m, _: &ClickEvent, window, cx| sounds::open(m, window, cx)));
+        let add = tool("audio-add", IconName::Plus, tr("Añadir una aplicación u otro micrófono", "Add an app or another microphone"))
             .on_click(on(main, |m, _: &ClickEvent, window, cx| audio_filters::open_picker(m, window, cx)));
-        panel("Mezclador de audio", "Audio mixer", actions, body, cx)
+        panel("Mezclador de audio", "Audio mixer", h_flex().gap_1().child(sounds).child(add), body, cx)
     }
 
     /// Canal de una entrada adicional: nombre, señal, silencio, volumen y filtros.

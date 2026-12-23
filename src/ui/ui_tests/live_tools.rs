@@ -192,6 +192,46 @@ fn only_microphones_can_be_listened_to(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn sounds_are_added_assigned_to_a_key_and_removed(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, test_config());
+    let main = shell.read_with(cx, |shell, _| shell.main().clone());
+    let mut cx = gpui_kit::VisualTestContext::from_window(handle, cx);
+    let key = |vk| HotkeyEvent::Learned(Keys { vk, ..Default::default() });
+    let id = main.update(&mut cx, |m, cx| {
+        let bad = m.add_sounds(&["C:/s/Aplausos.MP3".into(), "C:/s/notas.txt".into()], cx);
+        assert_eq!((bad, m.config.audio.sounds.len()), (1, 1));
+        let id = m.config.audio.sounds[0].id;
+        assert_eq!(m.config.audio.sounds[0].name, "Aplausos");
+        m.learn_hotkey_for(MouseAction::PlaySound(id), cx);
+        m.on_hotkey(key(0x70), cx);
+        // Otra tecla sustituye a la anterior; una ocupada no se roba.
+        m.learn_hotkey_for(MouseAction::PlaySound(id), cx);
+        m.on_hotkey(key(0x71), cx);
+        assert_eq!(m.config.hotkeys.len(), 1);
+        m.learn_hotkey_for(MouseAction::StopSounds, cx);
+        m.on_hotkey(key(0x71), cx);
+        assert!(m.tools.learn_taken);
+        assert_eq!(m.config.hotkeys[0].action, MouseAction::PlaySound(id));
+        // Su atajo lo pone en marcha.
+        m.on_hotkey(HotkeyEvent::Pressed(0), cx);
+        assert_eq!(m.tools.sounds_playing, [id]);
+        id
+    });
+    // El mezclador y el diálogo se pintan con él.
+    cx.update(|window, cx| {
+        frame(window, cx);
+        main.update(cx, |m, cx| crate::ui::sounds::open(m, window, cx));
+        frame(window, cx);
+        assert!(window.has_active_dialog(cx));
+    });
+    main.update(&mut cx, |m, cx| {
+        m.remove_sound(id, cx);
+        assert!(m.config.audio.sounds.is_empty() && m.config.hotkeys.is_empty() && m.tools.sounds_playing.is_empty());
+        m.engine.shutdown();
+    });
+}
+
+#[gpui_kit::test]
 fn templates_fill_both_canvases(cx: &mut TestAppContext) {
     let mut config = test_config();
     config.vertical.enabled = true;

@@ -1514,9 +1514,9 @@ impl SettingsView {
             .map(|binding| {
                 let button = binding.button;
                 let mut options: Vec<(String, (i64, MouseAction))> =
-                    mouse_actions(&scenes).into_iter().map(|(label, action)| (label, (button, action))).collect();
+                    mouse_actions(&scenes, &m.config.audio.sounds).into_iter().map(|(label, action)| (label, (button, action))).collect();
                 if !options.iter().any(|(_, (_, a))| *a == binding.action) {
-                    options.push((tr("Escena borrada (no hace nada)", "Deleted scene (does nothing)").into(), (button, binding.action)));
+                    options.push((tr("Ya no existe (no hace nada)", "No longer exists (does nothing)").into(), (button, binding.action)));
                 }
                 row(
                     mouse_button_name(button),
@@ -1660,13 +1660,17 @@ fn mouse_button_name(button: i64) -> String {
 
 /// Lo que puede hacer un botón del ratón. Emitir y grabar se quedan fuera: un
 /// clic sin querer no debe cortar un directo.
-fn mouse_actions(scenes: &[(u64, String)]) -> Vec<(String, MouseAction)> {
+fn mouse_actions(scenes: &[(u64, String)], sounds: &[crate::config::Sound]) -> Vec<(String, MouseAction)> {
     let mut out = vec![
         (tr("Escena siguiente", "Next scene").to_string(), MouseAction::NextScene),
         (tr("Escena anterior", "Previous scene").into(), MouseAction::PreviousScene),
         (tr("Volver a la escena de antes", "Back to the last scene").into(), MouseAction::LastScene),
     ];
     out.extend(scenes.iter().map(|(id, name)| (trf!("Ir a «{name}»", "Go to “{name}”"), MouseAction::Scene(*id))));
+    out.extend(sounds.iter().map(|s| (trf!("Sonido «{}»", "Sound “{}”", s.name), MouseAction::PlaySound(s.id))));
+    if !sounds.is_empty() {
+        out.push((tr("Parar todos los sonidos", "Stop all sounds").into(), MouseAction::StopSounds));
+    }
     out.extend([
         (tr("Silenciar o activar el micrófono", "Mute or unmute the mic").into(), MouseAction::ToggleMic),
         (tr("Silenciar o activar el audio del sistema", "Mute or unmute system audio").into(), MouseAction::ToggleSystemAudio),

@@ -42,6 +42,14 @@ pub struct LiveTools {
     pub talking_muted: bool,
     /// Entradas de audio adicionales que reciben señal.
     pub extras_live: Vec<u64>,
+    /// Acción para la siguiente combinación que se pulse (`None`: la elige
+    /// después en Ajustes).
+    pub learning_for: Option<MouseAction>,
+    /// La última combinación ya tenía otra acción.
+    pub learn_taken: bool,
+    /// Sonidos del soundboard en marcha, y la tarea que los vigila mientras.
+    pub sounds_playing: Vec<u64>,
+    pub(in crate::ui) sounds_poll: Option<Task<()>>,
     /// Volumen de cada entrada adicional.
     pub(super) extra_sliders: HashMap<u64, (Entity<SliderState>, Subscription)>,
 }
@@ -117,14 +125,14 @@ impl MainView {
         });
     }
 
-    pub(super) fn toast(&self, notification: Notification, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn toast(&self, notification: Notification, cx: &mut Context<Self>) {
         self.in_window(cx, |_, window, cx| window.push_notification(notification, cx));
     }
 
     // ----- atajos globales -----
 
     /// El hilo que escucha el teclado sólo existe si hay algún atajo.
-    pub(super) fn apply_hotkeys(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn apply_hotkeys(&mut self, cx: &mut Context<Self>) {
         let wanted = self.tools.learning || !self.config.hotkeys.is_empty();
         // En los tests no se toca el teclado del sistema.
         if self.tools.hotkeys.is_none() && wanted && !cfg!(test) {
@@ -153,8 +161,14 @@ impl MainView {
             HotkeyEvent::Learned(k) => {
                 self.tools.learning = false;
                 let keys = KeyCombo { vk: k.vk, ctrl: k.ctrl, alt: k.alt, shift: k.shift, win: k.win };
+                let target = self.tools.learning_for.take();
+                self.tools.learn_taken = target.is_some_and(|t| self.config.hotkeys.iter().any(|h| h.keys == keys && h.action != t));
                 if !self.config.hotkeys.iter().any(|h| h.keys == keys) {
-                    self.config.hotkeys.push(Hotkey { keys, action: MouseAction::ToggleMic });
+                    if let Some(target) = target {
+                        // Una tecla por acción: la nueva sustituye a la anterior.
+                        self.config.hotkeys.retain(|h| h.action != target);
+                    }
+                    self.config.hotkeys.push(Hotkey { keys, action: target.unwrap_or(MouseAction::ToggleMic) });
                 }
                 self.apply_hotkeys(cx);
                 self.settings_changed(cx);
@@ -172,8 +186,23 @@ impl MainView {
         }
     }
 
+    /// La siguiente combinación que se pulse hará `action`.
+    pub fn learn_hotkey_for(&mut self, action: MouseAction, cx: &mut Context<Self>) {
+        let again = self.tools.learning_for == Some(action);
+        self.learn_hotkey(!again, cx);
+        self.tools.learning_for = (!again).then_some(action);
+    }
+
+    pub fn clear_hotkeys_for(&mut self, action: MouseAction, cx: &mut Context<Self>) {
+        self.config.hotkeys.retain(|h| h.action != action);
+        self.apply_hotkeys(cx);
+        self.settings_changed(cx);
+    }
+
     pub fn learn_hotkey(&mut self, on: bool, cx: &mut Context<Self>) {
         self.tools.learning = on;
+        self.tools.learning_for = None;
+        self.tools.learn_taken = false;
         self.apply_hotkeys(cx);
         cx.notify();
     }

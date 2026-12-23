@@ -3,6 +3,7 @@
 //! (con --vertical y --late-vertical, el destino vertical entra y sale en pleno directo)
 //! [--resync] resincroniza dos veces durante la emisión de prueba.
 //! [--chat MS] añade la fuente «Chat» con un mensaje cada MS milisegundos (0 = sin mensajes).
+//! [--sound archivo] [--hear-sound] lo hace sonar en el segundo 2 (y por los altavoces).
 //! [--pause-record] pausa la grabación a un tercio de la prueba y la reanuda a dos tercios.
 //! [--browser URL] [--effects] [--remove-bg] [--vertical] [--transition] [--snapshot RUTA.png]
 //! [--measure-metal] tiempo GPU acumulado en ns y número de previews escalados.
@@ -342,6 +343,10 @@ pub fn run(args: &[String]) -> i32 {
             } else {
                 engine.set_scene(&scene);
             }
+        }
+        if let (Some(path), 1) = (arg_value(args, "--sound"), i) {
+            engine.play_sound(&crate::config::Sound::new(std::path::Path::new(&path)), flag(args, "--hear-sound"));
+            println!("t={}s sonido en marcha", i + 1);
         }
         if flag(args, "--pause-record") && (i == secs / 3 || i == secs * 2 / 3) {
             engine.set_record_paused(i == secs / 3);

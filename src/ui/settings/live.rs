@@ -1,16 +1,16 @@
 //! Ajustes → Escenas y juego, y Ajustes → Atajos.
 
 use super::*;
-use crate::config::{REPLAY_SECONDS, duration_label};
+use crate::config::{REPLAY_SECONDS, Sound, duration_label};
 use crate::ui::{dialogs, main_view::combo_name};
 
 type Main = Entity<MainView>;
 
 /// Lo que puede hacer un atajo de teclado: lo de los botones del ratón y,
 /// además, lo que pide pulsar a propósito.
-fn hotkey_actions(scenes: &[(u64, String)]) -> Vec<(String, MouseAction)> {
+fn hotkey_actions(scenes: &[(u64, String)], sounds: &[Sound]) -> Vec<(String, MouseAction)> {
     let mut out = vec![(tr("Pulsar para hablar", "Push to talk").to_string(), MouseAction::PushToTalk)];
-    out.extend(mouse_actions(scenes));
+    out.extend(mouse_actions(scenes, sounds));
     out.extend([
         (tr("Iniciar o detener la transmisión", "Start or stop streaming").into(), MouseAction::ToggleStream),
         (tr("Iniciar o detener la grabación", "Start or stop recording").into(), MouseAction::ToggleRecord),
@@ -43,9 +43,9 @@ impl SettingsView {
                 let keys = hotkey.keys;
                 let current = (ix, hotkey.action);
                 let mut options: Vec<(String, (usize, MouseAction))> =
-                    hotkey_actions(&scenes).into_iter().map(|(label, action)| (label, (ix, action))).collect();
+                    hotkey_actions(&scenes, &m.config.audio.sounds).into_iter().map(|(label, action)| (label, (ix, action))).collect();
                 if !options.iter().any(|(_, option)| *option == current) {
-                    options.push((tr("Escena borrada (no hace nada)", "Deleted scene (does nothing)").into(), current));
+                    options.push((tr("Ya no existe (no hace nada)", "No longer exists (does nothing)").into(), current));
                 }
                 let remove = Button::new(("hotkey-remove", ix))
                     .ghost()

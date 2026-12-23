@@ -4,7 +4,7 @@
 //! resto de la ventana queda cacheado y no consume CPU mientras no cambie.
 
 use super::clipboard::{self, Clip};
-use super::audio_filters;
+use super::{audio_filters, sounds};
 use super::dialogs;
 use super::history::{self, History};
 use super::{lucide, palette};
@@ -1007,6 +1007,8 @@ impl MainView {
                 let twitch = self.twitch.clone();
                 cx.defer(move |cx| twitch.update(cx, |t, cx| t.mark_stream(cx)));
             }
+            MouseAction::PlaySound(id) => self.play_sound(id, cx),
+            MouseAction::StopSounds => self.stop_sounds(None, cx),
             // Necesita saber cuándo se suelta: lo lleva `on_hotkey`.
             MouseAction::PushToTalk => {}
         }
@@ -1066,7 +1068,7 @@ impl MainView {
 
     /// El tap se crea al asignar el primer botón (y entonces macOS pide el
     /// permiso de Accesibilidad); después sólo cambia qué botones captura.
-    fn apply_mouse_buttons(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn apply_mouse_buttons(&mut self, cx: &mut Context<Self>) {
         let wanted = self.mouse_learning || !self.config.mouse_buttons.is_empty();
         // En los tests no se toca el ratón del sistema.
         if self.mouse_hook.is_none() && wanted && !cfg!(test) {

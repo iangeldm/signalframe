@@ -60,7 +60,7 @@ Filtros que se añaden, ordenan, activan y desactivan por entrada. Hoy solo hay 
 - [ ] Medidor de sonoridad (LUFS) con objetivo recomendado.
 - [ ] Aviso si el micro lleva tiempo en silencio. Los de saturación y «hablas silenciado» ya están.
 - [ ] Grabar una prueba de voz y escucharla antes del directo.
-- [ ] Soundboard con atajos globales.
+- [x] Soundboard con atajos globales.
 
 ## Vídeo y salida
 

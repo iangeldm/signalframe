@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod filters;
-pub use filters::{AudioFilter, AudioInputId, Ducking, ExtraAudio, ExtraAudioKind, FilterPreset, FilterSlot};
+pub use filters::{AudioFilter, AudioInputId, Ducking, ExtraAudio, ExtraAudioKind, FilterPreset, FilterSlot, Sound};
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 static NEXT_SAVE_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -626,6 +626,10 @@ pub struct AudioSettings {
     pub ducking: Ducking,
     /// El micro sólo suena con el atajo «Pulsar para hablar» mantenido.
     pub push_to_talk: bool,
+    /// Sonidos que se disparan con un botón o un atajo.
+    pub sounds: Vec<Sound>,
+    /// Los sonidos se oyen también en los auriculares de quien emite.
+    pub hear_sounds: bool,
 }
 
 impl Default for AudioSettings {
@@ -646,6 +650,8 @@ impl Default for AudioSettings {
             extras: Vec::new(),
             ducking: Ducking::default(),
             push_to_talk: false,
+            sounds: Vec::new(),
+            hear_sounds: true,
         }
     }
 }
@@ -1944,6 +1950,9 @@ pub enum MouseAction {
     ToggleBreak,
     /// Marcador en el directo de Twitch, para encontrar el momento después.
     StreamMarker,
+    /// Un sonido del soundboard, por su id.
+    PlaySound(u64),
+    StopSounds,
     /// Mantener para hablar. Sólo en atajos de teclado.
     PushToTalk,
 }

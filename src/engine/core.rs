@@ -19,7 +19,7 @@ use super::segment::Segmenter;
 use super::sys::PixelBuffer;
 use super::video_encoder::{FrameTick, KeyframeNeed, KeyframeRequester, VideoEncoder, VideoEncoderConfig};
 use crate::config::{
-    AudioInputId, AudioSettings, Canvas, Config, CountdownState, Destination, EncoderKind, ExtraAudioKind, H264Profile, RateControl, Scene, Source,
+    AudioInputId, AudioSettings, Canvas, Config, CountdownState, Destination, EncoderKind, ExtraAudioKind, H264Profile, RateControl, Scene, Sound, Source,
     SourceKind, TransitionKind, TransitionSettings, VideoSettings,
 };
 use crate::i18n::tr;
@@ -912,6 +912,13 @@ impl Engine {
         mixer.system.set_filters(&audio.system_filters);
         mixer.system.set_ducked(true);
         mixer.set_ducking(audio.ducking);
+        {
+            let mut sounds = mixer.sounds();
+            sounds.retain(&audio.sounds);
+            for sound in &audio.sounds {
+                sounds.set_volume(sound.id, sound.volume);
+            }
+        }
         let mut sessions = self.inner.audio_sessions.lock();
         // Micrófono
         let want_mic = audio.mic_enabled.then(|| audio.mic_device.clone());
@@ -978,6 +985,27 @@ impl Engine {
     /// Pico del micro mientras está silenciado (0 si se oye).
     pub fn take_silent_mic_peak(&self) -> f32 {
         self.inner.mixer.mic.take_silent_peak()
+    }
+
+    /// Hace sonar un sonido del soundboard en la mezcla y, si se puede y se
+    /// quiere (`heard`), también para quien emite.
+    pub fn play_sound(&self, sound: &Sound, heard: bool) {
+        let leaks = self.inner.audio_sessions.lock().system.is_some() && platform::playback::leaks_into_system_audio();
+        self.inner.mixer.play_sound(sound, heard && !leaks);
+    }
+
+    /// Para un sonido, o todos (`None`).
+    pub fn stop_sounds(&self, id: Option<u64>) {
+        self.inner.mixer.sounds().stop(id);
+    }
+
+    pub fn sounds_playing(&self) -> Vec<u64> {
+        self.inner.mixer.sounds().playing()
+    }
+
+    /// Sonidos cuyo archivo no se ha podido leer desde la última consulta.
+    pub fn take_failed_sounds(&self) -> Vec<u64> {
+        self.inner.mixer.sounds().take_failed()
     }
 
     /// Hace que se oiga una entrada por la salida de audio, con sus filtros y

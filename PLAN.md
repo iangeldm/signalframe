@@ -45,7 +45,7 @@ Ya existe y se amplía, no se rehace: chat Twitch + YouTube, espectadores en la 
   - Salida WASAPI nueva en `crates/platform`, alimentada en `AudioInput` justo después de los filtros. Funciona aunque el micro esté silenciado en el directo.
   - Se apaga al cerrar el diálogo. Aviso de usar auriculares.
   - **Riesgo principal:** que el audio del sistema vuelva a capturar tu voz. Hay que excluir el sonido del propio proceso de esa captura y probarlo.
-- [ ] **23 · Soundboard.** Lista de sonidos (mp3, wav, m4a, flac) con nombre y volumen.
+- [x] **23 · Soundboard.** Lista de sonidos (mp3, wav, m4a, flac) con nombre y volumen.
   - Se decodifican con `Asset::reader` (`platform/av.rs`) y los suma `Mixer::process`, sin hilos nuevos.
   - `MouseAction::PlaySound(id)`: atajos de teclado y botones del ratón. Opciones de parar todo y de oírlo en tus auriculares, con la salida del 22.
 
@@ -119,3 +119,13 @@ Funciones nuevas suben `MINOR` según `docs/VERSIONING.md`.
 - Perfil de pruebas: `SIGNALFRAME_CONFIG_DIR` apuntando a una carpeta temporal.
 - Línea base de consumo (0.6.0, `a54baae`): reposo 1,63 % CPU, 277 MB; grabando 2,33 % CPU, 23,4 % GPU, 331 MB. Está en `target/bench-baseline.json`.
 - Si `cargo` no arranca, falta `rustup.exe` en `~/.cargo/bin`: usar `~/.rustup/toolchains/stable-x86_64-pc-windows-msvc/bin`.
+
+## Fallo pendiente de investigar
+
+**Caída intermitente al dibujar tarjetas (Direct2D).** Vista 2 veces el 2026-12-23 en las pruebas, sólo con la CPU cargada; una de ellas capturada con `cdb`.
+
+- Pila: `platform::draw::Canvas::new` → `ID2D1RenderTarget::BeginDraw` → `d3d11!FlushDeletionPool` → `DecRef<CBlendState>`: usa un objeto ya liberado, cuya memoria contenía píxeles (`cc0d0e12`).
+- A la vez, dos pruebas abrían codificadores de la GPU (`mf_encoder::Encoder::new`) y otra codificaba AAC.
+- Descartado: dibujar desde 8 hilos a la vez (24.000 tarjetas con foto, texto y sombra) no lo reproduce. El soundboard aún no se había ejecutado en la caída capturada.
+- Para repetirlo: el grupo `engine:: ui::` bajo `cdb -g -G`, con 6 procesos ocupando la CPU; cayó en la tercera vuelta.
+- Siguiente paso: revisar la vida de texturas y búferes al abrir y cerrar codificadores (`mf_encoder.rs`, `buffer.rs`).

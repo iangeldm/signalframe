@@ -14,6 +14,7 @@ pub mod recorder;
 pub mod replay;
 pub mod rtmp;
 pub mod segment;
+pub mod sounds;
 pub mod sys;
 pub mod video_encoder;
 pub mod voice;
