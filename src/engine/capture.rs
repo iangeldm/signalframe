@@ -252,7 +252,8 @@ mod tests {
         use platform::buffer::PIXEL_BGRA;
         let pool = BufferPool::new(16, 16, PIXEL_BGRA, ColorMatrix::Bt709).unwrap();
         let slot = FrameSlot::default();
-        let start = Instant::now() + Duration::from_secs(1);
+        // Con margen: `schedule` descarta lo ya vencido, y con la CPU ocupada un segundo no bastaba.
+        let start = Instant::now() + Duration::from_secs(60);
         let frames = std::array::from_fn::<_, 3, _>(|_| pool.next().unwrap());
         for (i, frame) in frames.iter().enumerate() {
             slot.schedule(start + Duration::from_millis(16 * i as u64), frame.clone());
