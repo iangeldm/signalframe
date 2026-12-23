@@ -5,6 +5,9 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod filters;
+pub use filters::{AudioFilter, AudioInputId, Ducking, ExtraAudio, ExtraAudioKind, FilterPreset, FilterSlot};
+
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 static NEXT_SAVE_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -604,10 +607,19 @@ pub struct AudioSettings {
     pub mic_muted: bool,
     /// Filtro de graves y compresor en el micrófono (evitan los golpes de aire
     /// y que la voz sature al acercarse o subir el tono).
+    ///
+    /// Es el ajuste rápido: con filtros propios (`mic_filters`) no se aplica.
     pub voice_processing: bool,
     pub system_enabled: bool,
     pub system_volume: f32,
     pub system_muted: bool,
+    /// Filtros de cada entrada, en orden.
+    pub mic_filters: Vec<FilterSlot>,
+    pub system_filters: Vec<FilterSlot>,
+    /// Aplicaciones sueltas y otros micrófonos.
+    pub extras: Vec<ExtraAudio>,
+    /// Bajar el sonido del juego al hablar.
+    pub ducking: Ducking,
 }
 
 impl Default for AudioSettings {
@@ -623,6 +635,10 @@ impl Default for AudioSettings {
             system_enabled: false,
             system_volume: 1.0,
             system_muted: false,
+            mic_filters: Vec::new(),
+            system_filters: Vec::new(),
+            extras: Vec::new(),
+            ducking: Ducking::default(),
         }
     }
 }
@@ -2003,6 +2019,7 @@ impl Config {
         }
         self.audio.mic_volume = finite_clamp(self.audio.mic_volume, 1.0, 0.0, 2.0);
         self.audio.system_volume = finite_clamp(self.audio.system_volume, 1.0, 0.0, 2.0);
+        self.audio.sanitize_filters();
         self.ui.dock_height = if self.ui.dock_height.is_finite() && self.ui.dock_height > 0.0 {
             self.ui.dock_height.clamp(100.0, 2000.0)
         } else {
@@ -2018,6 +2035,7 @@ impl Config {
             .iter()
             .flat_map(|s| std::iter::once(s.id).chain(s.sources.iter().map(|x| x.id)))
             .chain(self.destinations.iter().map(|d| d.id))
+            .chain(self.audio.extras.iter().map(|e| e.id))
             .max()
             .unwrap_or(0);
         new_id();
@@ -2044,6 +2062,9 @@ impl Config {
         };
         for dest in &mut self.destinations {
             unique(&mut dest.id);
+        }
+        for extra in &mut self.audio.extras {
+            unique(&mut extra.id);
         }
         let effects = Effects::default();
         for scene in &mut self.scenes {

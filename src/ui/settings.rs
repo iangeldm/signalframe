@@ -21,6 +21,8 @@ use gpui_kit::component::{
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+mod live;
+
 struct DestInputs {
     id: u64,
     name: Entity<InputState>,
@@ -1262,6 +1264,14 @@ impl SettingsView {
                     })),
                     cx,
                 )],
+                cx,
+            ))
+            .child(self.ducking_group(cx))
+            .child(footnote(
+                tr(
+                    "Los filtros de cada entrada y el audio por aplicación están en el mezclador.",
+                    "Each input's filters and per-app audio are in the mixer.",
+                ),
                 cx,
             ))
     }

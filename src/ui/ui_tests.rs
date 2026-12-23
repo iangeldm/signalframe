@@ -10,6 +10,7 @@ use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext};
 mod canvases;
 mod editing;
 mod bench;
+mod live_tools;
 
 fn test_config() -> Config {
     test_support::test_config("ui-test")

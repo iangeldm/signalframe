@@ -2,6 +2,7 @@
 
 mod about;
 mod accounts;
+mod audio_filters;
 mod clipboard;
 mod dialogs;
 mod gpu;

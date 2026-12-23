@@ -17,6 +17,7 @@ getrandom = "0.3"
 gpui-kit = "0.10.0"
 image = { version = "0.25", default-features = false }
 log = "0.4.35"
+nnnoiseless = { version = "0.5.2", default-features = false }
 parking_lot = "0.13.0"
 platform = { package = "signalframe-platform", path = "crates/platform" }
 rustls = "0.23"

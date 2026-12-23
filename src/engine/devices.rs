@@ -277,6 +277,12 @@ pub fn page_audio(input: Arc<AudioInput>) -> platform::web::PageAudio {
     platform::web::PageAudio::start(SAMPLE_RATE, Arc::new(sink))
 }
 
+/// Sonido de una aplicación hacia `input` (ver `AppAudio`).
+pub fn app_audio(process: &str, input: Arc<AudioInput>) -> platform::capture::AppAudio {
+    let sink = Sink { slot: None, audio: Some(input), seen: None, cancelled: Arc::default(), stall_at: None, health: None };
+    platform::capture::AppAudio::start(process, SAMPLE_RATE, Arc::new(sink))
+}
+
 // ---------- Permisos ----------
 
 /// En Windows capturar la pantalla no necesita permiso.

@@ -429,6 +429,69 @@ pub(crate) fn process_tree_audio(pid: u32, rate: u32, handler: &Arc<dyn SampleHa
     pump(&client, rate, handler, keep)
 }
 
+/// Proceso raíz de una aplicación: el que se llama `name` y cuyo padre no
+/// (Discord o un navegador abren varios con el mismo nombre).
+fn app_pid(name: &str) -> Option<u32> {
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+    };
+    let mut found: Vec<(u32, u32)> = Vec::new();
+    // SAFETY: la instantánea se cierra al acabar y `entry` lleva su tamaño.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
+        while more {
+            let file = crate::from_wide(&entry.szExeFile);
+            let stem = std::path::Path::new(&file).file_stem().map(|s| s.to_string_lossy());
+            if stem.is_some_and(|stem| stem.eq_ignore_ascii_case(name)) {
+                found.push((entry.th32ProcessID, entry.th32ParentProcessID));
+            }
+            more = Process32NextW(snapshot, &mut entry).is_ok();
+        }
+        let _ = windows::Win32::Foundation::CloseHandle(snapshot);
+    }
+    let root = found.iter().find(|(_, parent)| !found.iter().any(|(pid, _)| pid == parent));
+    root.or(found.first()).map(|(pid, _)| *pid)
+}
+
+/// Hilo de `capture::AppAudio`.
+pub(crate) fn spawn_app_audio(name: String, rate: u32, handler: Arc<dyn SampleHandler>, stop: Arc<AtomicBool>) {
+    crate::process::spawn_detached("signalframe-app-audio", move || {
+        crate::com::ensure();
+        crate::process::set_thread_qos(crate::process::ThreadQos::UserInteractive);
+        let mut warned = 0;
+        while !stop.load(Ordering::Acquire) {
+            if let Some(pid) = app_pid(&name) {
+                let last = std::cell::Cell::new(Instant::now());
+                let keep = || {
+                    if stop.load(Ordering::Acquire) {
+                        return false;
+                    }
+                    if last.get().elapsed() < Duration::from_secs(2) {
+                        return true;
+                    }
+                    last.set(Instant::now());
+                    process_name(pid).is_some_and(|now| now.eq_ignore_ascii_case(&name))
+                };
+                if let Err(e) = process_tree_audio(pid, rate, &handler, &keep)
+                    && warned != pid
+                {
+                    log::warn!("No se pudo capturar el audio de {name}: {e}");
+                    warned = pid;
+                }
+            }
+            // La aplicación no está abierta (o falló): se busca cada dos segundos.
+            for _ in 0..20 {
+                if stop.load(Ordering::Acquire) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    });
+}
+
 /// Lee de un cliente de audio ya inicializado (float32 estéreo a `rate`) y
 /// entrega bloques a `handler` mientras `keep` devuelva `true`.
 fn pump(client: &IAudioClient, rate: u32, handler: &Arc<dyn SampleHandler>, keep: &dyn Fn() -> bool) -> Result<(), String> {
@@ -1028,6 +1091,20 @@ mod tests {
             use crate::media::SampleBufferExt;
             self.0.fetch_add(sample.sample_count(), Ordering::Relaxed);
         }
+    }
+
+    /// `SIGNALFRAME_APP=Discord cargo test -p signalframe-platform -- --ignored app_audio`
+    #[test]
+    #[ignore = "necesita una aplicación abierta (SIGNALFRAME_APP)"]
+    fn app_audio_delivers_samples() {
+        let app = std::env::var("SIGNALFRAME_APP").expect("SIGNALFRAME_APP");
+        let count = Arc::new(Count(Default::default()));
+        let audio = crate::capture::AppAudio::start(&app, 48_000, count.clone());
+        std::thread::sleep(Duration::from_secs(3));
+        drop(audio);
+        let samples = count.0.load(Ordering::Relaxed);
+        eprintln!("muestras: {samples}");
+        assert!(samples > 48_000, "{samples}");
     }
 
     /// Con algo sonando, el audio del sistema llega (sin el de este proceso).

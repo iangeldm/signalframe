@@ -5,6 +5,7 @@ pub mod compositor;
 pub mod core;
 pub mod devices;
 pub mod enhanced;
+pub mod filters;
 pub mod flv;
 pub mod gpu;
 pub mod media;
@@ -62,6 +63,12 @@ pub fn start_capture(
 
 pub fn start_mic(device: Option<&str>, input: Arc<AudioInput>) -> Option<Arc<dyn Any + Send + Sync>> {
     Some(Arc::new(devices::AvCapture::microphone(device, input)))
+}
+
+/// Lo que suena en una aplicación, por el nombre de su proceso. Espera a que
+/// se abra y la vuelve a buscar si se cierra.
+pub fn start_app_audio(process: &str, input: Arc<AudioInput>) -> Arc<dyn Any + Send + Sync> {
+    Arc::new(devices::app_audio(process, input))
 }
 
 pub fn start_system_audio(input: Arc<AudioInput>) -> Option<Arc<dyn Any + Send + Sync>> {

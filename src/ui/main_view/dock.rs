@@ -397,6 +397,18 @@ pub(super) fn panel(
         .child(div().flex_1().min_h_0().child(body))
 }
 
+/// Abre los filtros de una entrada; en blanco si tiene alguno activado.
+fn filters_button(id: ElementId, main: &Entity<MainView>, m: &MainView, input: AudioInputId) -> Button {
+    let active = m.config.audio.filters(input).iter().any(|slot| slot.enabled);
+    Button::new(id)
+        .ghost()
+        .xsmall()
+        .icon(lucide("settings-2"))
+        .when(!active, |b| b.opacity(0.5))
+        .tooltip(tr("Filtros de audio", "Audio filters"))
+        .on_click(on(main, move |m, _: &ClickEvent, window, cx| audio_filters::open(m, input, window, cx)))
+}
+
 pub(super) fn tool(id: &'static str, icon: impl Into<Icon>, tip: &'static str) -> Button {
     Button::new(id).ghost().xsmall().icon(icon.into()).tooltip(tip)
 }
@@ -921,6 +933,7 @@ impl Dock {
                        slot: usize,
                        slider: &Entity<SliderState>,
                        icons: (Icon, Icon),
+                       input: AudioInputId,
                        toggle: fn(&mut MainView),
                        enable: fn(&mut MainView)| {
             let db = if volume <= 0.001 { "-∞ dB".to_string() } else { format!("{:+.1} dB", 20. * volume.log10()) };
@@ -994,12 +1007,26 @@ impl Dock {
                                     m.audio_changed(cx);
                                 })),
                         )
-                        .child(div().flex_1().child(Slider::new(slider).disabled(!enabled))),
+                        .child(div().flex_1().child(Slider::new(slider).disabled(!enabled)))
+                        .child(filters_button((id, 3usize).into(), main, m, input)),
                 )
         };
+        let talking_muted = m.tools.talking_muted;
+        let extras = audio.extras.iter().map(|extra| self.extra_channel(extra, m, cx));
         let body = v_flex()
             .size_full()
             .overflow_y_scrollbar()
+            .when(talking_muted, |el| {
+                el.child(
+                    div()
+                        .px_3()
+                        .pt_2()
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(palette::live())
+                        .child(tr("Estás hablando con el micro silenciado", "You're talking while muted")),
+                )
+            })
             .child(channel(
                 "mute-mic",
                 tr("Micrófono", "Microphone"),
@@ -1013,6 +1040,7 @@ impl Dock {
                 0,
                 &m.mic_slider,
                 (Icon::new(IconName::Mic), AppIcon::MicOff.icon()),
+                AudioInputId::Mic,
                 |m| m.config.audio.mic_muted = !m.config.audio.mic_muted,
                 |m| m.config.audio.mic_enabled = true,
             ))
@@ -1038,10 +1066,12 @@ impl Dock {
                 2,
                 &m.system_slider,
                 (AppIcon::Volume.icon(), AppIcon::VolumeOff.icon()),
+                AudioInputId::System,
                 |m| m.config.audio.system_muted = !m.config.audio.system_muted,
                 |m| m.config.audio.system_enabled = true,
             ))
             .child(div().h(px(1.)).mx_3().bg(theme.border))
+            .children(extras)
             .child(
                 v_flex()
                     .gap_1p5()
@@ -1050,7 +1080,63 @@ impl Dock {
                     .child(div().text_xs().text_color(theme.muted_foreground).child(tr("Salida (máster)", "Output (master)")))
                     .child(self.meter(4, true, cx)),
             );
-        panel("Mezclador de audio", "Audio mixer", div(), body, cx)
+        let actions = tool("audio-add", IconName::Plus, tr("Añadir una aplicación u otro micrófono", "Add an app or another microphone"))
+            .on_click(on(main, |m, _: &ClickEvent, window, cx| audio_filters::open_picker(m, window, cx)));
+        panel("Mezclador de audio", "Audio mixer", actions, body, cx)
+    }
+
+    /// Canal de una entrada adicional: nombre, señal, silencio, volumen y filtros.
+    fn extra_channel(&self, extra: &crate::config::ExtraAudio, m: &MainView, cx: &App) -> Div {
+        let main = &self.main;
+        let theme = cx.theme();
+        let id = extra.id;
+        let key = id as usize;
+        let live = m.tools.extras_live.contains(&id);
+        let db = if extra.volume <= 0.001 { "-∞ dB".to_string() } else { format!("{:+.1} dB", 20. * extra.volume.log10()) };
+        v_flex()
+            .gap_1p5()
+            .px_3()
+            .py_2()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(div().min_w_0().truncate().text_sm().child(extra.name.clone()))
+                    .when(!live, |el| {
+                        el.child(div().text_xs().text_color(theme.muted_foreground).child(tr("sin señal", "no signal")))
+                    })
+                    .child(div().flex_1())
+                    .child(div().text_xs().text_color(theme.muted_foreground).child(db))
+                    .child(
+                        Button::new(("extra-del", key))
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Delete)
+                            .tooltip(tr("Quitar del mezclador", "Remove from the mixer"))
+                            .on_click(on(main, move |m, _: &ClickEvent, _, cx| m.remove_extra_audio(id, cx))),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        Button::new(("extra-mute", key))
+                            .ghost()
+                            .xsmall()
+                            .icon(if extra.muted { AppIcon::VolumeOff.icon() } else { AppIcon::Volume.icon() })
+                            .when(extra.muted, |b| b.text_color(palette::live()))
+                            .tooltip(if extra.muted { tr("Activar sonido", "Unmute") } else { tr("Silenciar", "Mute") })
+                            .on_click(on(main, move |m, _: &ClickEvent, _, cx| {
+                                if let Some(extra) = m.config.audio.extras.iter_mut().find(|e| e.id == id) {
+                                    extra.muted = !extra.muted;
+                                }
+                                m.audio_changed(cx);
+                            })),
+                    )
+                    .children(m.tools.extra_sliders.get(&id).map(|(slider, _)| div().flex_1().child(Slider::new(slider))))
+                    .child(filters_button(("extra-filters", key).into(), main, m, AudioInputId::Extra(id))),
+            )
     }
 
     pub(super) fn destination_row(&self, ix: usize, dest: &Destination, m: &MainView, cx: &App) -> Stateful<Div> {

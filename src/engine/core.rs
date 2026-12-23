@@ -18,7 +18,7 @@ use super::segment::Segmenter;
 use super::sys::PixelBuffer;
 use super::video_encoder::{FrameTick, KeyframeNeed, KeyframeRequester, VideoEncoder, VideoEncoderConfig};
 use crate::config::{
-    AudioSettings, Canvas, Config, CountdownState, Destination, EncoderKind, H264Profile, RateControl, Scene, Source,
+    AudioSettings, Canvas, Config, CountdownState, Destination, EncoderKind, ExtraAudioKind, H264Profile, RateControl, Scene, Source,
     SourceKind, TransitionKind, TransitionSettings, VideoSettings,
 };
 use crate::i18n::tr;
@@ -440,6 +440,14 @@ struct Inner {
 struct AudioSessions {
     mic: Option<(Option<String>, Arc<dyn Any + Send + Sync>)>,
     system: Option<Arc<dyn Any + Send + Sync>>,
+    extras: HashMap<u64, ExtraSession>,
+}
+
+/// Captura de una entrada adicional del mezclador. Al soltarla se cierra.
+struct ExtraSession {
+    kind: ExtraAudioKind,
+    input: Arc<AudioInput>,
+    _session: Option<Arc<dyn Any + Send + Sync>>,
 }
 
 #[derive(Clone)]
@@ -860,6 +868,10 @@ impl Engine {
         mixer.mic.set_voice_processing(audio.voice_processing);
         mixer.system.set_volume(audio.system_volume);
         mixer.system.set_muted(audio.system_muted);
+        mixer.mic.set_filters(&audio.mic_filters);
+        mixer.system.set_filters(&audio.system_filters);
+        mixer.system.set_ducked(true);
+        mixer.set_ducking(audio.ducking);
         let mut sessions = self.inner.audio_sessions.lock();
         // Micrófono
         let want_mic = audio.mic_enabled.then(|| audio.mic_device.clone());
@@ -885,6 +897,42 @@ impl Engine {
                 sessions.system = super::start_system_audio(mixer.system.clone());
             }
         }
+        // Aplicaciones sueltas y otros micrófonos
+        let closed: Vec<ExtraSession> = sessions
+            .extras
+            .extract_if(|id, session| !audio.extras.iter().any(|e| e.id == *id && e.kind == session.kind))
+            .map(|(_, session)| session)
+            .collect();
+        if !closed.is_empty() {
+            platform::process::spawn_detached("signalframe-close-capture", move || drop(closed));
+        }
+        for extra in &audio.extras {
+            let session = sessions.extras.entry(extra.id).or_insert_with(|| {
+                let app = matches!(extra.kind, ExtraAudioKind::App { .. });
+                let input = Arc::new(if app { AudioInput::default() } else { AudioInput::microphone() });
+                input.set_ducked(app);
+                mixer.add_input(&input);
+                let _session = match &extra.kind {
+                    ExtraAudioKind::App { process } => Some(super::start_app_audio(process, input.clone())),
+                    ExtraAudioKind::Device { device } => super::start_mic(Some(device), input.clone()),
+                };
+                ExtraSession { kind: extra.kind.clone(), input, _session }
+            });
+            session.input.set_volume(extra.volume);
+            session.input.set_muted(extra.muted);
+            session.input.set_filters(&extra.filters);
+        }
+    }
+
+    /// Pico y si llega señal de cada entrada adicional.
+    pub fn extra_levels(&self) -> Vec<(u64, (f32, f32), bool)> {
+        let sessions = self.inner.audio_sessions.lock();
+        sessions.extras.iter().map(|(id, s)| (*id, s.input.take_peak(), s.input.is_live())).collect()
+    }
+
+    /// Pico del micro mientras está silenciado (0 si se oye).
+    pub fn take_silent_mic_peak(&self) -> f32 {
+        self.inner.mixer.mic.take_silent_peak()
     }
 
     /// Reabre el micrófono y las cámaras cuando su dispositivo deja de ser el

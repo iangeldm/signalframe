@@ -39,31 +39,99 @@ const CLIP_LEVEL: f32 = 0.999;
 const CLIP_RUN: u8 = 3;
 
 /// Coeficiente de un filtro de un polo con la constante de tiempo dada.
-fn time_coef(ms: f32) -> f32 {
+pub(super) fn time_coef(ms: f32) -> f32 {
     (-1.0 / (ms * 0.001 * SAMPLE_RATE as f32)).exp()
 }
 
-fn db_to_gain(db: f32) -> f32 {
+pub(super) fn db_to_gain(db: f32) -> f32 {
     10f32.powf(db / 20.0)
 }
 
-/// Paso alto de segundo orden (Butterworth, 12 dB/octava). En f64: a 80 Hz con
-/// 48 kHz los polos están muy cerca de 1 y en f32 el filtro añadiría ruido.
+/// Filtro de segundo orden (fórmulas de RBJ). En f64: a 80 Hz con 48 kHz los
+/// polos están muy cerca de 1 y en f32 el filtro añadiría ruido.
 #[derive(Clone, Copy)]
-struct HighPass {
+pub(super) struct Biquad {
     b: [f64; 3],
     a: [f64; 2],
     state: [[f64; 2]; CHANNELS],
 }
 
-impl HighPass {
-    fn new(cutoff_hz: f64) -> Self {
-        let w0 = std::f64::consts::TAU * cutoff_hz / f64::from(SAMPLE_RATE);
-        let alpha = w0.sin() / (2.0 * std::f64::consts::FRAC_1_SQRT_2);
-        let cos = w0.cos();
-        let a0 = 1.0 + alpha;
-        let b = [(1.0 + cos) / 2.0 / a0, -(1.0 + cos) / a0, (1.0 + cos) / 2.0 / a0];
-        Self { b, a: [-2.0 * cos / a0, (1.0 - alpha) / a0], state: [[0.0; 2]; CHANNELS] }
+impl Biquad {
+    fn new(b: [f64; 3], a: [f64; 3]) -> Self {
+        Self { b: b.map(|v| v / a[0]), a: [a[1] / a[0], a[2] / a[0]], state: [[0.0; 2]; CHANNELS] }
+    }
+
+    /// (cos ω, α) para una frecuencia y un factor de calidad.
+    fn angle(hz: f64, q: f64) -> (f64, f64) {
+        let w0 = std::f64::consts::TAU * hz / f64::from(SAMPLE_RATE);
+        (w0.cos(), w0.sin() / (2.0 * q))
+    }
+
+    /// No cambia la señal.
+    pub(super) fn flat() -> Self {
+        Self::new([1.0, 0.0, 0.0], [1.0, 0.0, 0.0])
+    }
+
+    pub(super) fn is_flat(&self) -> bool {
+        self.b == [1.0, 0.0, 0.0] && self.a == [0.0; 2]
+    }
+
+    /// Paso alto Butterworth, 12 dB/octava.
+    pub(super) fn high_pass(hz: f64) -> Self {
+        let (cos, alpha) = Self::angle(hz, std::f64::consts::FRAC_1_SQRT_2);
+        Self::new([(1.0 + cos) / 2.0, -(1.0 + cos), (1.0 + cos) / 2.0], [1.0 + alpha, -2.0 * cos, 1.0 - alpha])
+    }
+
+    /// Paso bajo Butterworth, 12 dB/octava.
+    pub(super) fn low_pass(hz: f64) -> Self {
+        let (cos, alpha) = Self::angle(hz, std::f64::consts::FRAC_1_SQRT_2);
+        Self::new([(1.0 - cos) / 2.0, 1.0 - cos, (1.0 - cos) / 2.0], [1.0 + alpha, -2.0 * cos, 1.0 - alpha])
+    }
+
+    /// Campana centrada en `hz`.
+    pub(super) fn peaking(hz: f64, q: f64, db: f32) -> Self {
+        if db == 0.0 {
+            return Self::flat();
+        }
+        let gain = 10f64.powf(f64::from(db) / 40.0);
+        let (cos, alpha) = Self::angle(hz, q);
+        Self::new(
+            [1.0 + alpha * gain, -2.0 * cos, 1.0 - alpha * gain],
+            [1.0 + alpha / gain, -2.0 * cos, 1.0 - alpha / gain],
+        )
+    }
+
+    /// Sube o baja todo lo que queda por debajo de `hz`.
+    pub(super) fn low_shelf(hz: f64, db: f32) -> Self {
+        Self::shelf(hz, db, 1.0)
+    }
+
+    /// Sube o baja todo lo que queda por encima de `hz`.
+    pub(super) fn high_shelf(hz: f64, db: f32) -> Self {
+        Self::shelf(hz, db, -1.0)
+    }
+
+    /// `side`: 1 para los graves, −1 para los agudos.
+    fn shelf(hz: f64, db: f32, side: f64) -> Self {
+        if db == 0.0 {
+            return Self::flat();
+        }
+        let gain = 10f64.powf(f64::from(db) / 40.0);
+        let (cos, alpha) = Self::angle(hz, std::f64::consts::FRAC_1_SQRT_2);
+        let (up, down, root) = (gain + 1.0, (gain - 1.0) * side, 2.0 * gain.sqrt() * alpha);
+        Self::new(
+            [
+                gain * (up - down * cos + root),
+                2.0 * gain * (down - up * cos),
+                gain * (up - down * cos - root),
+            ],
+            [up + down * cos + root, -2.0 * (down + up * cos), up + down * cos - root],
+        )
+    }
+
+    /// Los coeficientes de `other` sin perder el estado.
+    pub(super) fn retune(&mut self, other: Self) {
+        (self.b, self.a) = (other.b, other.a);
     }
 
     fn reset(&mut self) {
@@ -71,7 +139,7 @@ impl HighPass {
     }
 
     #[inline(always)]
-    fn process(&mut self, frame: &mut [f32; CHANNELS]) {
+    pub(super) fn process(&mut self, frame: &mut [f32; CHANNELS]) {
         let Self { b, a, state } = self;
         for (x, z) in frame.iter_mut().zip(state) {
             // Forma directa II transpuesta.
@@ -86,9 +154,12 @@ impl HighPass {
 
 /// Compresor estéreo enlazado con detector de picos y suavizado en dB.
 #[derive(Clone, Copy)]
-struct Compressor {
+pub(super) struct Compressor {
     /// Reducción de ganancia actual (dB, ≥ 0).
     reduction: f32,
+    threshold: f32,
+    /// Parte de lo que pasa del umbral que se quita (1 − 1/relación).
+    slope: f32,
     attack: f32,
     release: f32,
     makeup: f32,
@@ -99,15 +170,27 @@ struct Compressor {
 }
 
 impl Compressor {
+    /// El de la voz.
     fn new() -> Self {
+        Self::with(COMP_THRESHOLD_DB, COMP_RATIO, COMP_ATTACK_MS, COMP_RELEASE_MS, COMP_MAKEUP_DB)
+    }
+
+    pub(super) fn with(threshold_db: f32, ratio: f32, attack_ms: f32, release_ms: f32, makeup_db: f32) -> Self {
         Self {
             reduction: 0.0,
-            attack: time_coef(COMP_ATTACK_MS),
-            release: time_coef(COMP_RELEASE_MS),
-            makeup: COMP_MAKEUP_DB,
-            makeup_gain: db_to_gain(COMP_MAKEUP_DB),
-            knee_start: db_to_gain(COMP_THRESHOLD_DB - COMP_KNEE_DB / 2.0),
+            threshold: threshold_db,
+            slope: 1.0 - 1.0 / ratio.max(1.0),
+            attack: time_coef(attack_ms),
+            release: time_coef(release_ms),
+            makeup: makeup_db,
+            makeup_gain: db_to_gain(makeup_db),
+            knee_start: db_to_gain(threshold_db - COMP_KNEE_DB / 2.0),
         }
+    }
+
+    /// Los ajustes de `other` sin perder la reducción en curso.
+    pub(super) fn retune(&mut self, other: Self) {
+        *self = Self { reduction: self.reduction, ..other };
     }
 
     fn reset(&mut self) {
@@ -115,45 +198,49 @@ impl Compressor {
     }
 
     /// Reducción estática (dB) para un nivel de entrada (dB), con rodilla suave.
-    fn static_reduction(level_db: f32) -> f32 {
-        let over = level_db - COMP_THRESHOLD_DB;
-        let slope = 1.0 - 1.0 / COMP_RATIO;
+    fn static_reduction(&self, level_db: f32) -> f32 {
+        let over = level_db - self.threshold;
         if 2.0 * over <= -COMP_KNEE_DB {
             0.0
         } else if 2.0 * over < COMP_KNEE_DB {
             let x = over + COMP_KNEE_DB / 2.0;
-            slope * x * x / (2.0 * COMP_KNEE_DB)
+            self.slope * x * x / (2.0 * COMP_KNEE_DB)
         } else {
-            slope * over
+            self.slope * over
         }
     }
 
     #[inline(always)]
-    fn process(&mut self, frame: &mut [f32; CHANNELS]) {
-        let level = frame[0].abs().max(frame[1].abs());
-        let target = if level > self.knee_start { Self::static_reduction(20.0 * level.log10()) } else { 0.0 };
+    pub(super) fn process(&mut self, frame: &mut [f32; CHANNELS]) {
+        let gain = self.gain(frame[0].abs().max(frame[1].abs()));
+        for x in frame {
+            *x *= gain;
+        }
+    }
+
+    /// Ganancia que toca con una muestra de nivel `level`.
+    #[inline(always)]
+    pub(super) fn gain(&mut self, level: f32) -> f32 {
+        let target = if level > self.knee_start { self.static_reduction(20.0 * level.log10()) } else { 0.0 };
         let coef = if target > self.reduction { self.attack } else { self.release };
         self.reduction = target + (self.reduction - target) * coef;
         if self.reduction < 1e-6 {
             self.reduction = 0.0;
         }
-        let gain = if self.reduction == 0.0 { self.makeup_gain } else { db_to_gain(self.makeup - self.reduction) };
-        for x in frame {
-            *x *= gain;
-        }
+        if self.reduction == 0.0 { self.makeup_gain } else { db_to_gain(self.makeup - self.reduction) }
     }
 }
 
 /// Cadena de la voz: paso alto y compresor.
 #[derive(Clone, Copy)]
 pub struct VoiceChain {
-    high_pass: HighPass,
+    high_pass: Biquad,
     compressor: Compressor,
 }
 
 impl Default for VoiceChain {
     fn default() -> Self {
-        Self { high_pass: HighPass::new(HIGH_PASS_HZ), compressor: Compressor::new() }
+        Self { high_pass: Biquad::high_pass(HIGH_PASS_HZ), compressor: Compressor::new() }
     }
 }
 
@@ -306,11 +393,11 @@ mod tests {
     #[test]
     fn high_pass_removes_air_bursts_and_keeps_the_voice() {
         // 40 Hz (golpe de aire): al menos 10 dB menos. 1 kHz (voz): intacto.
-        let mut hp = HighPass::new(HIGH_PASS_HZ);
+        let mut hp = Biquad::high_pass(HIGH_PASS_HZ);
         let mut low = sine(40.0, 0.5, SAMPLE_RATE as usize);
         low.iter_mut().for_each(|f| hp.process(f));
         assert!(rms(&low[24_000..]) < rms(&sine(40.0, 0.5, 24_000)) * 0.32, "40 Hz atenuado");
-        let mut hp = HighPass::new(HIGH_PASS_HZ);
+        let mut hp = Biquad::high_pass(HIGH_PASS_HZ);
         let mut voice = sine(1000.0, 0.5, SAMPLE_RATE as usize);
         voice.iter_mut().for_each(|f| hp.process(f));
         let ratio = rms(&voice[24_000..]) / rms(&sine(1000.0, 0.5, 24_000));
@@ -341,15 +428,15 @@ mod tests {
 
     #[test]
     fn static_curve_is_continuous_across_the_knee() {
-        let mut prev = Compressor::static_reduction(-40.0);
+        let mut prev = Compressor::new().static_reduction(-40.0);
         for i in 1..=4000 {
             let db = -40.0 + i as f32 * 0.01;
-            let r = Compressor::static_reduction(db);
+            let r = Compressor::new().static_reduction(db);
             assert!(r >= prev && r - prev < 0.01, "salto en {db} dB: {prev} → {r}");
             prev = r;
         }
-        assert_eq!(Compressor::static_reduction(-30.0), 0.0);
-        assert!((Compressor::static_reduction(0.0) - 12.0).abs() < 1e-4);
+        assert_eq!(Compressor::new().static_reduction(-30.0), 0.0);
+        assert!((Compressor::new().static_reduction(0.0) - 12.0).abs() < 1e-4);
     }
 
     #[test]

@@ -13,6 +13,30 @@ pub trait SampleHandler: Send + Sync + 'static {
     fn audio(&self, sample: &SampleBuffer, clock: Option<&HostClock>);
 }
 
+// ---------- Sonido de una aplicación ----------
+
+/// Captura lo que suena en una aplicación (y en sus procesos hijos), sin el
+/// resto del sistema. Se detiene al soltarla.
+pub struct AppAudio {
+    stop: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl AppAudio {
+    /// `process`: nombre del ejecutable sin extensión. Si no está abierto se
+    /// espera a que lo esté, y si se cierra se vuelve a buscar.
+    pub fn start(process: &str, rate: u32, handler: Arc<dyn SampleHandler>) -> Self {
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        crate::capture_win::spawn_app_audio(process.to_owned(), rate, handler, stop.clone());
+        Self { stop }
+    }
+}
+
+impl Drop for AppAudio {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
 // ---------- Pantallas y ventanas ----------
 
 /// Pantalla capturable.

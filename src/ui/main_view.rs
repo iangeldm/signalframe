@@ -4,6 +4,7 @@
 //! resto de la ventana queda cacheado y no consume CPU mientras no cambie.
 
 use super::clipboard::{self, Clip};
+use super::audio_filters;
 use super::dialogs;
 use super::history::{self, History};
 use super::{lucide, palette};
@@ -21,7 +22,7 @@ use super::{
 };
 use super::{Scene1, Scene2, Scene3, Scene4, Scene5, Scene6, Scene7, Scene8, Scene9};
 use crate::config::{
-    Canvas, Config, Countdown, CountdownState, CountdownStyle, Crop, Destination, MouseAction, MouseBinding, Platform,
+    AudioInputId, Canvas, Config, Countdown, CountdownState, CountdownStyle, Crop, Destination, MouseAction, MouseBinding, Platform,
     Rect, Scene, Source,
     FRAME_RATES, SourceKind, TRANSITION_DURATIONS, TransitionKind, now_ms,
 };
@@ -54,11 +55,13 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 mod dock;
+pub mod live_tools;
 mod preview;
 mod top_bar;
 
 use dock::*;
 pub use dock::preflight_problems;
+use live_tools::LiveTools;
 #[cfg(test)]
 pub use dock::{HOLD_TO_TOGGLE, format_count};
 use preview::*;
@@ -209,6 +212,8 @@ pub struct MainView {
     /// Escena en pantalla y la anterior, para «volver a la escena de antes».
     scene_now: u64,
     scene_before: Option<u64>,
+    /// Entradas de audio adicionales y aviso de micro silenciado.
+    pub tools: LiveTools,
     _subs: Vec<Subscription>,
 }
 
@@ -322,10 +327,12 @@ impl MainView {
             mouse_learning: false,
             scene_now: active_scene,
             scene_before: None,
+            tools: LiveTools::default(),
             _subs: subs,
         };
         this.engine.set_preview_canvases(this.shown_canvases());
         this.apply_mouse_buttons(cx);
+        this.sync_extra_sliders(cx);
         this
     }
 
@@ -354,8 +361,10 @@ impl MainView {
         // destinos: sólo se rehacen las vistas que los muestran (`live_signal`).
         // La barra de estado (CPU, memoria, fps) sigue a `ticker`. El resto de
         // la ventana sólo al empezar o terminar el directo o si cambia otra cosa.
+        let tools_changed = self.tick_tools();
         let live = stats.streaming || stats.recording || self.stats.streaming || self.stats.recording;
-        let changed = stats.streaming != self.stats.streaming
+        let changed = tools_changed
+            || stats.streaming != self.stats.streaming
             || stats.recording != self.stats.recording
             || stats.frames_failed != self.stats.frames_failed
             || mics != self.mics
