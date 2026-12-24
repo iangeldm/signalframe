@@ -1,0 +1,23 @@
+---
+import { getLocale, translator } from "@/libs/i18n"
+import { type Post, formatDate } from "../posts"
+
+interface Props {
+  post: Post
+}
+
+const { post } = Astro.props
+const locale = getLocale(Astro.url.pathname)
+const tr = translator(locale)
+---
+
+<p class="text-muted flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+  <time datetime={post.data.date.toISOString().slice(0, 10)}>
+    {formatDate(post.data.date, locale)}
+  </time>
+  {!post.data.published && (
+    <span class="bg-fill text-text rounded-sm px-2 py-0.5">
+      {tr("Not published", "Sin publicar")}
+    </span>
+  )}
+</p>

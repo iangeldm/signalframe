@@ -3,11 +3,19 @@ import TextLink from "@/components/TextLink.astro"
 import VerlunSignature from "@/components/VerlunSignature.astro"
 import { RELEASE } from "@/config/release"
 import { SITE } from "@/config/site"
-import { LOCALES, getLocale, localeHome, translator } from "@/libs/i18n"
+import {
+  LOCALES,
+  getLocale,
+  localeHome,
+  localizePath,
+  translator
+} from "@/libs/i18n"
 
 const locale = getLocale(Astro.url.pathname)
 const tr = translator(locale)
 
+const path = Astro.url.pathname
+const home = localizePath(path, "en") === "/" ? "" : localeHome(locale)
 const repo = SITE.social.github
 const year = new Date().getFullYear()
 
@@ -15,11 +23,11 @@ const COLUMNS = [
   {
     title: tr("Product", "Producto"),
     links: [
-      { name: tr("Download", "Descargar"), href: "#download" },
+      { name: tr("Download", "Descargar"), href: `${home}#download` },
       { name: tr("Guide", "Guía"), href: `${repo}/blob/main/docs/GUIDE.md` },
       {
-        name: tr("Changelog", "Cambios"),
-        href: `${repo}/blob/main/CHANGELOG.md`
+        name: tr("What's new", "Novedades"),
+        href: localizePath("/blog", locale)
       },
       { name: tr("All versions", "Todas las versiones"), href: RELEASE.allUrl }
     ]
@@ -60,7 +68,7 @@ const COLUMNS = [
   <div class="page grid gap-12 py-16 lg:grid-cols-[1fr_1.4fr]">
     <div>
       <a
-        href="#content"
+        href={home || "#content"}
         class="inline-flex items-center gap-3"
       >
         <img
@@ -123,7 +131,7 @@ const COLUMNS = [
       <p class="flex gap-4">
         {LOCALES.map((option) => (
           <a
-            href={localeHome(option)}
+            href={localizePath(path, option)}
             hreflang={option}
             lang={option}
             aria-current={option === locale ? "true" : undefined}

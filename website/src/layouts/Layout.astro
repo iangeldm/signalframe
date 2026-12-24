@@ -61,6 +61,7 @@ const locale = getLocale(Astro.url.pathname)
       id="ld-software"
       data={softwareLd(locale)}
     />
+    <slot name="head" />
   </head>
 
   <body class="antialiased">

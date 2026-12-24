@@ -1,0 +1,110 @@
+---
+import { render } from "astro:content"
+import SiteFooter from "@/components/SiteFooter.astro"
+import TitleBar from "@/components/TitleBar.astro"
+import JsonLd from "@/components/seo/JsonLd.astro"
+import Layout from "@/layouts/Layout.astro"
+import { getLocale, localizePath, translator } from "@/libs/i18n"
+import { blogPostingLd } from "@/libs/seo"
+import PostMeta from "./components/PostMeta.astro"
+import { type Post, compareUrl, getHref, releaseUrl } from "./posts"
+
+interface Props {
+  post: Post
+  newer?: Post
+  older?: Post
+}
+
+const { post, newer, older } = Astro.props
+const { version, title, summary, date, published, previous } = post.data
+const { Content } = await render(post)
+
+const locale = getLocale(Astro.url.pathname)
+const tr = translator(locale)
+const path = getHref(post, locale)
+
+const neighbours = [
+  { post: older, label: tr("Previous version", "Versión anterior") },
+  { post: newer, label: tr("Next version", "Versión siguiente") }
+]
+---
+
+<Layout
+  title={`${version}: ${title}`}
+  description={summary}
+  ogType="article"
+>
+  <JsonLd
+    slot="head"
+    id="ld-post"
+    data={blogPostingLd({ title, summary, date, path, locale })}
+  />
+  <TitleBar />
+  <main
+    id="content"
+    class="page pt-28 pb-28 sm:pt-36"
+  >
+    <article class="mx-auto max-w-[720px]">
+      <a
+        href={localizePath("/blog", locale)}
+        class="link text-sm"
+      >
+        {tr("All versions", "Todas las versiones")}
+      </a>
+      <p class="font-pixel mt-10 text-7xl leading-none sm:text-8xl">
+        {version}
+      </p>
+      <h1 class="mt-6 text-3xl leading-tight font-semibold text-balance">
+        {title}
+      </h1>
+      <div class="mt-4">
+        <PostMeta post={post} />
+      </div>
+
+      <div class="prose mt-10">
+        <Content />
+      </div>
+
+      {published && (
+        <p class="mt-12 flex flex-wrap gap-3">
+          <a
+            href={releaseUrl(version)}
+            class="btn btn-control"
+          >
+            {tr(`Download ${version}`, `Descargar ${version}`)}
+          </a>
+          {previous && (
+            <a
+              href={compareUrl(previous, version)}
+              class="btn border-border hover:bg-fill border"
+            >
+              {tr("See the code changes", "Ver los cambios del código")}
+            </a>
+          )}
+        </p>
+      )}
+    </article>
+
+    <nav
+      aria-label={tr("Other versions", "Otras versiones")}
+      class="mx-auto mt-16 grid max-w-[720px] gap-3 sm:grid-cols-2"
+    >
+      {neighbours.map(({ post: other, label }) =>
+        other ? (
+          <a
+            href={getHref(other, locale)}
+            class="border-border bg-surface hover:bg-fill rounded-sm border p-5 transition-colors duration-150"
+          >
+            <span class="text-muted text-sm">{label}</span>
+            <span class="font-pixel mt-1 block text-2xl">
+              {other.data.version}
+            </span>
+          </a>
+        ) : (
+          <span class="hidden sm:block" />
+        )
+      )}
+    </nav>
+  </main>
+  <SiteFooter />
+</Layout>

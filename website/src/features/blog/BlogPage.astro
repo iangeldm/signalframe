@@ -1,0 +1,61 @@
+---
+import SiteFooter from "@/components/SiteFooter.astro"
+import TitleBar from "@/components/TitleBar.astro"
+import Layout from "@/layouts/Layout.astro"
+import { getLocale, translator } from "@/libs/i18n"
+import PostMeta from "./components/PostMeta.astro"
+import { getHref, getPosts } from "./posts"
+
+const locale = getLocale(Astro.url.pathname)
+const tr = translator(locale)
+const posts = await getPosts(locale)
+---
+
+<Layout
+  title={tr("What's new", "Novedades")}
+  description={tr(
+    "Update notes of every SignalFrame version, explained one by one.",
+    "Las notas de cada versión de SignalFrame, explicadas una por una."
+  )}
+>
+  <TitleBar />
+  <main
+    id="content"
+    class="page pt-32 pb-28 sm:pt-40"
+  >
+    <h1 class="title">{tr("What's new", "Novedades")}</h1>
+    <p class="lead mt-6">
+      {tr(
+        "What changed in each version of SignalFrame, one by one and starting with the latest.",
+        "Qué cambió en cada versión de SignalFrame, una por una y empezando por la última."
+      )}
+    </p>
+
+    <ol class="mt-16">
+      {posts.map((post) => (
+        <li>
+          <a
+            href={getHref(post, locale)}
+            class="border-border hover:bg-surface group grid gap-x-8 gap-y-3 border-t py-9 transition-colors duration-150 md:grid-cols-[220px_1fr]"
+          >
+            <span class="font-pixel text-5xl leading-none">
+              {post.data.version}
+            </span>
+            <div>
+              <h2 class="text-xl font-semibold text-balance group-hover:underline group-hover:underline-offset-4">
+                {post.data.title}
+              </h2>
+              <p class="text-muted mt-2 max-w-[68ch] leading-relaxed text-pretty">
+                {post.data.summary}
+              </p>
+              <div class="mt-4">
+                <PostMeta post={post} />
+              </div>
+            </div>
+          </a>
+        </li>
+      ))}
+    </ol>
+  </main>
+  <SiteFooter />
+</Layout>

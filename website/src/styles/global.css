@@ -146,4 +146,77 @@
   .btn-control:active {
     background-color: var(--color-control-pressed);
   }
+
+  /* Text written in Markdown: the posts of the blog. */
+  .prose {
+    color: var(--color-muted);
+    font-size: 1.0625rem;
+    line-height: 1.75;
+    text-wrap: pretty;
+  }
+
+  .prose > * + * {
+    margin-top: 1.1em;
+  }
+
+  .prose h2 {
+    margin-top: 2.2em;
+    color: var(--color-text);
+    font-size: 1.5rem;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+
+  .prose h3 {
+    margin-top: 1.8em;
+    color: var(--color-text);
+    font-size: 1.125rem;
+    font-weight: 600;
+  }
+
+  .prose h2 + *,
+  .prose h3 + * {
+    margin-top: 0.6em;
+  }
+
+  .prose strong {
+    color: var(--color-text);
+    font-weight: 600;
+  }
+
+  .prose ul,
+  .prose ol {
+    padding-left: 1.25em;
+    list-style: disc;
+  }
+
+  .prose ol {
+    list-style: decimal;
+  }
+
+  .prose li + li {
+    margin-top: 0.45em;
+  }
+
+  .prose li::marker {
+    color: var(--color-switch-off);
+  }
+
+  .prose a {
+    color: var(--color-text);
+    text-decoration: underline;
+    text-decoration-color: var(--color-switch-off);
+    text-underline-offset: 4px;
+  }
+
+  .prose a:hover {
+    text-decoration-color: var(--color-text);
+  }
+
+  .prose code {
+    border-radius: 4px;
+    background-color: var(--color-fill);
+    padding: 0.15em 0.4em;
+    font-size: 0.875em;
+  }
 }

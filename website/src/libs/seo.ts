@@ -58,3 +58,30 @@ export function softwareLd(locale: Locale) {
     author: { "@id": `${SITE_URL}#organization` }
   }
 }
+
+interface PostData {
+  title: string
+  summary: string
+  date: Date
+  path: string
+  locale: Locale
+}
+
+export function blogPostingLd(post: PostData) {
+  const url = new URL(post.path, SITE_URL).href
+
+  return {
+    "@context": "https://schema.org",
+    "@type": "BlogPosting",
+    "@id": `${url}#post`,
+    url,
+    headline: post.title,
+    description: post.summary,
+    datePublished: post.date.toISOString(),
+    inLanguage: post.locale,
+    image: new URL(SITE.seo.image, SITE_URL).href,
+    author: { "@type": "Person", name: SITE.info.author },
+    publisher: { "@id": `${SITE_URL}#organization` },
+    about: { "@id": `${SITE_URL}#software` }
+  }
+}

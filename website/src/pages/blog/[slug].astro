@@ -1,0 +1,11 @@
+---
+import type { InferGetStaticPropsType } from "astro"
+import PostPage from "@/features/blog/PostPage.astro"
+import { getPostPaths } from "@/features/blog/posts"
+
+export const getStaticPaths = () => getPostPaths("en")
+
+type Props = InferGetStaticPropsType<typeof getStaticPaths>
+---
+
+<PostPage {...Astro.props} />
