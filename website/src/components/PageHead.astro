@@ -1,0 +1,14 @@
+---
+import geist from "@/assets/fonts/Geist-Variable.woff2?url"
+import geistPixel from "@/assets/fonts/GeistPixel-Square.woff2?url"
+---
+
+{[geist, geistPixel].map((href) => (
+  <link
+    rel="preload"
+    as="font"
+    type="font/woff2"
+    href={href}
+    crossorigin
+  />
+))}

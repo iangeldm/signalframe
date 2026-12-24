@@ -25,6 +25,7 @@ export const starlightConfig = (site: string): StarlightUserConfig => ({
   editLink: { baseUrl: `${REPO_URL}/edit/main/website/` },
   customCss: ["./src/styles/starlight.css"],
   components: {
+    Head: `${COMPONENTS}/DocsHead.astro`,
     Footer: `${COMPONENTS}/DocsFooter.astro`,
     SiteTitle: `${COMPONENTS}/DocsTitle.astro`,
     SocialIcons: "./src/components/GitHubStars.astro",

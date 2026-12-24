@@ -1,6 +1,5 @@
 ---
-import geist from "@/assets/fonts/Geist-Variable.woff2?url"
-import geistPixel from "@/assets/fonts/GeistPixel-Square.woff2?url"
+import PageHead from "@/components/PageHead.astro"
 import BaseHead from "@/components/seo/BaseHead.astro"
 import JsonLd from "@/components/seo/JsonLd.astro"
 import { AUTO_LOCALE_REDIRECT_SCRIPT, getLocale } from "@/libs/i18n"
@@ -29,6 +28,7 @@ const locale = getLocale(Astro.url.pathname)
       is:inline
       set:html={AUTO_LOCALE_REDIRECT_SCRIPT}
     />
+    <PageHead />
     <BaseHead
       title={title}
       description={description}
@@ -38,16 +38,6 @@ const locale = getLocale(Astro.url.pathname)
       ogType={ogType}
       noindex={noindex}
     />
-
-    {[geist, geistPixel].map((href) => (
-      <link
-        rel="preload"
-        as="font"
-        type="font/woff2"
-        href={href}
-        crossorigin
-      />
-    ))}
 
     <JsonLd
       id="ld-organization"

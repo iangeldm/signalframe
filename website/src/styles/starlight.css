@@ -1,18 +1,6 @@
 /* Starlight with the palette of global.css. Unlayered, so it always wins. */
 
-@font-face {
-  font-family: "Geist";
-  src: url("../assets/fonts/Geist-Variable.woff2") format("woff2");
-  font-weight: 100 900;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "Geist Pixel";
-  src: url("../assets/fonts/GeistPixel-Square.woff2") format("woff2");
-  font-weight: 400;
-  font-display: swap;
-}
+@import "./fonts.css";
 
 :root {
   --font-pixel: "Geist Pixel", "Geist", "Segoe UI", sans-serif;
