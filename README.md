@@ -1,35 +1,48 @@
-<p align="center">
-  <img src="docs/icon.png" width="128" height="128" alt="SignalFrame icon">
-</p>
+<div align="center">
 
-<h1 align="center">SignalFrame</h1>
+<img src="docs/icon.png" width="112" height="112" alt="SignalFrame logo">
 
-<p align="center">
-  <b>Go live everywhere at once. Native on Windows, light on your PC.</b><br>
-  A native alternative to OBS, written in Rust.
-</p>
+# SignalFrame
 
-<p align="center">
-  <a href="https://github.com/iangeldm/signalframe/actions/workflows/ci.yml"><img src="https://github.com/iangeldm/signalframe/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
-  <a href="https://github.com/iangeldm/signalframe/releases/latest"><img src="https://img.shields.io/github/v/release/iangeldm/signalframe?label=release&color=E50B16" alt="Latest release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-1F1F1F" alt="License: GPL-3.0"></a>
-</p>
+### Go live everywhere at once. Native on Windows, light on your PC
 
-<p align="center">
-  <a href="https://github.com/iangeldm/signalframe/releases/latest"><b>Download for Windows</b></a>
-  &nbsp;·&nbsp;
-  <a href="docs/GUIDE.md">Guide</a>
-  &nbsp;·&nbsp;
-  <a href="docs/DEVELOPMENT.md">Build from source</a>
-  &nbsp;·&nbsp;
-  <a href="docs/ROADMAP.md">Roadmap</a>
-</p>
+[![CI](https://github.com/iangeldm/signalframe/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/iangeldm/signalframe/actions/workflows/ci.yml)
+[![Version](https://img.shields.io/github/v/release/iangeldm/signalframe?label=version&color=10B981)](https://github.com/iangeldm/signalframe/releases/latest)
+[![Rust](https://img.shields.io/badge/Rust-000000?logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![Platform](https://img.shields.io/badge/platform-Windows-64748B)](#downloads)
+[![License](https://img.shields.io/badge/license-GPL--3.0-000000)](LICENSE)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-iangeldm-FFDD00?logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/iangeldm)
+
+[**Download**](#downloads) &nbsp;•&nbsp;
+[**Guide**](docs/GUIDE.md) &nbsp;•&nbsp;
+[**Performance**](#performance) &nbsp;•&nbsp;
+[**Changelog**](CHANGELOG.md) &nbsp;•&nbsp;
+[**Contributing**](CONTRIBUTING.md) &nbsp;•&nbsp;
+[**Support**](#support-the-project)
+
+<img src="docs/screenshot.png" width="880" alt="SignalFrame with a horizontal and a vertical canvas, ready to stream to YouTube, Twitch, Kick and TikTok">
+
+</div>
+
+---
+
+## What it is
+
+A native alternative to OBS for Windows, written in Rust: it streams to several
+platforms at once and records, with a horizontal and a vertical canvas.
 
 > **SignalFrame is a fork of [Midulive](https://github.com/midudev/midulive), created by [Miguel Ángel Durán (midudev)](https://github.com/midudev).** Midulive is the original app and the base of this one: thank you for making it free software. SignalFrame continues as an independent project for Windows. It is not Midulive, nor official or endorsed by its author. [Full credits](#credits).
 
-<p align="center">
-  <img src="docs/screenshot.png" alt="SignalFrame with a horizontal and a vertical canvas, ready to stream to YouTube, Twitch, Kick and TikTok">
-</p>
+## Downloads
+
+[![Download the latest version](https://img.shields.io/badge/Download-latest_version-10B981?style=for-the-badge)](https://github.com/iangeldm/signalframe/releases/latest)
+
+| System | File |
+| ------ | ---- |
+| Windows 10 (2004) and 11, 64-bit | [`SignalFrame-0.8.1-windows-x64.zip`](https://github.com/iangeldm/signalframe/releases/download/v0.8.1/SignalFrame-0.8.1-windows-x64.zip) · [SHA-256](https://github.com/iangeldm/signalframe/releases/download/v0.8.1/SignalFrame-0.8.1-windows-x64.zip.sha256) |
+
+The link is for `v0.8.1`. [All the versions](https://github.com/iangeldm/signalframe/releases). The build isn't signed
+yet: if SmartScreen warns, click **More info → Run anyway**.
 
 ## Features
 
@@ -48,9 +61,11 @@
 - **Tells you when there's a new version**: an **Update** button shows up in the title bar and opens the download page, and the next time you open the app it shows what changed.
 - In **English and Spanish**.
 
-## Light by design
+## Performance
 
-SignalFrame vs OBS Studio 33 on Windows, with the same scene (1080p screen, 4K camera at 1080p30, microphone and an animated web overlay):
+### Compared with OBS Studio
+
+SignalFrame and OBS Studio 33 on Windows, with the same scene (1080p screen, 4K camera at 1080p30, microphone and an animated web overlay):
 
 |                    | SignalFrame     | OBS Studio 33 | SignalFrame uses |
 | ------------------ | ------------ | ------------- | ------------- |
@@ -61,17 +76,22 @@ SignalFrame vs OBS Studio 33 on Windows, with the same scene (1080p screen, 4K c
 
 <sub>Measured with a version before 0.7.0, on Windows 11 (Ryzen 7 7435HS, RTX 4050 Laptop). H.264 1080p30 at 10 Mbps CBR with NVENC, recording to a file; average of 60 s after 15 s of warm-up, every process of each app included (WebView2 for SignalFrame, CEF for OBS). SignalFrame ran without its window (`--selftest`) and OBS minimized to the tray. About half of SignalFrame's CPU is the WebView2 overlay; without it, SignalFrame uses ~17 %.</sub>
 
-Video stays on the GPU: capture (Windows.Graphics.Capture), compositing (Direct3D 11) and hardware encoding (Media Foundation: NVIDIA NVENC, Intel Quick Sync, AMD AMF) share the same GPU textures. When nothing on screen changes, nothing is redrawn. No Electron, no bundled Chromium, no ffmpeg.
+## Stack
 
-## Install
+[Rust](https://www.rust-lang.org/) with [GPUI](https://www.gpui.rs) for the
+interface. Video stays on the GPU: capture (Windows.Graphics.Capture), compositing (Direct3D 11) and hardware encoding (Media Foundation: NVIDIA NVENC, Intel Quick Sync, AMD AMF) share the same GPU textures. When nothing on screen changes, nothing is redrawn. No Electron, no bundled Chromium, no ffmpeg.
 
-1. Download the latest `SignalFrame-…-windows-x64.zip` from [Releases](https://github.com/iangeldm/signalframe/releases/latest).
+## Getting started
+
+### Use the app
+
+1. [Download the zip](#downloads).
 2. Unzip it anywhere and open **SignalFrame.exe**.
 3. Add your stream keys in **Settings → Stream** (`Ctrl+,`) and hold **Start Streaming**.
 
 Requires Windows 10 (version 2004) or Windows 11, 64-bit, and a Direct3D 11 GPU. Browser sources use the Microsoft Edge WebView2 Runtime (included in Windows 11).
 
-## Build from source
+### Build from source
 
 ```sh
 git clone https://github.com/iangeldm/signalframe && cd signalframe
@@ -90,6 +110,15 @@ Signing in to Twitch or YouTube needs your own app credentials in `.env.local`: 
 | [Design system](DESIGN.md) | Colors, components and layout (in Spanish) |
 | [Roadmap](docs/ROADMAP.md) and [specs](docs/ROADMAP-SPECS.md) | What is done and what is next (in Spanish) |
 | [Security](SECURITY.md) | Reporting a vulnerability |
+| [Contributing](CONTRIBUTING.md) | How to contribute: bugs, branches, commits and PRs |
+| [Changelog](CHANGELOG.md) | History of changes |
+
+## Support the project
+
+If SignalFrame helps you in your streams, you can buy me a coffee or give the repo
+a star ⭐.
+
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support%20SignalFrame-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/iangeldm)
 
 ## Credits
 
@@ -112,3 +141,22 @@ Free software under the [GNU GPL v3](LICENSE), with the [additional terms](NOTIC
 - **Name and icon**: SignalFrame does not use the Midulive name or icon. See [TRADEMARKS.md](TRADEMARKS.md).
 
 Platform logos are trademarks of their owners.
+
+## Author
+
+**Angel De La Torre**
+
+- GitHub: [@iangeldm](https://github.com/iangeldm)
+- LinkedIn: [@iangeldm](https://www.linkedin.com/in/iangeldm)
+- X: [@iangeldm](https://x.com/iangeldm)
+- Website: [angeldm.dev](https://angeldm.dev)
+
+---
+
+<div align="center">
+
+If anything in this repo helped you, leave a star ⭐
+
+A project by [Angel DM](https://angeldm.dev)
+
+</div>
