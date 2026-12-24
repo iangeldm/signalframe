@@ -105,6 +105,8 @@ Signing in to Twitch or YouTube needs your own app credentials in `.env.local`: 
 | Document | What it covers |
 | --- | --- |
 | [Guide](docs/GUIDE.md) | Using the app: destinations, chat, audio, scenes, recording |
+| [Manual](website/src/content/docs/docs/index.md) | The same and more, page by page: the source of `/docs` on the website |
+| [Update notes](website/src/content/blog/en) | What changed in each version, explained |
 | [Development](docs/DEVELOPMENT.md) | Building, testing, architecture and credentials |
 | [Versioning and releases](docs/VERSIONING.md) | Version numbers and how a release is published |
 | [Design system](DESIGN.md) | Colors, components and layout (in Spanish) |

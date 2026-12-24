@@ -70,3 +70,8 @@ Defined once, in `src/styles/global.css`.
   and one block per feature.
 - **Credits**: the only white block of the page, so Midulive isn't missed.
 - **Verlun signature**: 136 × 48, on the left of the footer, under the logo.
+- **GitHub stars** (`GitHubStars.astro`): the icon and the number, also in the manual.
+- **Update notes** (`features/blog`): the version number is the picture, in Geist Pixel.
+  A list with dividers, without cards.
+- **Manual**: Starlight with this same palette (`src/styles/starlight.css`). Asides are
+  gray, and only the ones that warn use red.

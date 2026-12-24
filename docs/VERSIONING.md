@@ -50,3 +50,5 @@ History:
 If the workflow fails, nothing is published. For a problem outside the code, such as a missing secret, rerun the failed job from GitHub. For one in the code, commit the fix and run `release.ps1` again with the same number: when the version is already in `Cargo.toml`, it makes an empty `chore(release)` commit instead of a bump.
 
 The notes list every `feat`, `fix` and `perf` commit since the previous tag. Read them once published and trim them if needed: the app shows the first ones after updating.
+
+Then update the website: the download and a new update note. The steps are in its [README](../website/README.md#after-each-version).
