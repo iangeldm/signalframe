@@ -6,7 +6,9 @@ Landing page, manual and update notes of [SignalFrame](../README.md), built with
 [Three.js](https://threejs.org/). SignalFrame is a fork of
 [Midulive](https://midu.live/) by [midudev](https://github.com/midudev).
 
-<img src="docs/img/preview.png" width="880" alt="The landing page: a horizontal and a vertical canvas made of 3D pixels, next to the headline One signal, every screen">
+Live at **[signal-frame-live.vercel.app](https://signal-frame-live.vercel.app)**.
+
+[<img src="docs/img/preview.webp" width="880" alt="The SignalFrame website: the headline One signal, every screen next to the logo made of red and white 3D pixels">](https://signal-frame-live.vercel.app)
 
 ## Getting started
 

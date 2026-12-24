@@ -35,7 +35,7 @@ Spec retroactivo, escrito después de implementar. Un criterio marcado se compro
 
 - [x] `pnpm check`, `pnpm eslint`, `pnpm prettier:check` y `pnpm build` terminan sin errores.
 - [x] Sin dominio configurado, la web se marca como `noindex`.
-- [ ] Desplegada en Vercel con su dominio.
+- [x] Desplegada en Vercel con su dominio.
 
 ## Decisiones
 

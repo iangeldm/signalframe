@@ -9,9 +9,9 @@ The notable changes of each version. The format follows
 
 ### Added
 
-- `website/`: new landing page, with a 3D hero, the comparison with OBS and
-  Streamlabs, downloads and the credits to Midulive. In English and in
-  Spanish (`/es`), chosen from the browser.
+- `website/`: new website, live at <https://signal-frame-live.vercel.app>. Landing
+  page with a 3D hero, the comparison with OBS and Streamlabs, downloads and the
+  credits to Midulive. In English and in Spanish (`/es`), chosen from the browser.
 - Manual at `/docs`, with 30 pages in each language and a search box.
 - Blog at `/blog`, with an update note for each version since `0.5.0`.
 - "Developed by Verlun" signature in the README and the website.

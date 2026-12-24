@@ -14,13 +14,14 @@
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-iangeldm-FFDD00?logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/iangeldm)
 
 [**Download**](#downloads) &nbsp;•&nbsp;
+[**Website**](https://signal-frame-live.vercel.app) &nbsp;•&nbsp;
 [**Guide**](docs/GUIDE.md) &nbsp;•&nbsp;
 [**Performance**](#performance) &nbsp;•&nbsp;
 [**Changelog**](CHANGELOG.md) &nbsp;•&nbsp;
 [**Contributing**](CONTRIBUTING.md) &nbsp;•&nbsp;
 [**Support**](#support-the-project)
 
-<img src="docs/screenshot.png" width="880" alt="SignalFrame with a horizontal and a vertical canvas, ready to stream to YouTube, Twitch, Kick and TikTok">
+[<img src="website/docs/img/preview.webp" width="880" alt="The SignalFrame website: the headline One signal, every screen next to the logo made of red and white 3D pixels">](https://signal-frame-live.vercel.app)
 
 </div>
 
@@ -30,6 +31,8 @@
 
 A native alternative to OBS for Windows, written in Rust: it streams to several
 platforms at once and records, with a horizontal and a vertical canvas.
+
+<img src="docs/screenshot.png" width="880" alt="SignalFrame with a horizontal and a vertical canvas, ready to stream to YouTube, Twitch, Kick and TikTok">
 
 > **SignalFrame is a fork of [Midulive](https://github.com/midudev/midulive), created by [Miguel Ángel Durán (midudev)](https://github.com/midudev).** Midulive is the original app and the base of this one: thank you for making it free software. SignalFrame continues as an independent project for Windows. It is not Midulive, nor official or endorsed by its author. [Full credits](#credits).
 
@@ -105,8 +108,8 @@ Signing in to Twitch or YouTube needs your own app credentials in `.env.local`: 
 | Document | What it covers |
 | --- | --- |
 | [Guide](docs/GUIDE.md) | Using the app: destinations, chat, audio, scenes, recording |
-| [Manual](website/src/content/docs/docs/index.md) | The same and more, page by page: the source of `/docs` on the website |
-| [Update notes](website/src/content/blog/en) | What changed in each version, explained |
+| [Manual](https://signal-frame-live.vercel.app/docs) | The same and more, page by page |
+| [Update notes](https://signal-frame-live.vercel.app/blog) | What changed in each version, explained |
 | [Development](docs/DEVELOPMENT.md) | Building, testing, architecture and credentials |
 | [Versioning and releases](docs/VERSIONING.md) | Version numbers and how a release is published |
 | [Design system](DESIGN.md) | Colors, components and layout (in Spanish) |
