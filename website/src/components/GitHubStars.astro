@@ -1,0 +1,132 @@
+---
+import { SITE } from "@/config/site"
+import { formatStars, getBuildStars } from "@/libs/github"
+import { getLocale, translator } from "@/libs/i18n"
+
+const tr = translator(getLocale(Astro.url.pathname))
+const stars = await getBuildStars()
+---
+
+<a
+  href={SITE.social.github}
+  class="github-stars"
+  aria-label={tr("SignalFrame on GitHub", "SignalFrame en GitHub")}
+  data-github
+>
+  <svg
+    viewBox="0 0 24 24"
+    width="20"
+    height="20"
+    fill="currentColor"
+    aria-hidden="true"
+  >
+    <path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"></path>
+  </svg>
+  <span
+    class="github-stars-count"
+    data-stars
+    hidden={stars === null}
+  >
+    <svg
+      viewBox="0 0 24 24"
+      width="13"
+      height="13"
+      fill="currentColor"
+      aria-hidden="true"
+    >
+      <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"></path>
+    </svg>
+    <span data-stars-number>{stars === null ? "" : formatStars(stars)}</span>
+  </span>
+</a>
+
+<style>
+  .github-stars {
+    display: inline-flex;
+    min-height: 40px;
+    align-items: center;
+    gap: 8px;
+    border-radius: 6px;
+    padding-inline: 10px;
+    color: #f5f5f5;
+    font-size: 0.875rem;
+    text-decoration: none;
+    transition: background-color 150ms;
+  }
+
+  .github-stars:hover {
+    background-color: #1f1f1f;
+  }
+
+  .github-stars-count {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .github-stars-count[hidden] {
+    display: none;
+  }
+</style>
+
+<script>
+  import { $, $$ } from "@/libs/dom"
+  import { fetchStars, formatStars } from "@/libs/github"
+  import { getLocale, translator } from "@/libs/i18n"
+
+  // GitHub allows 60 requests an hour without an account, so the number is
+  // kept for the session and only asked again after ten minutes.
+  const KEY = "signalframe_stars"
+  const MAX_AGE = 10 * 60 * 1000
+  const tr = translator(getLocale(location.pathname))
+
+  function readCache(): number | null {
+    try {
+      const { stars, time } = JSON.parse(sessionStorage.getItem(KEY) ?? "{}")
+      return Date.now() - time < MAX_AGE ? stars : null
+    } catch {
+      return null
+    }
+  }
+
+  function writeCache(stars: number) {
+    try {
+      const time = Date.now()
+      sessionStorage.setItem(KEY, JSON.stringify({ stars, time }))
+    } catch {
+      // Without storage the number is asked for on every page.
+    }
+  }
+
+  function describe(link: HTMLElement, text: string) {
+    link.setAttribute(
+      "aria-label",
+      tr(
+        `SignalFrame on GitHub, stars: ${text}`,
+        `SignalFrame en GitHub, estrellas: ${text}`
+      )
+    )
+  }
+
+  const links = $$("[data-github]")
+  links.forEach((link) => {
+    const text = $("[data-stars-number]", link).textContent
+    if (text) describe(link, text)
+  })
+
+  let stars = readCache()
+  if (stars === null) {
+    stars = await fetchStars()
+    if (stars !== null) writeCache(stars)
+  }
+  if (stars !== null) {
+    const text = formatStars(stars)
+    links.forEach((link) => {
+      $("[data-stars-number]", link).textContent = text
+      $("[data-stars]", link).hidden = false
+      describe(link, text)
+    })
+  }
+</script>

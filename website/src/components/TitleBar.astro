@@ -1,16 +1,25 @@
 ---
 import { Menu } from "@lucide/astro"
+import GitHubStars from "@/components/GitHubStars.astro"
 import { SITE } from "@/config/site"
-import { getLocale, translator } from "@/libs/i18n"
+import { getLocale, localeHome, localizePath, translator } from "@/libs/i18n"
 
 const locale = getLocale(Astro.url.pathname)
 const tr = translator(locale)
 
 const { cta } = SITE.navigation
-const main = SITE.navigation.main.map((link) => ({
-  href: link.href,
+const path = localizePath(Astro.url.pathname, "en")
+const onHome = path === "/"
+
+// Outside the landing page, its sections are links back to it.
+const home = onHome ? "" : localeHome(locale)
+const sections = SITE.navigation.main.map((link) => ({
+  href: home + link.href,
   name: tr(link.name, link.nameEs)
 }))
+
+const linkClass =
+  "hover:bg-fill hover:text-text aria-[current]:bg-control aria-[current]:text-on-control rounded-sm px-3 py-2 transition-colors duration-150 aria-[current]:font-semibold"
 ---
 
 <a
@@ -23,7 +32,7 @@ const main = SITE.navigation.main.map((link) => ({
 <header class="border-border bg-surface fixed inset-x-0 top-0 z-50 border-b">
   <div class="page flex h-14 items-center gap-6">
     <a
-      href="#content"
+      href={home || "#content"}
       class="flex min-h-11 items-center gap-2.5"
     >
       <img
@@ -32,61 +41,60 @@ const main = SITE.navigation.main.map((link) => ({
         width="28"
         height="28"
       />
-      <span class="font-pixel text-lg leading-none">{SITE.name}</span>
+      <span class="font-pixel text-lg leading-none max-[430px]:sr-only">
+        {SITE.name}
+      </span>
     </a>
 
     <nav
       aria-label={tr("Main", "Principal")}
-      class="text-muted ml-auto hidden items-center gap-1 text-sm md:flex"
+      class="text-muted ml-auto hidden items-center gap-1 text-sm lg:flex"
     >
-      {main.map((link) => (
+      {sections.map((link) => (
         <a
           href={link.href}
-          data-section-link
-          class="hover:bg-fill hover:text-text aria-[current]:bg-control aria-[current]:text-on-control rounded-sm px-3 py-2 transition-colors duration-150 aria-[current]:font-semibold"
+          data-section-link={onHome ? "" : undefined}
+          class={linkClass}
         >
           {link.name}
         </a>
       ))}
-      <a
-        href={SITE.social.github}
-        class="hover:bg-fill hover:text-text rounded-sm px-3 py-2 transition-colors duration-150"
-      >
-        GitHub
-      </a>
     </nav>
 
-    <a
-      href={cta.href}
-      class="btn btn-brand ml-auto min-h-10! px-4! text-sm md:ml-0"
-    >
-      {tr(cta.label, cta.labelEs)}
-    </a>
+    <div class="ml-auto flex items-center gap-1 sm:gap-3 lg:ml-0">
+      <GitHubStars />
+      <a
+        href={home + cta.href}
+        class="btn btn-brand min-h-10! px-4! text-sm"
+      >
+        {tr(cta.label, cta.labelEs)}
+      </a>
 
-    <details
-      class="relative md:hidden"
-      data-menu
-    >
-      <summary
-        aria-label={tr("Menu", "Menú")}
-        class="hover:bg-fill grid size-11 cursor-pointer list-none place-items-center rounded-sm [&::-webkit-details-marker]:hidden"
+      <details
+        class="relative lg:hidden"
+        data-menu
       >
-        <Menu size={20} />
-      </summary>
-      <nav
-        aria-label={tr("Main, mobile", "Principal, móvil")}
-        class="border-border bg-surface absolute top-[51px] right-0 grid w-56 rounded-lg border p-1.5"
-      >
-        {[...main, { name: "GitHub", href: SITE.social.github }].map((link) => (
-          <a
-            href={link.href}
-            class="hover:bg-fill rounded-sm px-3 py-3"
-          >
-            {link.name}
-          </a>
-        ))}
-      </nav>
-    </details>
+        <summary
+          aria-label={tr("Menu", "Menú")}
+          class="hover:bg-fill grid size-11 cursor-pointer list-none place-items-center rounded-sm [&::-webkit-details-marker]:hidden"
+        >
+          <Menu size={20} />
+        </summary>
+        <nav
+          aria-label={tr("Main, mobile", "Principal, móvil")}
+          class="border-border bg-surface absolute top-[51px] right-0 grid w-56 rounded-lg border p-1.5"
+        >
+          {sections.map((link) => (
+            <a
+              href={link.href}
+              class="hover:bg-fill rounded-sm px-3 py-3"
+            >
+              {link.name}
+            </a>
+          ))}
+        </nav>
+      </details>
+    </div>
   </div>
 </header>
 
