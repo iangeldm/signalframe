@@ -1,0 +1,88 @@
+/* Starlight with the palette of global.css. Unlayered, so it always wins. */
+
+@font-face {
+  font-family: "Geist";
+  src: url("../assets/fonts/Geist-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Geist Pixel";
+  src: url("../assets/fonts/GeistPixel-Square.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+:root {
+  --font-pixel: "Geist Pixel", "Geist", "Segoe UI", sans-serif;
+  --sl-font: "Geist", "Segoe UI";
+
+  --sl-color-white: #f5f5f5;
+  --sl-color-gray-1: #f5f5f5;
+  --sl-color-gray-2: #d4d4d4;
+  --sl-color-gray-3: #a3a3a3;
+  --sl-color-gray-4: #6b6b6b;
+  --sl-color-gray-5: #242424;
+  --sl-color-gray-6: #0c0c0c;
+  --sl-color-black: #000000;
+
+  --sl-color-accent-low: #1f1f1f;
+  --sl-color-accent: #f5f5f5;
+  --sl-color-accent-high: #f5f5f5;
+  --sl-color-text-invert: #0a0a0a;
+  --sl-color-bg-sidebar: #000000;
+  --sl-color-hairline: #242424;
+
+  /* The palette has no blues, purples or yellows: asides are gray, and red
+     is kept for the ones that warn. */
+  --sl-color-blue-low: #0c0c0c;
+  --sl-color-blue: #6b6b6b;
+  --sl-color-blue-high: #f5f5f5;
+  --sl-color-purple-low: #0c0c0c;
+  --sl-color-purple: #6b6b6b;
+  --sl-color-purple-high: #f5f5f5;
+  --sl-color-orange-low: #0c0c0c;
+  --sl-color-orange: #ff9ba1;
+  --sl-color-orange-high: #ff9ba1;
+  --sl-color-red-low: #0c0c0c;
+  --sl-color-red: #e50b16;
+  --sl-color-red-high: #ff9ba1;
+}
+
+::selection {
+  background-color: #f5f5f5;
+  color: #0a0a0a;
+}
+
+h1#_top {
+  font-family: var(--font-pixel);
+  font-weight: 400;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+}
+
+.starlight-aside {
+  border: 1px solid #242424;
+  border-radius: 6px;
+}
+
+.sl-markdown-content :is(td, th) {
+  vertical-align: top;
+}
+
+.sl-markdown-content kbd {
+  border: 1px solid #242424;
+  border-radius: 4px;
+  background-color: #1f1f1f;
+  padding: 0.1em 0.45em;
+  font-family: inherit;
+  font-size: 0.875em;
+  white-space: nowrap;
+}
+
+.sidebar-content a,
+site-search button,
+.pagination-links a {
+  border-radius: 6px;
+}

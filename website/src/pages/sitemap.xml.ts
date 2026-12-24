@@ -1,4 +1,5 @@
 import type { APIRoute } from "astro"
+import { getCollection } from "astro:content"
 import { SITE } from "@/config/site"
 import { getHref, getPosts } from "@/features/blog/posts"
 import { LOCALES, localizePath } from "@/libs/i18n"
@@ -6,11 +7,13 @@ import { LOCALES, localizePath } from "@/libs/i18n"
 /** Every page exists in both languages: only the English paths are listed. */
 async function getPaths() {
   const posts = await getPosts("en")
+  const docs = await getCollection("docs", ({ id }) => !id.startsWith("es/"))
 
   return [
     { path: "/", priority: "1.0" },
     { path: "/blog", priority: "0.7" },
-    ...posts.map((post) => ({ path: getHref(post, "en"), priority: "0.5" }))
+    ...posts.map((post) => ({ path: getHref(post, "en"), priority: "0.5" })),
+    ...docs.map(({ id }) => ({ path: `/${id}`, priority: "0.6" }))
   ]
 }
 

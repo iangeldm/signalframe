@@ -1,0 +1,50 @@
+---
+import Default from "@astrojs/starlight/components/Footer.astro"
+import VerlunSignature from "@/components/VerlunSignature.astro"
+import { getLocale, localeHome, localizePath, translator } from "@/libs/i18n"
+
+const locale = getLocale(Astro.url.pathname)
+const tr = translator(locale)
+---
+
+<Default />
+<div class="closing">
+  <VerlunSignature />
+  <p>
+    <a href={localeHome(locale)}>{tr("Home", "Inicio")}</a>
+    <a href={localizePath("/blog", locale)}>{tr("What's new", "Novedades")}</a>
+    <a href={`${localeHome(locale)}#download`}>{tr("Download", "Descargar")}</a>
+  </p>
+</div>
+
+<style>
+  .closing {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin-top: 48px;
+    border-top: 1px solid var(--sl-color-hairline);
+    padding-block: 24px;
+  }
+
+  p {
+    display: flex;
+    gap: 20px;
+    margin: 0;
+    font-size: 0.875rem;
+  }
+
+  .closing > :global(a) {
+    color: var(--sl-color-white);
+  }
+
+  p a {
+    color: var(--sl-color-gray-3);
+  }
+
+  p a:hover {
+    color: var(--sl-color-white);
+  }
+</style>

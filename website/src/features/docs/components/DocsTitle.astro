@@ -1,0 +1,89 @@
+---
+import { getLocale, localeHome, localizePath, translator } from "@/libs/i18n"
+
+const locale = getLocale(Astro.url.pathname)
+const tr = translator(locale)
+
+const links = [
+  { name: tr("Home", "Inicio"), href: localeHome(locale) },
+  { name: "Docs", href: localizePath("/docs", locale), current: true },
+  { name: "Blog", href: localizePath("/blog", locale) }
+]
+---
+
+<div class="brand">
+  <a
+    href={localeHome(locale)}
+    class="name"
+  >
+    <img
+      src="/icon.svg"
+      alt=""
+      width="28"
+      height="28"
+    />
+    <span translate="no">SignalFrame</span>
+  </a>
+  <nav aria-label={tr("Site", "Sitio")}>
+    {links.map((link) => (
+      <a
+        href={link.href}
+        aria-current={link.current ? "true" : undefined}
+      >
+        {link.name}
+      </a>
+    ))}
+  </nav>
+</div>
+
+<style>
+  .brand,
+  .name,
+  nav {
+    display: flex;
+    align-items: center;
+  }
+
+  .brand {
+    gap: 16px;
+  }
+
+  a {
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
+  .name {
+    gap: 10px;
+    color: var(--sl-color-white);
+    font-family: var(--font-pixel);
+    font-size: 1.125rem;
+  }
+
+  nav {
+    gap: 2px;
+    font-size: 0.875rem;
+  }
+
+  nav a {
+    border-radius: 6px;
+    padding: 5px 9px;
+    color: var(--sl-color-gray-3);
+  }
+
+  nav a:hover {
+    background-color: var(--sl-color-gray-5);
+    color: var(--sl-color-white);
+  }
+
+  nav a[aria-current] {
+    color: var(--sl-color-white);
+    font-weight: 600;
+  }
+
+  @media (max-width: 49.99rem) {
+    nav {
+      display: none;
+    }
+  }
+</style>

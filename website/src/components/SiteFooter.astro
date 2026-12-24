@@ -24,7 +24,10 @@ const COLUMNS = [
     title: tr("Product", "Producto"),
     links: [
       { name: tr("Download", "Descargar"), href: `${home}#download` },
-      { name: tr("Guide", "Guía"), href: `${repo}/blob/main/docs/GUIDE.md` },
+      {
+        name: tr("Documentation", "Documentación"),
+        href: localizePath("/docs", locale)
+      },
       {
         name: tr("What's new", "Novedades"),
         href: localizePath("/blog", locale)

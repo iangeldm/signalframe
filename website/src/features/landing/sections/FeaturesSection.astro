@@ -1,8 +1,7 @@
 ---
 import { Search } from "@lucide/astro"
 import TextLink from "@/components/TextLink.astro"
-import { SITE } from "@/config/site"
-import { getLocale, translator } from "@/libs/i18n"
+import { getLocale, localizePath, translator } from "@/libs/i18n"
 import { getFeatures } from "../data/features"
 
 const locale = getLocale(Astro.url.pathname)
@@ -23,7 +22,7 @@ const groups = getFeatures(tr)
       "Elige una sección o escribe lo que necesitas. La app está en español y en inglés, y la"
     )}{" "}
     <TextLink
-      href={`${SITE.social.github}/blob/main/docs/GUIDE.md`}
+      href={localizePath("/docs", locale)}
       text={tr("guide", "guía")}
     />{" "}
     {tr("explains every one of these.", "explica cada una de estas funciones.")}

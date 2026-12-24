@@ -107,6 +107,7 @@ export const SITE = {
       { name: "Credits", nameEs: "Créditos", href: "#credits" }
     ],
     pages: [
+      { name: "Docs", href: "/docs" },
       { name: "Blog", href: "/blog" }
     ],
     cta: { label: "Download", labelEs: "Descargar", href: "#download" }

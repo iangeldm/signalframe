@@ -4,6 +4,7 @@
 
 Mira los .md del repositorio (menos vendor/ y las skills de website/.claude/): archivos, imágenes y secciones
 (#ancla). No visita páginas web.
+En el contenido de la web (website/src/content/) también sigue los enlaces /docs/… y /blog/….
 """
 
 import re
@@ -13,6 +14,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parent.parent
+CONTENT = ROOT / "website" / "src" / "content"
 LINK = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)\)|(?:href|src)=\"([^\"]+)\"")
 FENCE = re.compile(r"^ *```.*?^ *```", re.M | re.S)
 
@@ -36,6 +38,18 @@ def anchors(path: Path) -> set[str]:
     return found
 
 
+def locate(doc: Path, target: str) -> Path:
+    """El archivo al que lleva un enlace. En el contenido de la web, /docs/x y /es/docs/x son páginas."""
+    page = re.fullmatch(r"/(es/)?(docs|blog)(?:/(.+))?", target)
+    if not (page and CONTENT in doc.parents):
+        return (doc.parent / target).resolve() if target else doc
+    lang, kind, slug = page[1] or "", page[2], page[3]
+    if kind == "blog":
+        folder = CONTENT / "blog" / (lang.strip("/") or "en")
+        return folder / f"{slug}.md" if slug else folder
+    return CONTENT / "docs" / lang / "docs" / f"{slug or 'index'}.md"
+
+
 def main() -> int:
     files = subprocess.run(
         ["git", "ls-files", "-z", "*.md"], cwd=ROOT, capture_output=True, check=True, text=True, encoding="utf-8"
@@ -51,7 +65,7 @@ def main() -> int:
                 continue
             checked += 1
             target, _, anchor = unquote(link).partition("#")
-            path = (doc.parent / target).resolve() if target else doc
+            path = locate(doc, target)
             if not path.exists():
                 problem = "no existe"
             elif anchor and path.suffix == ".md" and anchor not in anchors(path):

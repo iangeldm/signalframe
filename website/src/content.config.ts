@@ -1,6 +1,10 @@
 import { glob } from "astro/loaders"
 import { z } from "astro/zod"
+import { docsLoader } from "@astrojs/starlight/loaders"
+import { docsSchema } from "@astrojs/starlight/schema"
 import { defineCollection } from "astro:content"
+
+const docs = defineCollection({ loader: docsLoader(), schema: docsSchema() })
 
 /** One post per version of the app, in blog/en and blog/es. */
 const blog = defineCollection({
@@ -17,4 +21,4 @@ const blog = defineCollection({
   })
 })
 
-export const collections = { blog }
+export const collections = { docs, blog }

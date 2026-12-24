@@ -1,5 +1,7 @@
 import { defineConfig } from "astro/config"
+import starlight from "@astrojs/starlight"
 import tailwindcss from "@tailwindcss/vite"
+import { starlightConfig } from "./src/config/starlight"
 
 // SITE_URL wins; on Vercel the production domain is used. Without either the
 // site falls back to localhost and is marked as noindex.
@@ -13,6 +15,7 @@ export default defineConfig({
   output: "static",
   trailingSlash: "never",
   compressHTML: true,
+  integrations: [starlight(starlightConfig(site))],
   vite: {
     plugins: [tailwindcss()]
   }
