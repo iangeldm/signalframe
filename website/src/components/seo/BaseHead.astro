@@ -1,5 +1,6 @@
 ---
-import { SITE } from "@/config/site"
+import { SEO_TEXT, SITE } from "@/config/site"
+import { getLocale, localeHome } from "@/libs/i18n"
 
 interface Props {
   title?: string
@@ -11,20 +12,23 @@ interface Props {
   noindex?: boolean
 }
 
+const locale = getLocale(Astro.url.pathname)
+const text = SEO_TEXT[locale]
+
 const {
   title,
-  description = SITE.seo.description,
+  description = text.description,
   image = SITE.seo.image,
-  canonical = new URL(Astro.url.pathname, SITE.seo.url).href,
+  canonical = new URL(localeHome(locale), SITE.seo.url).href,
   keywords = SITE.seo.keywords,
   ogType = SITE.seo.ogType,
   noindex = SITE.seo.noindex
 } = Astro.props
 
-const pageTitle = title ? `${title} — ${SITE.info.name}` : SITE.seo.title
+const pageTitle = title ? `${title} — ${SITE.info.name}` : text.title
 
 const ogImage = new URL(image, SITE.seo.url).href
-const ogLocale = SITE.seo.locale.replace("-", "_")
+const ogLocale = text.ogLocale
 const robots = noindex ? "noindex, nofollow" : "index, follow"
 const googlebot = noindex
   ? robots
@@ -46,17 +50,17 @@ const googlebot = noindex
   rel="canonical"
   href={canonical}
 />
-{SITE.seo.locales.map((locale) => (
+{SITE.seo.locales.map((alternate) => (
   <link
     rel="alternate"
-    hreflang={locale.hreflang}
-    href={canonical}
+    hreflang={alternate.hreflang}
+    href={new URL(alternate.path, SITE.seo.url).href}
   />
 ))}
 <link
   rel="alternate"
   hreflang="x-default"
-  href={canonical}
+  href={new URL("/", SITE.seo.url).href}
 />
 
 <meta
@@ -91,6 +95,10 @@ const googlebot = noindex
 <meta
   property="og:locale"
   content={ogLocale}
+/>
+<meta
+  property="og:locale:alternate"
+  content={SEO_TEXT[locale === "es" ? "en" : "es"].ogLocale}
 />
 <meta
   property="og:image"

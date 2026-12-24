@@ -1,7 +1,10 @@
 import type { APIRoute } from "astro"
 import { SITE } from "@/config/site"
 
-const ROUTES = [{ path: "/", changeFrequency: "monthly", priority: "1.0" }]
+const ROUTES = [
+  { path: "/", changeFrequency: "monthly", priority: "1.0" },
+  { path: "/es", changeFrequency: "monthly", priority: "0.9" }
+]
 
 export const GET: APIRoute = () => {
   const lastModified = new Date().toISOString()

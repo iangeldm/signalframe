@@ -9,7 +9,10 @@ The notable changes of each version. The format follows
 
 ### Added
 
-- `website/`: Astro project for the new landing page.
+- `website/`: new landing page, with a 3D hero, the comparison with OBS and
+  Streamlabs, downloads and the credits to Midulive. In English and in
+  Spanish (`/es`), chosen from the browser.
+- "Developed by Verlun" signature in the README and the website.
 
 ### Removed
 

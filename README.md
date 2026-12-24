@@ -159,4 +159,11 @@ If anything in this repo helped you, leave a star ⭐
 
 A project by [Angel DM](https://angeldm.dev)
 
+<a href="https://verlun.com">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/img/verlun-signature-dark.svg">
+    <img src="docs/img/verlun-signature-light.svg" width="136" height="48" alt="Developed by Verlun">
+  </picture>
+</a>
+
 </div>

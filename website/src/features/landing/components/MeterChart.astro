@@ -1,0 +1,47 @@
+---
+import type { Measure } from "../data/performance"
+
+interface Props {
+  measure: Measure
+}
+
+const { name, verdict, bars } = Astro.props.measure
+const max = Math.max(...bars.map((bar) => bar.value))
+---
+
+<div data-meter>
+  <h3 class="text-lg font-semibold">{name}</h3>
+  <p class="text-muted text-sm">{verdict}</p>
+  <dl class="mt-4 grid gap-3">
+    {bars.map((bar, index) => (
+      <div>
+        <div class="flex justify-between gap-4 text-sm">
+          <dt class:list={[index > 0 && "text-muted"]}>{bar.app}</dt>
+          <dd class="font-semibold tabular-nums">{bar.label}</dd>
+        </div>
+        <div
+          class:list={["meter mt-1.5 h-4", index > 0 && "meter-other"]}
+          style={`width:${(bar.value / max) * 100}%`}
+          data-meter-bar
+          aria-hidden="true"
+        ></div>
+      </div>
+    ))}
+  </dl>
+</div>
+
+<style>
+  /* Pixel columns, 6px each with a 2px gap. */
+  .meter {
+    --ink: var(--color-control);
+    background: repeating-linear-gradient(
+      to right,
+      var(--ink) 0 6px,
+      transparent 6px 8px
+    );
+  }
+
+  .meter-other {
+    --ink: var(--color-switch-off);
+  }
+</style>

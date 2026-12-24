@@ -1,0 +1,158 @@
+---
+import { Search } from "@lucide/astro"
+import TextLink from "@/components/TextLink.astro"
+import { SITE } from "@/config/site"
+import { getLocale, translator } from "@/libs/i18n"
+import { getFeatures } from "../data/features"
+
+const locale = getLocale(Astro.url.pathname)
+const tr = translator(locale)
+const groups = getFeatures(tr)
+---
+
+<section
+  id="features"
+  class="page pt-28 md:pt-44"
+>
+  <h2 class="title max-w-[18ch]">
+    {tr("Look for it as you would in the app", "Búscalo igual que en la app")}
+  </h2>
+  <p class="lead mt-6">
+    {tr(
+      "Pick a section or type what you need. The app is in English and Spanish, and the",
+      "Elige una sección o escribe lo que necesitas. La app está en español y en inglés, y la"
+    )}{" "}
+    <TextLink
+      href={`${SITE.social.github}/blob/main/docs/GUIDE.md`}
+      text={tr("guide", "guía")}
+    />{" "}
+    {tr("explains every one of these.", "explica cada una de estas funciones.")}
+  </p>
+
+  <div
+    data-finder
+    class="border-border mt-12 overflow-hidden rounded-lg border md:grid md:grid-cols-[264px_1fr]"
+  >
+    <div
+      data-finder-controls
+      hidden
+      class="bg-surface border-border border-b p-3 md:border-r md:border-b-0 md:p-4"
+    >
+      <label class="border-border focus-within:border-control flex min-h-11 items-center gap-2.5 rounded-sm border px-3">
+        <Search
+          size={16}
+          class="text-muted shrink-0"
+        />
+        <span class="sr-only">{tr("Search features", "Buscar funciones")}</span>
+        <input
+          type="search"
+          placeholder={tr("Search features", "Buscar funciones")}
+          class="placeholder:text-muted w-full min-w-0 bg-transparent outline-none"
+        />
+      </label>
+      <div
+        role="group"
+        aria-label={tr("Sections", "Secciones")}
+        class="mt-3 flex flex-wrap gap-1 md:grid"
+      >
+        {groups.map((group) => (
+          <button
+            type="button"
+            data-group-button={group.id}
+            aria-pressed="false"
+            class="hover:bg-fill aria-pressed:bg-control aria-pressed:text-on-control min-h-11 rounded-sm px-3 text-left transition-colors duration-150 aria-pressed:font-semibold"
+          >
+            {group.name}
+          </button>
+        ))}
+      </div>
+    </div>
+
+    <div class="p-3 md:min-h-[540px] md:p-6">
+      <p
+        role="status"
+        data-found
+        class="text-muted px-4 text-sm empty:hidden"
+      ></p>
+      {groups.map((group) => (
+        <div
+          data-group={group.id}
+          class="mb-6 last:mb-0"
+        >
+          <h3 class="px-4 py-3 text-lg font-semibold">{group.name}</h3>
+          <ul class="grid gap-0.5">
+            {group.items.map(([name, text]) => (
+              <li
+                data-feature
+                class="bg-surface grid gap-1 rounded-sm px-4 py-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)] lg:gap-8"
+              >
+                <h4 class="font-medium">{name}</h4>
+                <p class="text-muted leading-relaxed">{text}</p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </div>
+  </div>
+</section>
+
+<script>
+  import { $, $$, on } from "@/libs/dom"
+  import { getLocale, translator } from "@/libs/i18n"
+
+  const tr = translator(getLocale(location.pathname))
+  // Search works with or without accents.
+  const plain = (text: string) =>
+    text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "")
+
+  const finder = $("[data-finder]")
+  const input = $<HTMLInputElement>("input", finder)
+  const found = $("[data-found]", finder)
+  const groups = $$("[data-group]", finder)
+  const buttons = $$("[data-group-button]", finder)
+  let current = groups[0].dataset.group
+
+  function update() {
+    const query = plain(input.value.trim())
+    let matches = 0
+
+    for (const group of groups) {
+      let visible = 0
+      for (const feature of $$("[data-feature]", group)) {
+        const match = !query || plain(feature.textContent ?? "").includes(query)
+        feature.hidden = !match
+        if (match) visible++
+      }
+      matches += visible
+      group.hidden = query ? visible === 0 : group.dataset.group !== current
+    }
+
+    for (const button of buttons) {
+      const active = !query && button.dataset.groupButton === current
+      button.setAttribute("aria-pressed", String(active))
+    }
+
+    found.textContent = !query
+      ? ""
+      : matches
+        ? matches === 1
+          ? tr("1 feature found", "1 función encontrada")
+          : tr(`${matches} features found`, `${matches} funciones encontradas`)
+        : tr(
+            `Nothing matches “${input.value.trim()}”. Try “chat”, “replay” or “camera”.`,
+            `Nada coincide con «${input.value.trim()}». Prueba «chat», «repetición» o «cámara».`
+          )
+  }
+
+  on(input, "input", update)
+  buttons.forEach((button) =>
+    on(button, "click", () => {
+      current = button.dataset.groupButton
+      input.value = ""
+      update()
+    })
+  )
+  $("[data-finder-controls]", finder).hidden = false
+  update()
+</script>

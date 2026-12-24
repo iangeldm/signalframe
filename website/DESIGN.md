@@ -39,7 +39,10 @@ Defined once, in `src/styles/global.css`.
 
 ## Typography
 
-- Headings and body: Segoe UI, the app's font, with the system font as fallback.
+- Titles, brand name and version names: Geist Pixel (Square), the pixels of the logo.
+- Everything else: Geist, with Segoe UI, the app's font, as fallback. Tabular
+  figures in measurements.
+- Both are self-hosted in `src/assets/fonts` (SIL Open Font License).
 
 ## Shapes
 
@@ -49,7 +52,21 @@ Defined once, in `src/styles/global.css`.
 
 - GSAP for interface motion and Three.js for 3D scenes. Both respect
   `prefers-reduced-motion`.
+- One big moment: the hero goes from standby to live. The button is held, as in the
+  app, and shows its own gesture once.
+- On scroll, only two: the screenshot pulls back and the meters fill in steps.
 
 ## Components
 
-<!-- Completed by /impeccable document once they exist. -->
+- **Signal wall** (`scripts/signal-wall.ts`): one cube per pixel, 128 × 72 and
+  40 × 72. Standby shows the logo; live, the app's demo scene in relief. It stops
+  off screen and falls back to `src/assets/hero.jpg` without WebGL.
+- **Title bar**: the section on screen is marked in white, like a selected row.
+- **Buttons**: red for the download, white for the rest, 48px high.
+- **Switch**: white when on, `switch-off` when off, always with a dark thumb.
+- **Meter** (`MeterChart.astro`): 6px columns with a 2px gap. White is SignalFrame
+  and `switch-off` the others; the value is always written.
+- **Finder** (`FeaturesSection.astro`): the app's Settings, with a sidebar, search
+  and one block per feature.
+- **Credits**: the only white block of the page, so Midulive isn't missed.
+- **Verlun signature**: 136 × 48, on the left of the footer, under the logo.

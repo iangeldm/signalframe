@@ -1,0 +1,66 @@
+---
+import { Image } from "astro:assets"
+import screenshot from "@/assets/screenshot.png"
+import { getLocale, translator } from "@/libs/i18n"
+
+const locale = getLocale(Astro.url.pathname)
+const tr = translator(locale)
+---
+
+<section class="overflow-hidden pt-28 md:pt-40">
+  <div class="page">
+    <div class="grid items-end gap-6 lg:grid-cols-2">
+      <h2 class="title">
+        {tr(
+          "Your whole stream in one window",
+          "Todo tu directo en una ventana"
+        )}
+      </h2>
+      <p class="lead lg:justify-self-end">
+        {tr(
+          "Both canvases on top. Scenes, sources, mixer, destinations and controls below, always in the same place.",
+          "Los dos lienzos arriba. Escenas, fuentes, mezclador, destinos y controles abajo, siempre en el mismo sitio."
+        )}
+      </p>
+    </div>
+    <div
+      data-zoom-frame
+      class="border-border mt-12 overflow-hidden rounded-lg border md:mt-16"
+    >
+      <Image
+        src={screenshot}
+        alt={tr(
+          "SignalFrame with a horizontal and a vertical canvas, ready to stream to YouTube, Twitch, Kick and TikTok",
+          "SignalFrame con un lienzo horizontal y otro vertical, listo para emitir en YouTube, Twitch, Kick y TikTok"
+        )}
+        widths={[640, 960, 1320]}
+        sizes="(min-width: 1320px) 1224px, 92vw"
+        quality={90}
+        class="block h-auto w-full"
+        data-zoom
+      />
+    </div>
+  </div>
+</section>
+
+<script>
+  import gsap from "gsap"
+  import { ScrollTrigger } from "gsap/ScrollTrigger"
+
+  gsap.registerPlugin(ScrollTrigger)
+
+  // Starts close on the two canvases and pulls back to the whole app.
+  gsap.matchMedia().add("(prefers-reduced-motion: no-preference)", () => {
+    gsap.from("[data-zoom]", {
+      scale: 1.45,
+      transformOrigin: "50% 32%",
+      ease: "none",
+      scrollTrigger: {
+        trigger: "[data-zoom-frame]",
+        start: "top 90%",
+        end: "center 55%",
+        scrub: 0.6
+      }
+    })
+  })
+</script>

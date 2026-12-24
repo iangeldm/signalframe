@@ -1,8 +1,10 @@
 ---
+import geist from "@/assets/fonts/Geist-Variable.woff2?url"
+import geistPixel from "@/assets/fonts/GeistPixel-Square.woff2?url"
 import BaseHead from "@/components/seo/BaseHead.astro"
 import JsonLd from "@/components/seo/JsonLd.astro"
-import { SITE } from "@/config/site"
-import { organizationLd, webSiteLd } from "@/libs/seo"
+import { AUTO_LOCALE_REDIRECT_SCRIPT, getLocale } from "@/libs/i18n"
+import { organizationLd, softwareLd, webSiteLd } from "@/libs/seo"
 import "@/styles/global.css"
 
 interface Props {
@@ -17,11 +19,16 @@ interface Props {
 
 const { title, description, image, canonical, keywords, ogType, noindex } =
   Astro.props
+const locale = getLocale(Astro.url.pathname)
 ---
 
 <!doctype html>
-<html lang={SITE.seo.lang}>
+<html lang={locale}>
   <head>
+    <script
+      is:inline
+      set:html={AUTO_LOCALE_REDIRECT_SCRIPT}
+    />
     <BaseHead
       title={title}
       description={description}
@@ -32,13 +39,27 @@ const { title, description, image, canonical, keywords, ogType, noindex } =
       noindex={noindex}
     />
 
+    {[geist, geistPixel].map((href) => (
+      <link
+        rel="preload"
+        as="font"
+        type="font/woff2"
+        href={href}
+        crossorigin
+      />
+    ))}
+
     <JsonLd
       id="ld-organization"
       data={organizationLd()}
     />
     <JsonLd
       id="ld-website"
-      data={webSiteLd()}
+      data={webSiteLd(locale)}
+    />
+    <JsonLd
+      id="ld-software"
+      data={softwareLd(locale)}
     />
   </head>
 

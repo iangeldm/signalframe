@@ -1,0 +1,179 @@
+---
+import { Check, Copy, Download } from "@lucide/astro"
+import TextLink from "@/components/TextLink.astro"
+import { RELEASE, toMegabytes } from "@/config/release"
+import { getLocale, translator } from "@/libs/i18n"
+
+const locale = getLocale(Astro.url.pathname)
+const tr = translator(locale)
+const size = toMegabytes(RELEASE.zip.bytes, locale)
+
+const date = new Date(RELEASE.date).toLocaleDateString(locale, {
+  dateStyle: "long",
+  timeZone: "UTC"
+})
+
+const STEPS = [
+  {
+    title: tr("Unzip it anywhere", "Descomprímelo donde quieras"),
+    text: tr(
+      "There is no installer. Open SignalFrame.exe.",
+      "No hay instalador. Abre SignalFrame.exe."
+    )
+  },
+  {
+    title: tr("If SmartScreen warns you", "Si SmartScreen te avisa"),
+    text: tr(
+      "The build isn't signed yet. Click More info, then Run anyway.",
+      "La app aún no está firmada. Pulsa Más información y luego Ejecutar de todas formas."
+    )
+  },
+  {
+    title: tr("Add your keys and go live", "Pon tus claves y emite"),
+    text: tr(
+      "They go in Settings, Stream. Then hold Start streaming.",
+      "Van en Ajustes, Emisión. Luego mantén pulsado Iniciar transmisión."
+    )
+  }
+]
+---
+
+<section
+  id="download"
+  class="page py-28 md:py-44"
+>
+  <h2 class="font-pixel max-w-[12ch] text-[clamp(3rem,8vw,6rem)] leading-[0.94] tracking-[-0.04em]">
+    {tr("Ready when you are", "Cuando tú quieras")}
+  </h2>
+
+  <div class="mt-10 flex flex-wrap items-center gap-x-6 gap-y-4">
+    <a
+      href={RELEASE.zip.url}
+      class="btn btn-brand min-h-14! px-7! text-lg"
+      data-download
+    >
+      <Download size={20} />
+      {tr(
+        `Download ${RELEASE.version} for Windows`,
+        `Descargar ${RELEASE.version} para Windows`
+      )}
+    </a>
+    <p class="text-muted">
+      {tr(`${size} MB zip`, `Zip de ${size} MB`)}, {date}
+    </p>
+  </div>
+  <p class="text-muted mt-5 flex flex-wrap gap-x-6 gap-y-2">
+    <TextLink
+      href={RELEASE.notesUrl}
+      text={tr("Release notes", "Notas de la versión")}
+    />
+    <TextLink
+      href={RELEASE.latestUrl}
+      text={tr("Latest release on GitHub", "Última versión en GitHub")}
+    />
+    <TextLink
+      href={RELEASE.allUrl}
+      text={tr("All versions", "Todas las versiones")}
+    />
+  </p>
+
+  <ol class="mt-16 grid gap-8 md:grid-cols-3 md:gap-12">
+    {STEPS.map((step) => (
+      <li>
+        <h3 class="text-lg font-semibold">{step.title}</h3>
+        <p class="text-muted mt-2 max-w-[42ch] leading-relaxed">{step.text}</p>
+      </li>
+    ))}
+  </ol>
+
+  <div class="border-border mt-16 grid gap-8 border-t pt-8 lg:grid-cols-2 lg:gap-16">
+    <div>
+      <h3 class="font-semibold">{tr("What you need", "Qué necesitas")}</h3>
+      <p class="text-muted mt-2 max-w-[60ch] leading-relaxed">
+        {tr(
+          "Windows 10 (version 2004) or Windows 11, 64-bit, and a Direct3D 11 GPU. Web sources use WebView2, included in Windows 11. On a Mac, use",
+          "Windows 10 (versión 2004) o Windows 11, de 64 bits, y una GPU con Direct3D 11. Las fuentes web usan WebView2, incluido en Windows 11. En un Mac, usa"
+        )}{" "}
+        <TextLink
+          href="https://midu.live/"
+          text="Midulive"
+          after="."
+        />
+      </p>
+    </div>
+    <div class="min-w-0">
+      <h3 class="font-semibold">
+        {tr("Check the file", "Comprueba el archivo")}
+      </h3>
+      <div class="mt-2 flex items-start gap-3">
+        <p class="text-muted min-w-0 leading-relaxed break-all">
+          <TextLink
+            href={RELEASE.sha256Url}
+            text="SHA-256"
+            after=" "
+          />
+          <span data-hash>{RELEASE.sha256}</span>
+        </p>
+        <button
+          type="button"
+          data-copy
+          hidden
+          class="hover:bg-fill grid size-11 shrink-0 place-items-center rounded-sm transition-colors duration-150"
+          aria-label={tr("Copy the SHA-256", "Copiar el SHA-256")}
+        >
+          <Copy
+            size={18}
+            data-copy-icon
+          />
+          <Check
+            size={18}
+            class="hidden"
+            data-copied-icon
+          />
+        </button>
+        <span
+          class="sr-only"
+          role="status"
+          data-copy-status
+        ></span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+  import { $, on } from "@/libs/dom"
+  import { getLocale, translator } from "@/libs/i18n"
+
+  const tr = translator(getLocale(location.pathname))
+
+  const button = $("[data-copy]")
+  const status = $("[data-copy-status]")
+  let timer = 0
+
+  function feedback(copied: boolean) {
+    $<SVGElement>("[data-copy-icon]", button).classList.toggle("hidden", copied)
+    $<SVGElement>("[data-copied-icon]", button).classList.toggle(
+      "hidden",
+      !copied
+    )
+    status.textContent = copied ? tr("Copied", "Copiado") : ""
+  }
+
+  if (navigator.clipboard) {
+    button.hidden = false
+    on(button, "click", async () => {
+      try {
+        await navigator.clipboard.writeText($("[data-hash]").textContent ?? "")
+        feedback(true)
+      } catch {
+        status.textContent = tr(
+          "Couldn't copy. Select the text instead.",
+          "No se pudo copiar. Selecciona el texto."
+        )
+      }
+      clearTimeout(timer)
+      timer = window.setTimeout(() => feedback(false), 2000)
+    })
+  }
+</script>

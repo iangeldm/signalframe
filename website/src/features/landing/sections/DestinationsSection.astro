@@ -1,0 +1,275 @@
+---
+import { getLocale, translator } from "@/libs/i18n"
+import { CANVAS_BITRATE, PLATFORMS } from "../data/platforms"
+
+const locale = getLocale(Astro.url.pathname)
+const tr = translator(locale)
+
+const CANVASES = [
+  {
+    id: "horizontal",
+    name: "Horizontal",
+    ratio: "16:9",
+    shape: "w-24 h-[54px]"
+  },
+  { id: "vertical", name: "Vertical", ratio: "9:16", shape: "h-24 w-[54px]" }
+] as const
+---
+
+<section
+  id="destinations"
+  class="page pt-28 md:pt-44"
+>
+  <h2 class="title max-w-[16ch]">
+    {tr(
+      "Encode once, send it to all of them",
+      "Codifica una vez y envíalo a todas"
+    )}
+  </h2>
+  <p class="lead mt-6">
+    {tr(
+      "Every destination on a canvas gets the same encode, so adding one costs you upload and not another encoder. Flip the switches and check the bill.",
+      "Todos los destinos de un lienzo reciben la misma codificación: añadir uno te cuesta subida, no otro codificador. Mueve los interruptores y mira la cuenta."
+    )}
+  </p>
+
+  <div
+    data-router
+    class="border-border mt-12 grid overflow-hidden rounded-lg border lg:grid-cols-[1fr_1.25fr]"
+  >
+    <fieldset class="bg-surface p-3 sm:p-5">
+      <legend class="sr-only">
+        {tr("Destinations of the demo", "Destinos de la demo")}
+      </legend>
+      <ul>
+        {PLATFORMS.map((platform) => (
+          <li>
+            <label class="hover:bg-fill flex min-h-13 cursor-pointer items-center gap-3 rounded-sm px-3 transition-colors duration-150">
+              <img
+                src={platform.icon}
+                alt=""
+                width="22"
+                height="22"
+              />
+              <span class="font-medium">{platform.name}</span>
+              {platform.canvas === "vertical" && (
+                <span class="bg-control text-on-control rounded-sm px-2 py-0.5 text-xs font-semibold">
+                  Vertical
+                </span>
+              )}
+              <input
+                type="checkbox"
+                role="switch"
+                class="switch ml-auto"
+                data-name={platform.name}
+                data-canvas={platform.canvas}
+                data-max={platform.max}
+                checked={platform.on}
+              />
+            </label>
+          </li>
+        ))}
+      </ul>
+    </fieldset>
+
+    <div class="border-border flex flex-col border-t lg:border-t-0 lg:border-l">
+      {CANVASES.map((canvas) => (
+        <div
+          data-canvas-row={canvas.id}
+          data-set={CANVAS_BITRATE[canvas.id]}
+          class="canvas-row border-border grid grow grid-cols-[96px_1fr] items-center gap-5 border-b p-6 sm:gap-8 sm:p-8"
+        >
+          <div class="grid h-24 place-items-center">
+            <div
+              class:list={[
+                "screen grid place-items-center rounded-sm border text-sm font-semibold",
+                canvas.shape
+              ]}
+            >
+              {canvas.ratio}
+            </div>
+          </div>
+          <div class="min-w-0">
+            <h3 class="font-semibold">
+              {tr(
+                `${canvas.name} canvas,`,
+                `Lienzo ${canvas.name.toLowerCase()},`
+              )}{" "}
+              <span data-sent></span>
+            </h3>
+            <p
+              data-reason
+              class="text-muted mt-1 min-h-[3em] text-sm sm:min-h-0"
+            ></p>
+            <ul
+              data-lanes
+              class="mt-4 flex min-h-9 flex-wrap gap-2"
+            >
+              {PLATFORMS.filter((p) => p.canvas === canvas.id).map((p) => (
+                <li
+                  data-lane={p.name}
+                  class="lane border-border grid size-9 place-items-center rounded-sm border"
+                >
+                  <img
+                    src={p.icon}
+                    alt={p.name}
+                    width="18"
+                    height="18"
+                  />
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      ))}
+      <p
+        class="p-6 text-lg sm:p-8"
+        aria-live="polite"
+        data-total
+      ></p>
+    </div>
+  </div>
+  <p class="text-muted mt-4 max-w-[75ch] text-sm">
+    {tr(
+      "Example with the horizontal canvas set to 9,000 kbps and the vertical one to 6,000. The limits are the ones the app applies to each platform. Video only, without Twitch Enhanced Broadcasting, which has its own encode. A destination that drops retries by itself after 1, 2, 4 and 8 seconds, then every 10.",
+      "Ejemplo con el lienzo horizontal a 9000 kbps y el vertical a 6000. Los límites son los que aplica la app a cada plataforma. Solo vídeo y sin Enhanced Broadcasting de Twitch, que lleva su propia codificación. Un destino que se cae reintenta solo a los 1, 2, 4 y 8 segundos, y después cada 10."
+    )}
+  </p>
+</section>
+
+<style>
+  .switch {
+    position: relative;
+    width: 40px;
+    height: 24px;
+    flex: none;
+    appearance: none;
+    cursor: pointer;
+    border-radius: 12px;
+    background: var(--color-switch-off);
+    transition: background-color 150ms;
+  }
+
+  .switch::before {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: var(--color-on-control);
+    content: "";
+    transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .switch:checked {
+    background: var(--color-control);
+  }
+
+  .switch:checked::before {
+    transform: translateX(16px);
+  }
+
+  .screen {
+    border-color: var(--color-control);
+    background: var(--color-control);
+    color: var(--color-on-control);
+    transition:
+      background-color 200ms,
+      color 200ms;
+  }
+
+  .canvas-row[data-off] .screen {
+    border-color: var(--color-border);
+    background: transparent;
+    color: var(--color-muted);
+  }
+
+  .lane {
+    transition: opacity 200ms;
+  }
+
+  .lane[data-off] {
+    filter: grayscale(1);
+    opacity: 0.3;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .switch::before {
+      transition: none;
+    }
+  }
+</style>
+
+<script>
+  import { $, $$, on } from "@/libs/dom"
+  import { getLocale, translator } from "@/libs/i18n"
+
+  const locale = getLocale(location.pathname)
+  const tr = translator(locale)
+
+  const router = $("[data-router]")
+  const switches = $$<HTMLInputElement>("input", router)
+  const rows = $$("[data-canvas-row]", router)
+  const number = new Intl.NumberFormat(locale)
+  const decimal = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1
+  })
+
+  function update() {
+    let encodes = 0
+    let upload = 0
+    let count = 0
+
+    for (const row of rows) {
+      const active = switches.filter(
+        (s) => s.checked && s.dataset.canvas === row.dataset.canvasRow
+      )
+      const set = Number(row.dataset.set)
+      const lowest = active
+        .map((s) => ({ name: s.dataset.name, max: Number(s.dataset.max) }))
+        .sort((a, b) => a.max - b.max)[0]
+      const sent = lowest ? Math.min(set, lowest.max) : 0
+
+      row.toggleAttribute("data-off", !lowest)
+      $("[data-sent]", row).textContent = lowest
+        ? `${number.format(sent)} kbps`
+        : tr("off", "apagado")
+      $("[data-reason]", row).textContent = !lowest
+        ? tr(
+            "Nothing to encode: no destination uses it.",
+            "Nada que codificar: ningún destino lo usa."
+          )
+        : sent < set
+          ? tr(
+              `Lowered from ${number.format(set)}: ${lowest.name} accepts up to ${number.format(lowest.max)}.`,
+              `Baja desde ${number.format(set)}: ${lowest.name} admite hasta ${number.format(lowest.max)}.`
+            )
+          : tr(
+              "At the bitrate you set: every destination accepts it.",
+              "Con el bitrate que pusiste: todos los destinos lo admiten."
+            )
+      $$("[data-lane]", row).forEach((lane) =>
+        lane.toggleAttribute(
+          "data-off",
+          !active.some((s) => s.dataset.name === lane.dataset.lane)
+        )
+      )
+
+      if (lowest) encodes++
+      upload += sent * active.length
+      count += active.length
+    }
+
+    $("[data-total]", router).textContent = count
+      ? `${count} ${count === 1 ? tr("destination", "destino") : tr("destinations", "destinos")}, ${encodes} ${encodes === 1 ? tr("encode", "codificación") : tr("encodes", "codificaciones")}, ${decimal.format(upload / 1000)} Mbps ${tr("of upload", "de subida")}.`
+      : tr(
+          "Turn on a destination to go live.",
+          "Activa un destino para emitir."
+        )
+  }
+
+  switches.forEach((input) => on(input, "change", update))
+  update()
+</script>

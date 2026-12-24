@@ -1,0 +1,193 @@
+---
+import TextLink from "@/components/TextLink.astro"
+import { getLocale, translator } from "@/libs/i18n"
+import MeterChart from "../components/MeterChart.astro"
+import { COMPARED_APPS, getPerformance } from "../data/performance"
+
+const locale = getLocale(Astro.url.pathname)
+const tr = translator(locale)
+const { measures, download, comparison, sources } = getPerformance(locale)
+---
+
+<section
+  id="performance"
+  class="page pt-28 md:pt-44"
+>
+  <div class="grid gap-14 lg:grid-cols-[0.85fr_1.15fr] lg:gap-20">
+    <div class="lg:sticky lg:top-28 lg:self-start">
+      <h2 class="title">
+        {tr(
+          "Half the memory of OBS, measured",
+          "La mitad de memoria que OBS, medido"
+        )}
+      </h2>
+      <p class="lead mt-6">
+        {tr(
+          "Same scene in both: a 1080p screen, a camera, a microphone and an animated web overlay. OBS still wins on CPU, and that's in the chart too.",
+          "La misma escena en los dos: una pantalla a 1080p, una cámara, un micrófono y un overlay web animado. OBS sigue ganando en CPU, y también está en la gráfica."
+        )}
+      </p>
+      <details class="mt-6">
+        <summary class="link w-fit cursor-pointer py-2">
+          {tr("How it was measured", "Cómo se midió")}
+        </summary>
+        <div class="text-muted mt-3 grid max-w-[60ch] gap-3 leading-relaxed">
+          <p>
+            {tr(
+              "Windows 11, Ryzen 7 7435HS and RTX 4050 Laptop. H.264 1080p30 at 10 Mbps CBR with NVENC, recording to a file. Average of 60 seconds after 15 of warm-up, with every process of each app.",
+              "Windows 11, Ryzen 7 7435HS y RTX 4050 Laptop. H.264 1080p30 a 10 Mbps CBR con NVENC, grabando en un archivo. Media de 60 segundos tras 15 de calentamiento, con todos los procesos de cada app."
+            )}
+          </p>
+          <p>
+            {tr(
+              "SignalFrame was a version before 0.7.0 and ran without its window; OBS was minimized to the tray. About half of SignalFrame's CPU is the web overlay: without it, it uses about 17%.",
+              "SignalFrame era una versión anterior a la 0.7.0 y se ejecutó sin su ventana; OBS, minimizado en la bandeja. Cerca de la mitad de la CPU de SignalFrame es el overlay web: sin él usa alrededor del 17 %."
+            )}
+          </p>
+        </div>
+      </details>
+    </div>
+
+    <div class="grid gap-x-12 gap-y-12 sm:grid-cols-2">
+      {measures.map((measure) => (
+        <MeterChart measure={measure} />
+      ))}
+    </div>
+  </div>
+
+  <div class="mt-24 md:mt-32">
+    <h2 class="font-pixel max-w-[22ch] text-3xl leading-[1.05] tracking-[-0.02em] text-balance md:text-5xl">
+      {tr("Next to OBS and Streamlabs", "Al lado de OBS y Streamlabs")}
+    </h2>
+    <p class="lead mt-5">
+      {tr(
+        "We haven't measured the CPU or memory of Streamlabs, so there is no figure for it. This is what each project publishes.",
+        "No hemos medido la CPU ni la memoria de Streamlabs, así que no damos cifra. Esto es lo que publica cada proyecto."
+      )}
+    </p>
+    <div class="mt-10">
+      <MeterChart measure={download} />
+    </div>
+
+    <table class="compare mt-14 w-full text-left">
+      <caption class="sr-only">
+        {tr(
+          "SignalFrame, OBS Studio and Streamlabs Desktop compared",
+          "Comparación de SignalFrame, OBS Studio y Streamlabs Desktop"
+        )}
+      </caption>
+      <thead>
+        <tr>
+          <td></td>
+          {COMPARED_APPS.map((app) => (
+            <th scope="col">{app}</th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {comparison.map((row) => (
+          <tr>
+            <th scope="row">{row.topic}</th>
+            {row.values.map((value, index) => (
+              <td data-app={COMPARED_APPS[index]}>{value}</td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+    <p class="text-muted mt-6 text-sm">
+      {tr(
+        "Checked on December 24, 2026. Sources:",
+        "Comprobado el 24 de diciembre de 2026. Fuentes:"
+      )}{" "}
+      {sources.map((source, index) => (
+        <TextLink
+          href={source.href}
+          text={source.name}
+          after={index < sources.length - 1 ? ", " : "."}
+        />
+      ))}
+    </p>
+  </div>
+</section>
+
+<style>
+  .compare :is(th, td) {
+    padding: 16px 24px 16px 0;
+    vertical-align: top;
+  }
+
+  .compare th {
+    font-weight: 600;
+  }
+
+  .compare tr {
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .compare tbody td:not(:nth-child(2)) {
+    color: var(--color-muted);
+  }
+
+  @media (width >= 768px) {
+    .compare {
+      table-layout: fixed;
+    }
+  }
+
+  @media (width < 768px) {
+    .compare,
+    .compare :is(tbody, tr, th, td) {
+      display: block;
+    }
+
+    .compare thead {
+      display: none;
+    }
+
+    .compare tr {
+      padding-block: 20px;
+    }
+
+    .compare :is(th, td) {
+      padding: 0;
+    }
+
+    .compare tbody th {
+      font-size: 1.125rem;
+    }
+
+    .compare td {
+      margin-top: 12px;
+    }
+
+    .compare td::before {
+      display: block;
+      color: var(--color-text);
+      content: attr(data-app);
+      font-size: 0.875rem;
+      font-weight: 600;
+    }
+  }
+</style>
+
+<script>
+  import gsap from "gsap"
+  import { ScrollTrigger } from "gsap/ScrollTrigger"
+  import { $$ } from "@/libs/dom"
+
+  gsap.registerPlugin(ScrollTrigger)
+
+  // Meters fill column by column, like the app's audio levels.
+  gsap.matchMedia().add("(prefers-reduced-motion: no-preference)", () => {
+    $$("[data-meter]").forEach((meter) => {
+      gsap.from($$("[data-meter-bar]", meter), {
+        clipPath: "inset(0 100% 0 0)",
+        duration: 1.1,
+        ease: "steps(24)",
+        stagger: 0.12,
+        scrollTrigger: { trigger: meter, start: "top 85%", once: true }
+      })
+    })
+  })
+</script>

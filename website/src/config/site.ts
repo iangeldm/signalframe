@@ -21,6 +21,9 @@ const SITE_URL = (import.meta.env.SITE ?? "http://localhost:4321").replace(
 const DESCRIPTION =
   "A native Windows app to stream to YouTube, Twitch, Kick, TikTok, Instagram and X at the same time. One hardware encode, light on your PC."
 
+const DESCRIPTION_ES =
+  "App nativa para Windows que emite en YouTube, Twitch, Kick, TikTok, Instagram y X a la vez. Una sola codificación por hardware, ligera para tu PC."
+
 /**
  * Single source for the data that describes the site. Fields that don't apply
  * stay as null: whatever reads them must skip the tag or property.
@@ -97,8 +100,13 @@ export const SITE = {
   }> | null,
 
   navigation: {
-    main: null as Array<{ name: string; href: string }> | null,
-    cta: null as { label: string; href: string } | null
+    main: [
+      { name: "Destinations", nameEs: "Destinos", href: "#destinations" },
+      { name: "Performance", nameEs: "Rendimiento", href: "#performance" },
+      { name: "Features", nameEs: "Funciones", href: "#features" },
+      { name: "Credits", nameEs: "Créditos", href: "#credits" }
+    ],
+    cta: { label: "Download", labelEs: "Descargar", href: "#download" }
   },
 
   stats: null as Array<{
@@ -135,7 +143,10 @@ export const SITE = {
     currency: null as string | null,
     contactRegion: null as string | null,
     languages: ["English", "Spanish"],
-    locales: [{ hreflang: "en", default: true }] as const,
+    locales: [
+      { hreflang: "en", path: "/", default: true },
+      { hreflang: "es", path: "/es", default: false }
+    ] as const,
     geo: {
       region: null as string | null,
       latitude: null as number | null,
@@ -178,3 +189,17 @@ export function whatsAppMessage(message: string) {
     ? `https://wa.me/${phone}?text=${encodeURIComponent(message)}`
     : null
 }
+
+/** Texts of <head> and JSON-LD that change with the language. */
+export const SEO_TEXT = {
+  en: {
+    ogLocale: "en_US",
+    title: SITE.seo.title,
+    description: SITE.seo.description
+  },
+  es: {
+    ogLocale: "es_ES",
+    title: "SignalFrame — Emite en todas partes a la vez",
+    description: DESCRIPTION_ES
+  }
+} as const

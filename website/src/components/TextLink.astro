@@ -1,0 +1,19 @@
+---
+interface Props {
+  href: string
+  text: string
+  /** Punctuation that goes right after the link, without a space. */
+  after?: string
+}
+
+const { href, text, after = "" } = Astro.props
+---
+
+{[
+  <a
+    class="link"
+    href={href}
+    set:text={text}
+  />,
+  after
+]}

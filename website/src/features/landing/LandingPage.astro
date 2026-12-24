@@ -1,0 +1,26 @@
+---
+import SiteFooter from "@/components/SiteFooter.astro"
+import TitleBar from "@/components/TitleBar.astro"
+import Layout from "@/layouts/Layout.astro"
+import AppSection from "./sections/AppSection.astro"
+import CreditsSection from "./sections/CreditsSection.astro"
+import DestinationsSection from "./sections/DestinationsSection.astro"
+import DownloadSection from "./sections/DownloadSection.astro"
+import FeaturesSection from "./sections/FeaturesSection.astro"
+import HeroSection from "./sections/HeroSection.astro"
+import PerformanceSection from "./sections/PerformanceSection.astro"
+---
+
+<Layout>
+  <TitleBar />
+  <main id="content">
+    <HeroSection />
+    <AppSection />
+    <DestinationsSection />
+    <PerformanceSection />
+    <FeaturesSection />
+    <CreditsSection />
+    <DownloadSection />
+  </main>
+  <SiteFooter />
+</Layout>

@@ -1,0 +1,190 @@
+---
+import { Download } from "@lucide/astro"
+import { Image } from "astro:assets"
+import poster from "@/assets/hero.jpg"
+import { RELEASE, toMegabytes } from "@/config/release"
+import { getLocale, translator } from "@/libs/i18n"
+import { PLATFORMS } from "../data/platforms"
+
+const locale = getLocale(Astro.url.pathname)
+const tr = translator(locale)
+const size = toMegabytes(RELEASE.zip.bytes, locale)
+---
+
+<section
+  data-hero
+  data-live="false"
+  class="relative flex min-h-svh flex-col overflow-hidden pt-14"
+>
+  <Image
+    src={poster}
+    alt=""
+    class="hero-poster absolute inset-0 size-full object-cover"
+  />
+  <canvas
+    data-wall
+    aria-hidden="true"
+    class="absolute inset-0 size-full"
+  ></canvas>
+
+  <div class="page pointer-events-none relative flex grow flex-col justify-end pb-10 landscape:justify-center landscape:py-10">
+    <h1 class="font-pixel max-w-[9ch] text-[clamp(3.25rem,7.6vw,6rem)] leading-[0.92] tracking-[-0.04em]">
+      {tr("One signal, every screen", "Una señal, todas las pantallas")}
+    </h1>
+    <p class="mt-6 max-w-[38ch] text-lg leading-relaxed text-pretty">
+      {tr(
+        "Stream from your Windows PC to eight platforms at once, horizontal and vertical. Native, written in Rust, light on your PC.",
+        "Emite desde tu PC con Windows a ocho plataformas a la vez, en horizontal y vertical. Nativa, escrita en Rust y ligera para tu equipo."
+      )}
+    </p>
+
+    <div class="pointer-events-auto mt-8 flex flex-wrap gap-3">
+      <a
+        href={RELEASE.zip.url}
+        class="btn btn-brand"
+        data-download
+      >
+        <Download size={18} />
+        {tr("Download for Windows", "Descargar para Windows")}
+      </a>
+      <button
+        type="button"
+        data-hold
+        disabled
+        class="hold btn btn-control relative touch-none overflow-hidden select-none"
+      >
+        <span data-hold-label>
+          {tr("Hold to go live", "Mantén para emitir")}
+        </span>
+        <span
+          data-hold-label
+          aria-hidden="true"
+          class="hold-fill bg-brand absolute inset-0 grid place-items-center text-white"
+        >
+          {tr("Hold to go live", "Mantén para emitir")}
+        </span>
+      </button>
+    </div>
+    <p class="text-muted mt-4 text-sm">
+      {tr("Version", "Versión")} {RELEASE.version}, {size} MB.{" "}
+      {tr(
+        "Windows 10 and 11, 64-bit. Free and open source.",
+        "Windows 10 y 11, 64 bits. Gratis y de código abierto."
+      )}
+    </p>
+  </div>
+
+  <div class="border-border bg-surface relative border-t">
+    <div class="page flex min-h-14 flex-wrap items-center gap-x-8 gap-y-3 py-3 text-sm">
+      <p class="flex items-center gap-2.5 tabular-nums">
+        <span class="live-dot bg-switch-off size-2.5"></span>
+        <span
+          data-status
+          role="status"
+          class="font-semibold"
+        >
+          {tr("Standby", "En espera")}
+        </span>
+        <span
+          data-clock
+          class="text-muted"
+        >
+          00:00
+        </span>
+      </p>
+      <ul class="flex flex-wrap items-center gap-x-5 gap-y-2 lg:ml-auto">
+        {PLATFORMS.map((platform, index) => (
+          <li
+            class="hero-platform flex items-center gap-2"
+            style={`--i:${index}`}
+          >
+            <img
+              src={platform.icon}
+              alt=""
+              width="18"
+              height="18"
+            />
+            <span class="sr-only lg:not-sr-only">{platform.name}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  </div>
+</section>
+
+<noscript>
+  <style is:inline>
+    [data-wall],
+    [data-hold] {
+      display: none;
+    }
+    .hero-poster {
+      display: block !important;
+    }
+  </style>
+</noscript>
+
+<style>
+  .hero-poster {
+    display: none;
+  }
+
+  [data-fallback] .hero-poster {
+    display: block;
+  }
+
+  /* Upright screens have the text below: the picture stays above it. */
+  @media (orientation: portrait) {
+    .hero-poster {
+      height: 32%;
+      object-position: right;
+    }
+  }
+
+  [data-fallback] :is([data-wall], [data-hold]) {
+    display: none;
+  }
+
+  .hold-fill {
+    clip-path: inset(0 calc(100% - var(--hold, 0%)) 0 0);
+  }
+
+  .hero-platform {
+    color: var(--color-muted);
+    transition: color 300ms calc(var(--i) * 90ms + 500ms);
+  }
+
+  .hero-platform img {
+    filter: grayscale(1);
+    opacity: 0.55;
+    transition:
+      filter 300ms calc(var(--i) * 90ms + 500ms),
+      opacity 300ms calc(var(--i) * 90ms + 500ms);
+  }
+
+  [data-live="true"] .hero-platform {
+    color: var(--color-text);
+  }
+
+  [data-live="true"] .hero-platform img {
+    filter: none;
+    opacity: 1;
+  }
+
+  [data-live="true"] .live-dot {
+    background-color: var(--color-live);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .hero-platform,
+    .hero-platform img {
+      transition: none;
+    }
+  }
+</style>
+
+<script>
+  import { startHero } from "../scripts/hero"
+
+  startHero()
+</script>

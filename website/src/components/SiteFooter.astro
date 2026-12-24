@@ -1,0 +1,145 @@
+---
+import TextLink from "@/components/TextLink.astro"
+import VerlunSignature from "@/components/VerlunSignature.astro"
+import { RELEASE } from "@/config/release"
+import { SITE } from "@/config/site"
+import { LOCALES, getLocale, localeHome, translator } from "@/libs/i18n"
+
+const locale = getLocale(Astro.url.pathname)
+const tr = translator(locale)
+
+const repo = SITE.social.github
+const year = new Date().getFullYear()
+
+const COLUMNS = [
+  {
+    title: tr("Product", "Producto"),
+    links: [
+      { name: tr("Download", "Descargar"), href: "#download" },
+      { name: tr("Guide", "Guía"), href: `${repo}/blob/main/docs/GUIDE.md` },
+      {
+        name: tr("Changelog", "Cambios"),
+        href: `${repo}/blob/main/CHANGELOG.md`
+      },
+      { name: tr("All versions", "Todas las versiones"), href: RELEASE.allUrl }
+    ]
+  },
+  {
+    title: tr("Project", "Proyecto"),
+    links: [
+      { name: tr("Source code", "Código fuente"), href: repo },
+      {
+        name: tr("Report an issue", "Avisar de un problema"),
+        href: `${repo}/issues`
+      },
+      {
+        name: tr("Security", "Seguridad"),
+        href: `${repo}/blob/main/SECURITY.md`
+      },
+      {
+        name: tr("Buy me a coffee", "Invítame a un café"),
+        href: "https://buymeacoffee.com/iangeldm"
+      }
+    ]
+  },
+  {
+    title: tr("Origin", "Origen"),
+    links: [
+      { name: "Midulive", href: "https://midu.live/" },
+      {
+        name: tr("Midulive on GitHub", "Midulive en GitHub"),
+        href: "https://github.com/midudev/midulive"
+      },
+      { name: "midudev", href: "https://github.com/midudev" }
+    ]
+  }
+]
+---
+
+<footer class="border-border bg-surface border-t">
+  <div class="page grid gap-12 py-16 lg:grid-cols-[1fr_1.4fr]">
+    <div>
+      <a
+        href="#content"
+        class="inline-flex items-center gap-3"
+      >
+        <img
+          src="/icon.svg"
+          alt=""
+          width="44"
+          height="44"
+        />
+        <span class="font-pixel text-3xl leading-none">{SITE.name}</span>
+      </a>
+      <p class="text-muted mt-4 max-w-[34ch]">
+        {tr(
+          "Based on Midulive by midudev. Independent project, not official or endorsed by its author.",
+          "Basado en Midulive, de midudev. Proyecto independiente, no oficial ni respaldado por su autor."
+        )}
+      </p>
+      <VerlunSignature />
+    </div>
+
+    <nav
+      aria-label={tr("Footer", "Pie de página")}
+      class="grid grid-cols-2 gap-8 sm:grid-cols-3"
+    >
+      {COLUMNS.map((column) => (
+        <div>
+          <h2 class="font-semibold">{column.title}</h2>
+          <ul class="text-muted mt-3">
+            {column.links.map((link) => (
+              <li>
+                <a
+                  href={link.href}
+                  class="hover:text-text inline-block py-1.5 transition-colors duration-150"
+                >
+                  {link.name}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </nav>
+  </div>
+
+  <div class="border-border border-t">
+    <div class="page text-muted flex flex-col justify-between gap-2 py-6 text-sm sm:flex-row">
+      <p>
+        © {year}
+        {SITE.info.author}.{" "}
+        {tr("Free software under the", "Software libre con licencia")}{" "}
+        <TextLink
+          href={`${repo}/blob/main/LICENSE`}
+          text="GPL-3.0"
+          after="."
+        />{" "}
+        {tr(
+          "Platform logos are trademarks of their owners.",
+          "Los logos de las plataformas son marcas de sus dueños."
+        )}
+      </p>
+      <p class="flex gap-4">
+        {LOCALES.map((option) => (
+          <a
+            href={localeHome(option)}
+            hreflang={option}
+            lang={option}
+            aria-current={option === locale ? "true" : undefined}
+            class="hover:text-text aria-[current]:text-text aria-[current]:font-semibold"
+          >
+            {option === "es" ? "Español" : "English"}
+          </a>
+        ))}
+      </p>
+      <p>
+        {tr("A project by", "Un proyecto de")}{" "}
+        <TextLink
+          href="https://angeldm.dev"
+          text="Angel DM"
+        />
+      </p>
+    </div>
+  </div>
+</footer>
