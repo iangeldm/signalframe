@@ -1,0 +1,21 @@
+/*
+ * Smooth navigation between the pages of the site and the manual, done by the
+ * browser: every page still loads normally, so no script has to restart.
+ * Browsers without support just change the page. PageHead.astro turns it on.
+ */
+
+/* The title bar stays in place while the content fades. */
+body > header.fixed,
+.page > header.header {
+  view-transition-name: title-bar;
+}
+
+::view-transition-group(title-bar) {
+  z-index: 1;
+}
+
+::view-transition-group(*),
+::view-transition-old(*),
+::view-transition-new(*) {
+  animation-duration: 180ms;
+}

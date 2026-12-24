@@ -12,3 +12,13 @@ import geistPixel from "@/assets/fonts/GeistPixel-Square.woff2?url"
     crossorigin
   />
 ))}
+
+{/* In the page and not in a stylesheet: the browser decides whether to animate
+    before the stylesheet of a page seen for the first time is ready. */}
+<style is:inline>
+  @media (prefers-reduced-motion: no-preference) {
+    @view-transition {
+      navigation: auto;
+    }
+  }
+</style>

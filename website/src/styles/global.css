@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./fonts.css";
+@import "./transitions.css";
 
 /* Same palette as the app: see DESIGN.md. */
 @theme {

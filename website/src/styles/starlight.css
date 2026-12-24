@@ -1,6 +1,7 @@
 /* Starlight with the palette of global.css. Unlayered, so it always wins. */
 
 @import "./fonts.css";
+@import "./transitions.css";
 
 :root {
   --font-pixel: "Geist Pixel", "Geist", "Segoe UI", sans-serif;
