@@ -11,7 +11,7 @@ use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, StyledExt as
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-const REPO: &str = "https://github.com/iangelmanuel/signalframe";
+const REPO: &str = "https://github.com/iangeldm/signalframe";
 
 pub fn open(window: &mut Window, cx: &mut App) {
     if window.has_active_dialog(cx) {

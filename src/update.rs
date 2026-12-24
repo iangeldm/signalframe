@@ -7,7 +7,7 @@ use crate::twitch::http;
 use anyhow::{Context, Result, anyhow, bail};
 
 /// Repositorio de GitHub del que salen las versiones.
-pub const REPO: &str = "iangelmanuel/signalframe";
+pub const REPO: &str = "iangeldm/signalframe";
 /// Versión `X.Y.Z`, con un sufijo opcional (`-beta.1`) que va antes de la final.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Version {
@@ -251,7 +251,7 @@ mod tests {
 
     #[test]
     fn parses_the_github_answer() {
-        let json = r#"{"tag_name":"v0.3.0","html_url":"https://github.com/iangelmanuel/signalframe/releases/tag/v0.3.0",
+        let json = r#"{"tag_name":"v0.3.0","html_url":"https://github.com/iangeldm/signalframe/releases/tag/v0.3.0",
             "draft":false,"prerelease":false,"body":null,"assets":[
             {"name":"SignalFrame-0.3.0-windows-x64.zip","browser_download_url":"https://x/z"},
             {"name":"SignalFrame-0.3.0-windows-x64.zip.sha256","browser_download_url":"https://x/s"}]}"#;

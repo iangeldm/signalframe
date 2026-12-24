@@ -1,6 +1,6 @@
 # SignalFrame 0.7.0: plan por tandas
 
-> **Terminado:** publicado como [v0.7.0](https://github.com/iangelmanuel/signalframe/releases/tag/v0.7.0) el 2026-12-23. Se conserva como registro; lo pendiente está en [ROADMAP.md](ROADMAP.md).
+> **Terminado:** publicado como [v0.7.0](https://github.com/iangeldm/signalframe/releases/tag/v0.7.0) el 2026-12-23. Se conserva como registro; lo pendiente está en [ROADMAP.md](ROADMAP.md).
 
 ## Context
 
@@ -101,7 +101,7 @@ Funciones nuevas suben `MINOR` según `docs/VERSIONING.md`.
 1. Commit `build: set the version to 0.7.0` y guías al día.
 2. `cargo build --release` y `scripts/install.ps1` (la app debe estar cerrada). Pruebas la versión instalada.
 3. Con tu visto bueno, `scripts/release.ps1 0.7.0`: sube todos los commits a `origin/main`. **Ese commit también hace que GitHub Actions cree la etiqueta `v0.7.0` y publique la release con el zip.** Nunca se toca `upstream`.
-4. Comprobar la Action con `gh --repo iangelmanuel/signalframe`; sin `--repo`, `gh` apunta a Midulive.
+4. Comprobar la Action con `gh --repo iangeldm/signalframe`; sin `--repo`, `gh` apunta a Midulive.
 
 ## Verificación
 

@@ -10,13 +10,13 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/iangelmanuel/signalframe/actions/workflows/ci.yml"><img src="https://github.com/iangelmanuel/signalframe/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
-  <a href="https://github.com/iangelmanuel/signalframe/releases/latest"><img src="https://img.shields.io/github/v/release/iangelmanuel/signalframe?label=release&color=E50B16" alt="Latest release"></a>
+  <a href="https://github.com/iangeldm/signalframe/actions/workflows/ci.yml"><img src="https://github.com/iangeldm/signalframe/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/iangeldm/signalframe/releases/latest"><img src="https://img.shields.io/github/v/release/iangeldm/signalframe?label=release&color=E50B16" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-1F1F1F" alt="License: GPL-3.0"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/iangelmanuel/signalframe/releases/latest"><b>Download for Windows</b></a>
+  <a href="https://github.com/iangeldm/signalframe/releases/latest"><b>Download for Windows</b></a>
   &nbsp;·&nbsp;
   <a href="docs/GUIDE.md">Guide</a>
   &nbsp;·&nbsp;
@@ -65,7 +65,7 @@ Video stays on the GPU: capture (Windows.Graphics.Capture), compositing (Direct3
 
 ## Install
 
-1. Download the latest `SignalFrame-…-windows-x64.zip` from [Releases](https://github.com/iangelmanuel/signalframe/releases/latest).
+1. Download the latest `SignalFrame-…-windows-x64.zip` from [Releases](https://github.com/iangeldm/signalframe/releases/latest).
 2. Unzip it anywhere and open **SignalFrame.exe**.
 3. Add your stream keys in **Settings → Stream** (`Ctrl+,`) and hold **Start Streaming**.
 
@@ -74,7 +74,7 @@ Requires Windows 10 (version 2004) or Windows 11, 64-bit, and a Direct3D 11 GPU.
 ## Build from source
 
 ```sh
-git clone https://github.com/iangelmanuel/signalframe && cd signalframe
+git clone https://github.com/iangeldm/signalframe && cd signalframe
 cargo run --release
 ```
 

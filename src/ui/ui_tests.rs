@@ -959,7 +959,7 @@ fn whats_new_lists_every_version(cx: &mut TestAppContext) {
     let (handle, main) = open(cx);
     let change = |version: &str, date: Option<&str>, sections: Vec<(&str, Vec<&str>)>| Changes {
         version: Version::parse(version).unwrap(),
-        page: format!("https://github.com/iangelmanuel/signalframe/releases/tag/v{version}"),
+        page: format!("https://github.com/iangeldm/signalframe/releases/tag/v{version}"),
         date: date.map(str::to_string),
         sections: sections
             .into_iter()
