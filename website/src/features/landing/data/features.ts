@@ -200,8 +200,8 @@ export const getFeatures = (tr: Translate) =>
         [
           tr("MP4 straight from the stream", "MP4 directo de la emisión"),
           tr(
-            "No second encode. The file stays playable even if your PC loses power.",
-            "Sin segunda codificación. El archivo se puede reproducir aunque se vaya la luz."
+            "With Same as stream there is no second encode. The file stays playable even if your PC loses power.",
+            "Con «Igual que la emisión» no hay segunda codificación. El archivo se puede reproducir aunque se vaya la luz."
           )
         ],
         [

@@ -105,7 +105,7 @@ To see and arrange a scene vertically without turning it on, click the phone ico
 
 ## Recording
 
-`Ctrl+Shift+R` records to MP4 or FLV, reusing the stream's encoded video (no second encode). The MP4 is finalized every few minutes, so a crash or power cut keeps everything up to that point. **Pause** (Controls) stops writing and continues in the same MP4 with no gap; the stream is not affected.
+`Ctrl+Shift+R` records to MP4 or FLV. By default it uses its own encoder, at a higher quality than the stream. To avoid a second encode, choose **Same as stream** in **Settings → Recording**: it reuses the stream's encoded video. The MP4 is finalized every few minutes, so a crash or power cut keeps everything up to that point. **Pause** (Controls) stops writing and continues in the same MP4 with no gap; the stream is not affected.
 
 Recording stops cleanly if less than 2 GB of disk space is left.
 
