@@ -1,0 +1,12 @@
+node_modules
+dist
+.astro
+.vercel
+coverage
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+.claude/settings.local.json
+.impeccable/config.local.json

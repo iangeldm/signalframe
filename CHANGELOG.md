@@ -7,6 +7,14 @@ The notable changes of each version. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `website/`: Astro project for the new landing page.
+
+### Removed
+
+- `web/`, the previous static site.
+
 ### Changed
 
 - README with the shared structure, `CONTRIBUTING.md` and this changelog.

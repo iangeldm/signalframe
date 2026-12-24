@@ -2,7 +2,7 @@
 
     python scripts/check-docs.py
 
-Mira los .md del repositorio (menos vendor/): archivos, imágenes y secciones
+Mira los .md del repositorio (menos vendor/ y las skills de website/.claude/): archivos, imágenes y secciones
 (#ancla). No visita páginas web.
 """
 
@@ -42,7 +42,7 @@ def main() -> int:
     ).stdout.split("\0")
     broken = checked = 0
     for name in files:
-        if not name or name.startswith("vendor/") or not (ROOT / name).exists():
+        if not name or name.startswith(("vendor/", "website/.claude/")) or not (ROOT / name).exists():
             continue
         doc = ROOT / name
         for match in LINK.finditer(without_code(doc.read_text("utf-8"))):

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>SignalFrame</title>
+  <rect width="512" height="512" rx="102" fill="#000" />
+  <g transform="translate(51 134) scale(.579)" shape-rendering="crispEdges">
+    <path id="outer" fill="#FF0A0F" d="M93 0h67v41H93zM62 40h56v37H62zM31 76h53v38H31zM1 113h46v195H1zM31 308h53v37H31zM62 344h56v37H62zM93 380h67v41H93z" />
+    <path id="inner" fill="#F0EFEE" d="M205 70h48v43h-48zM169 108h45v42h-45zM138 145h44v132h-44zM169 272h45v42h-45zM205 308h48v43h-48z" />
+    <use href="#outer" transform="matrix(-1 0 0 1 708 0)" />
+    <use href="#inner" transform="matrix(-1 0 0 1 708 0)" />
+    <path fill="#FF0A0F" d="M322 145h65v132h-65zM290 180h128v63H290z" />
+  </g>
+</svg>

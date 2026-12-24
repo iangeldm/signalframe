@@ -4,7 +4,7 @@
 Salidas (todas se versionan; este script es la única fuente de verdad):
   resources/windows/signalframe.ico   icono de la app (ventana, barra de tareas, Explorador)
   docs/icon.png                       icono del README
-  web/img/                            favicon, apple-touch-icon, iconos del manifiesto, tarjeta og
+  website/public/opengraph-image.png  tarjeta og (los iconos de la web salen de su icon.svg)
   assets/brand/                       logo con fondo transparente, icono de app, avatar y banners
 
 Requiere Pillow.  Uso: python scripts/make-brand.py
@@ -111,15 +111,7 @@ def main() -> None:
     save(tile(512, mark, 0.78), ROOT / "docs" / "icon.png")
 
     # Web.
-    web = ROOT / "web" / "img"
-    save(tile(256, mark, 0.8), web / "icon.png")
-    save(tile(64, mark, 0.84), web / "favicon.png")
-    tile(48, mark, 0.84).save(web / "favicon.ico", format="ICO", sizes=[(16, 16), (32, 32), (48, 48)])
-    print("  web/img/favicon.ico  16,32,48")
-    save(tile(180, mark, 0.72, rounded=False), web / "apple-touch-icon.png")
-    save(tile(192, mark, 0.78), web / "icon-192.png")
-    save(tile(512, mark, 0.78), web / "icon-512.png")
-    save(card(1200, 630, mark, 0.26), web / "og.png")
+    save(card(1200, 630, mark, 0.26), ROOT / "website" / "public" / "opengraph-image.png")
 
     # Redes: avatar cuadrado, tarjeta de enlaces y portadas.
     save(card(800, 800, mark, 0.6, text=False), BRAND / "social-avatar-800.png")

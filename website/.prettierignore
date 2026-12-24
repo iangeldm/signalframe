@@ -1,0 +1,14 @@
+.astro
+.vercel
+build
+coverage
+dist
+node_modules
+bun.lock
+bun.lockb
+package-lock.json
+pnpm-lock.yaml
+.agents
+.claude
+.impeccable
+skills-lock.json

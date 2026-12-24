@@ -67,11 +67,7 @@ The profile remembers the last version that opened it (`last_version`). When a n
 
 ## Website
 
-[`web/`](../web) is the project site: plain HTML, CSS and JS, served as static assets by a Cloudflare Worker ([`web/wrangler.jsonc`](../web/wrangler.jsonc)). Preview it with any static server and publish it by hand with:
-
-```sh
-cd web && npx wrangler deploy
-```
+[`website/`](../website) is the project site, built with Astro and hosted on Vercel. Commands and deploy are in its [README](../website/README.md).
 
 ## Diagnostics
 
