@@ -77,6 +77,9 @@ On Vercel, with `website` as the **Root Directory**. The production domain is re
 from the deploy; set `SITE_URL` (see [`.env.example`](.env.example)) to use another
 one. Without a domain, as in local builds, the site is marked as noindex.
 
+Commits that change nothing in `website` don't deploy: `ignoreCommand` in
+[`vercel.json`](vercel.json) compares with the last successful deploy of the branch.
+
 Each part of the site has its spec, in Spanish, in [`specs/`](specs/01-proyecto-astro.md).
 [PRODUCT.md](PRODUCT.md) covers users, purpose and voice; [DESIGN.md](DESIGN.md),
 the visual system. License, security and contributing are the
