@@ -144,8 +144,8 @@ export const SITE = {
     contactRegion: null as string | null,
     languages: ["English", "Spanish"],
     locales: [
-      { hreflang: "en", path: "/", default: true },
-      { hreflang: "es", path: "/es", default: false }
+      { hreflang: "en", default: true },
+      { hreflang: "es", default: false }
     ] as const,
     geo: {
       region: null as string | null,
